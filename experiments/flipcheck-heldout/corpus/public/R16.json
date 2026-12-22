@@ -1,0 +1,140 @@
+{
+  "case_id": "R16",
+  "period": "2025",
+  "jurisdiction": "NJ",
+  "sources": [
+    {
+      "citation": "New Jersey 2025 NJ-1040 Instructions, line 7, Senior 65+",
+      "url": "https://www.nj.gov/treasury/taxation/pdf/other_forms/tgi-ee/2025/1040i.pdf",
+      "accessed": "2026-12-22",
+      "text": "Lines 1\u20135 \u2013 Filing Status In general, you must use the same filing status as you do for federal purposes. Fill in only one oval. Single. Your filing status is single if you were not married or a partner in a civil union on the last day of the tax year, and you do not qualify to file head of household or qualifying widow(er)/surviving CU partner. Married/Civil Union Couples. If you are married and file a joint federal return, you must also file a joint New Jersey return. If you file separate federal returns, you must also file separate State returns. However, if you are a partner in a civil union, your filing status for New Jersey may not match your federal filing status.\n\nLine 7 \u2013 Senior 65+ You can claim a $1,000 exemption if you were 65 or older on the last day of the tax year (born in 1960 or earlier). If you are filing jointly, your spouse can take a $1,000 exemption if they were 65 or older on the last day of the tax year. You cannot claim this exemption for your domestic partner or dependents. You must enclose proof of age such as a copy of a birth certificate, driver\u2019s license, or church records the first time you claim the exemption(s)."
+    }
+  ],
+  "output_variable": {
+    "name": "nj_senior_exemption",
+    "entity": "tax_unit",
+    "type": "float",
+    "definition": "New Jersey senior exemption (USD/year)"
+  },
+  "input_fields": [
+    {
+      "name": "energy_efficient_central_air_conditioner_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Expenditures on energy efficient central air conditioners"
+    },
+    {
+      "name": "state_code",
+      "entity": "household",
+      "type": "enum",
+      "unit": "none",
+      "definition": "State code"
+    },
+    {
+      "name": "age",
+      "entity": "person",
+      "type": "float",
+      "unit": "years",
+      "definition": "age"
+    },
+    {
+      "name": "takes_up_wic_if_eligible",
+      "entity": "person",
+      "type": "bool",
+      "unit": "none",
+      "definition": "Whether an eligible person takes up WIC"
+    },
+    {
+      "name": "heat_pump_water_heater_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Expenditures on heat pump water heaters"
+    },
+    {
+      "name": "filing_status",
+      "entity": "tax_unit",
+      "type": "enum",
+      "unit": "none",
+      "definition": "Filing status for the tax unit; values: SINGLE, JOINT, SEPARATE, HEAD_OF_HOUSEHOLD, SURVIVING_SPOUSE"
+    },
+    {
+      "name": "solar_water_heating_property_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Qualified solar water heating property expenditures"
+    },
+    {
+      "name": "is_in_k12_nonpublic_school",
+      "entity": "person",
+      "type": "bool",
+      "unit": "none",
+      "definition": "Is in a K-12 nonpublic school fulltime"
+    },
+    {
+      "name": "takes_up_early_head_start_if_eligible",
+      "entity": "person",
+      "type": "bool",
+      "unit": "none",
+      "definition": "Whether an eligible person takes up Early Head Start"
+    },
+    {
+      "name": "is_veteran",
+      "entity": "person",
+      "type": "bool",
+      "unit": "none",
+      "definition": "Is veteran"
+    },
+    {
+      "name": "takes_up_aca_if_eligible",
+      "entity": "tax_unit",
+      "type": "bool",
+      "unit": "none",
+      "definition": "Whether an eligible tax unit takes up ACA"
+    },
+    {
+      "name": "electric_heat_pump_clothes_dryer_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Expenditures on electric heat pump clother dryers"
+    },
+    {
+      "name": "home_energy_audit_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Expenditures on home energy audits"
+    },
+    {
+      "name": "heat_pump_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Expenditures on heat pumps"
+    },
+    {
+      "name": "energy_efficient_window_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Energy efficient window expenditures"
+    },
+    {
+      "name": "small_wind_energy_property_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Qualified small wind energy property expenditures"
+    },
+    {
+      "name": "geothermal_heat_pump_property_expenditures",
+      "entity": "tax_unit",
+      "type": "float",
+      "unit": "USD/year",
+      "definition": "Qualified geothermal heat pump property expenditures"
+    }
+  ]
+}
