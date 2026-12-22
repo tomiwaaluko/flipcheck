@@ -7,15 +7,18 @@ database constraints, AST bounds, and approval hashes cannot drift.
 from __future__ import annotations
 
 import json
+import math
+import unicodedata
 from decimal import Decimal
 from enum import Enum
 from hashlib import sha256
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlparse
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-CONTRACT_SCHEMA_VERSION = "2026-12-22.v1"
+CONTRACT_SCHEMA_VERSION = "2026-12-22.v2"
 
 ALLOWED_ENGINE_VERSIONS: frozenset[str] = frozenset({"2.239.23", "2.239.12"})
 LIVE_ENGINE_VERSION = "2.239.23"
@@ -24,12 +27,15 @@ MAX_AST_DEPTH = 32
 MAX_AST_NODES = 256
 MAX_RULE_JSON_BYTES = 16_384
 MAX_RULE_TEXT_BYTES = 25_600
+MAX_REQUEST_BODY_BYTES = 262_144
+MAX_JSON_DEPTH = 64
 MAX_CUSTOM_HOUSEHOLDS = 100
 MAX_PRESET_HOUSEHOLDS = 252
 ENGINE_CHUNK_SIZE = 40
 
 LEASE_TTL_SECONDS = 300
-ENGINE_JOB_TIMEOUT_SECONDS = 180
+ENGINE_CHUNK_TIMEOUT_SECONDS = 240
+MAX_ATTEMPTS = 3
 MAX_QUEUED_JOBS = 5
 
 MAX_OUTPUT_TOKENS = 2500
@@ -158,14 +164,45 @@ def _json_default(value: Any) -> Any:
         return value.model_dump(mode="json")
     if isinstance(value, Enum):
         return value.value
-    if isinstance(value, Decimal):
-        return str(value)
     raise TypeError(f"object of type {type(value).__name__} is not JSON serializable")
+
+
+def normalize_json(value: Any, depth: int = 0) -> Any:
+    """Return JSON data in the one form that is stored and hashed.
+
+    Whole numbers become integers and -0.0 becomes 0, so a rule hashes the same
+    after a trip through JavaScript or JSONB. Text becomes Unicode NFC. Raises
+    ValueError for data that PostgreSQL or the engine cannot hold. Objects that
+    are not plain JSON are returned unchanged.
+    """
+
+    if depth > MAX_JSON_DEPTH:
+        raise ValueError(f"JSON exceeds maximum nesting depth {MAX_JSON_DEPTH}")
+    if type(value) is str:
+        if "\x00" in value or any("\ud800" <= char <= "\udfff" for char in value):
+            raise ValueError("text must not contain NUL or unpaired surrogate characters")
+        return unicodedata.normalize("NFC", value)
+    if type(value) in (int, float):
+        try:
+            number = float(value)
+        except OverflowError:
+            number = math.inf
+        if not math.isfinite(number):
+            raise ValueError("numbers must be finite and within float range")
+        return int(number) if number.is_integer() and abs(number) < 2**53 else number
+    if isinstance(value, (list, tuple)):
+        return [normalize_json(item, depth + 1) for item in value]
+    if isinstance(value, dict):
+        out = {normalize_json(key, depth + 1): normalize_json(item, depth + 1) for key, item in value.items()}
+        if len(out) != len(value):
+            raise ValueError("object keys must stay distinct after Unicode normalization")
+        return out
+    return value
 
 
 def canonical_json(value: Any) -> str:
     return json.dumps(
-        value,
+        normalize_json(value),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
@@ -179,10 +216,22 @@ def sha256_canonical(value: Any) -> str:
 
 
 def validate_http_url(url: str) -> str:
-    parsed = urlparse(url.strip())
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"citation URL must use http:// or https:// with host: {url!r}")
-    return url.strip()
+    url = url.strip()
+    try:
+        parsed = urlparse(url)
+        safe = (
+            parsed.scheme.lower() in {"http", "https"}
+            and parsed.hostname
+            and parsed.username is None
+            and parsed.port != 0
+            and "\\" not in url
+            and not any(char.isspace() or ord(char) < 32 for char in url)
+        )
+    except ValueError:
+        safe = False
+    if not safe:
+        raise ValueError("citation URL must use http:// or https:// with a host and no spaces or credentials")
+    return url
 
 
 def validate_ast_bounds(rule_ast: Any) -> tuple[int, int]:
@@ -193,10 +242,6 @@ def validate_ast_bounds(rule_ast: Any) -> tuple[int, int]:
 
     if rule_ast is None:
         return (0, 0)
-    raw_bytes = len(canonical_json(rule_ast).encode("utf-8"))
-    if raw_bytes > MAX_RULE_JSON_BYTES:
-        raise ValueError(f"rule AST exceeds {MAX_RULE_JSON_BYTES} JSON bytes ({raw_bytes})")
-
     max_depth = 0
     node_count = 0
     stack: list[tuple[Any, int]] = [(rule_ast, 0)]
@@ -222,18 +267,66 @@ def validate_ast_bounds(rule_ast: Any) -> tuple[int, int]:
             raise ValueError("AST nodes cannot be JSON objects")
         elif node is not None and not isinstance(node, (bool, int, float, str)):
             raise ValueError(f"unsupported AST literal type {type(node).__name__}")
+
+    raw_bytes = len(canonical_json(rule_ast).encode("utf-8"))
+    if raw_bytes > MAX_RULE_JSON_BYTES:
+        raise ValueError(f"rule AST exceeds {MAX_RULE_JSON_BYTES} JSON bytes ({raw_bytes})")
     return (max_depth, node_count)
 
 
+def _check_rule(rule: Any) -> Any:
+    validate_ast_bounds(rule)
+    return rule
+
+
+def _require_rule(rule: Any) -> Any:
+    if rule is None:
+        raise ValueError("a rule is required for approval")
+    return rule
+
+
+def _limit_rule_text(text: str) -> str:
+    size = len(text.encode("utf-8"))
+    if size > MAX_RULE_TEXT_BYTES:
+        raise ValueError(f"text exceeds {MAX_RULE_TEXT_BYTES} UTF-8 bytes ({size})")
+    return text
+
+
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_assignment=True)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _normalize(cls, value: Any) -> Any:
+        return normalize_json(value)
+
+
+Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+StateCode = Annotated[str, StringConstraints(to_upper=True, pattern=r"^[A-Za-z]{2}$")]
+Period = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}(-(0[1-9]|1[0-2]))?$")]
+Name = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+RuleText = Annotated[str, StringConstraints(min_length=1), AfterValidator(_limit_rule_text)]
+RuleAst = Annotated[Any, AfterValidator(_check_rule)]
+Scalar = bool | int | float | Annotated[str, StringConstraints(max_length=500)] | None
+ScalarMap = Annotated[dict[Name, Scalar], Field(max_length=64)]
+
+
+def _check_context_defaults(value: dict[str, Any]) -> dict[str, Any]:
+    state_code = value.get("state_code")
+    code = state_code.upper() if isinstance(state_code, str) else ""
+    if not (len(code) == 2 and code.isascii() and code.isalpha()):
+        raise ValueError("context_defaults must include a two-letter state_code")
+    return {**value, "state_code": code}
+
+
+ContextDefaults = Annotated[ScalarMap, AfterValidator(_check_context_defaults)]
 
 
 class SourceExcerpt(StrictModel):
     citation: str = Field(min_length=1, max_length=500)
     url: str = Field(min_length=1, max_length=2000)
     accessed: str = Field(min_length=4, max_length=40)
-    text: str = Field(min_length=1)
+    text: RuleText
 
     @field_validator("url")
     @classmethod
@@ -241,34 +334,53 @@ class SourceExcerpt(StrictModel):
         return validate_http_url(value)
 
 
+def _limit_sources(sources: list[SourceExcerpt]) -> list[SourceExcerpt]:
+    _limit_rule_text("".join(source.text for source in sources))
+    return sources
+
+
+SourceList = Annotated[list[SourceExcerpt], Field(min_length=1, max_length=20), AfterValidator(_limit_sources)]
+
+
 class OutputVariableSpec(StrictModel):
-    name: str = Field(min_length=1, max_length=128)
+    name: Name
     entity: str = Field(min_length=1, max_length=64)
     type: OutputVarType
     definition: str = Field(min_length=1, max_length=1000)
 
 
 class InputFieldSpec(StrictModel):
-    name: str = Field(min_length=1, max_length=128)
+    name: Name
     entity: str = Field(min_length=1, max_length=64)
     type: str = Field(min_length=1, max_length=32)
     unit: str = Field(max_length=64)
     definition: str = Field(min_length=1, max_length=1000)
 
 
+InputFieldList = Annotated[list[InputFieldSpec], Field(min_length=1, max_length=64)]
+
+
 class ClauseSpec(StrictModel):
     id: str = Field(min_length=1, max_length=32)
     type: ClauseType
-    quote: str = Field(min_length=1)
-    fields: list[str] = Field(default_factory=list)
+    quote: str = Field(min_length=1, max_length=4000)
+    fields: list[Name] = Field(default_factory=list, max_length=64)
+
+
+ClauseList = Annotated[list[ClauseSpec], Field(max_length=64)]
 
 
 class OpenQuestion(StrictModel):
+    """A decision the text leaves open. The person's answer goes in resolved_value."""
+
     id: str = Field(min_length=1, max_length=64)
     prompt: str = Field(min_length=1, max_length=1000)
     default_assumption: str = Field(default="", max_length=500)
-    resolved_value: Any = None
-    affected_clause_ids: list[str] = Field(default_factory=list)
+    resolved_value: Scalar = None
+    affected_clause_ids: list[Name] = Field(default_factory=list, max_length=64)
+
+
+OpenQuestionList = Annotated[list[OpenQuestion], Field(max_length=64)]
 
 
 class UnmappedSentence(StrictModel):
@@ -276,49 +388,54 @@ class UnmappedSentence(StrictModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-class CompilationPayload(StrictModel):
-    abstain: bool = False
-    abstain_reason: str = ""
-    clauses: list[ClauseSpec] = Field(default_factory=list)
-    rule: Any = None
-    unmapped_sentences: list[UnmappedSentence] = Field(default_factory=list)
-    open_questions: list[OpenQuestion] = Field(default_factory=list)
-    notes: str = ""
+UnmappedList = Annotated[list[UnmappedSentence], Field(max_length=1000)]
 
-    @model_validator(mode="after")
-    def _validate_ast(self) -> "CompilationPayload":
-        if self.rule is not None:
-            validate_ast_bounds(self.rule)
-        return self
+
+class CompilationPayload(StrictModel):
+    """What the model returns. It is stored and served as CompilationResponse."""
+
+    abstain: bool = False
+    abstain_reason: str = Field(default="", max_length=4000)
+    clauses: ClauseList = Field(default_factory=list)
+    rule: RuleAst = None
+    unmapped_sentences: UnmappedList = Field(default_factory=list)
+    open_questions: OpenQuestionList = Field(default_factory=list)
+    notes: str = Field(default="", max_length=4000)
+
+
+class CompilationResponse(StrictModel):
+    id: UUID
+    run_id: UUID
+    revision: int = Field(ge=1)
+    source_origin: SourceOrigin
+    clauses: ClauseList
+    rule: RuleAst
+    open_questions: OpenQuestionList
+    unmapped_sentences: UnmappedList
+    checker_valid: bool
+    checker_warnings: list[str]
+    created_at: str
 
 
 class RunCreateRequest(StrictModel):
     case_id: str | None = Field(default=None, max_length=64)
-    rule_text: str = Field(min_length=1)
-    sources: list[SourceExcerpt] = Field(min_length=1)
+    rule_text: RuleText
+    sources: SourceList
     output_variable: OutputVariableSpec
-    input_fields: list[InputFieldSpec] = Field(min_length=1)
-    jurisdiction: str = Field(min_length=2, max_length=16)
-    period: str = Field(min_length=4, max_length=16)
+    input_fields: InputFieldList
+    jurisdiction: StateCode
+    period: Period
     use_cached_preset: bool = False
-
-    @field_validator("rule_text")
-    @classmethod
-    def _check_rule_text_size(cls, value: str) -> str:
-        byte_len = len(value.encode("utf-8"))
-        if byte_len > MAX_RULE_TEXT_BYTES:
-            raise ValueError(f"rule_text exceeds {MAX_RULE_TEXT_BYTES} UTF-8 bytes ({byte_len})")
-        return value
 
 
 class RunResponse(StrictModel):
-    id: str
+    id: UUID
     status: RunStatus
     case_id: str | None = None
     jurisdiction: str
     period: str
-    active_compilation_id: str | None = None
-    approved_hash: str | None = None
+    active_compilation_id: UUID | None = None
+    approved_hash: Sha256Hex | None = None
     total_cost_usd: Decimal = Decimal("0")
     data_origin: DataOrigin = DataOrigin.LIVE_ENGINE
     preset_disclosure: str | None = None
@@ -326,67 +443,124 @@ class RunResponse(StrictModel):
     updated_at: str
 
 
-class RevisionCreateRequest(StrictModel):
-    base_compilation_id: str = Field(min_length=1)
-    clauses: list[ClauseSpec] = Field(min_length=1)
-    rule: Any
-    open_questions: list[OpenQuestion] = Field(default_factory=list)
-    notes: str = ""
+class RunStepEvent(StrictModel):
+    """The JSON in each `data:` line of the event stream; `id:` is step_index."""
 
-    @model_validator(mode="after")
-    def _validate_ast(self) -> "RevisionCreateRequest":
-        validate_ast_bounds(self.rule)
-        return self
+    step_index: int = Field(ge=0)
+    step_type: StepType
+    status: StepStatus
+    model_id: str | None = None
+    provider: str | None = None
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cost_usd: Decimal = Decimal("0")
+    latency_ms: int = Field(default=0, ge=0)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    error_text: str | None = None
+    created_at: str
+
+
+class PresetResponse(StrictModel):
+    case_id: str
+    title: str
+    disclosure: str | None = None
+    request: RunCreateRequest
+
+
+class EngineVariablesResponse(StrictModel):
+    """The supported variables, with entity and type read from the engine itself."""
+
+    engine_version: str
+    output_variables: list[OutputVariableSpec]
+    input_fields: list[InputFieldSpec]
+
+
+class RevisionCreateRequest(StrictModel):
+    base_compilation_id: UUID
+    clauses: Annotated[ClauseList, Field(min_length=1)]
+    rule: RuleAst
+    open_questions: OpenQuestionList = Field(default_factory=list)
+
+
+class ApprovalPreviewRequest(StrictModel):
+    compilation_id: UUID
+    context_defaults: ContextDefaults
+
+
+class ApprovalTarget(StrictModel):
+    """Everything a person approves. The approval hash covers all of it and nothing else."""
+
+    schema_version: str = CONTRACT_SCHEMA_VERSION
+    compilation_id: UUID
+    clauses: Annotated[ClauseList, Field(min_length=1)]
+    rule: Annotated[RuleAst, AfterValidator(_require_rule)]
+    open_questions: OpenQuestionList
+    context_defaults: ContextDefaults
+    output_variable: OutputVariableSpec
+    input_fields: InputFieldList
+    rule_text: RuleText
+    sources: SourceList
+    period: Period
+    jurisdiction: StateCode
+
+
+class ApprovalPreviewResponse(StrictModel):
+    """The browser shows target and sends approval_hash back unchanged."""
+
+    approval_hash: Sha256Hex
+    target: ApprovalTarget
 
 
 class ApprovalRequest(StrictModel):
-    compilation_id: str = Field(min_length=1)
-    approval_hash: str = Field(min_length=64, max_length=64)
-    approved_clauses: list[ClauseSpec] = Field(min_length=1)
-    question_answers: dict[str, Any] = Field(default_factory=dict)
-    context_defaults: dict[str, Any]
+    compilation_id: UUID
+    approval_hash: Sha256Hex
+    context_defaults: ContextDefaults
     reviewer_label: str = Field(default="human_reviewer", min_length=1, max_length=120)
-
-    @field_validator("context_defaults")
-    @classmethod
-    def _require_state_code(cls, value: dict[str, Any]) -> dict[str, Any]:
-        state_code = value.get("state_code")
-        if not isinstance(state_code, str) or len(state_code.strip()) < 2:
-            raise ValueError("context_defaults must include a valid state_code")
-        return value
 
 
 class ExecuteRequest(StrictModel):
-    approval_hash: str = Field(min_length=64, max_length=64)
+    approval_hash: Sha256Hex
     include_seeded_historical: bool = False
 
 
 class HouseholdInputRow(StrictModel):
     id: str = Field(min_length=1, max_length=64)
-    inputs: dict[str, Any]
+    inputs: ScalarMap
 
 
 class EngineJobRequest(StrictModel):
-    run_id: str = Field(min_length=1)
-    approval_hash: str = Field(min_length=64, max_length=64)
+    """Built by the server for the engine worker; is_preset is never taken from a request."""
+
+    run_id: UUID
+    approval_hash: Sha256Hex
     engine_version: str
-    period: str = Field(min_length=4, max_length=16)
+    period: Period
     output_variable: OutputVariableSpec
-    input_fields: list[InputFieldSpec]
+    input_fields: InputFieldList
+    is_preset: bool = False
     households: list[HouseholdInputRow] = Field(min_length=1, max_length=MAX_PRESET_HOUSEHOLDS)
 
     @field_validator("engine_version")
     @classmethod
     def _check_engine_version(cls, value: str) -> str:
-        if value not in ALLOWED_ENGINE_VERSIONS:
-            raise ValueError(f"engine_version {value!r} not in allowlist {sorted(ALLOWED_ENGINE_VERSIONS)}")
+        if value != LIVE_ENGINE_VERSION:
+            raise ValueError(f"engine jobs run only {LIVE_ENGINE_VERSION}")
         return value
+
+    @model_validator(mode="after")
+    def _check_household_limit(self) -> "EngineJobRequest":
+        if len(self.households) > MAX_CUSTOM_HOUSEHOLDS and not self.is_preset:
+            raise ValueError(f"custom runs are limited to {MAX_CUSTOM_HOUSEHOLDS} households")
+        return self
 
 
 class EngineJobResponse(StrictModel):
-    job_id: str
+    job_id: UUID
     status: EngineJobStatus
     engine_version: str
+    queue_position: int | None = Field(default=None, ge=0)
+    attempt: int = Field(ge=0, le=MAX_ATTEMPTS)
+    heartbeat_at: str | None = None
     progress_done: int = Field(ge=0)
     progress_total: int = Field(ge=0)
     results_count: int = Field(ge=0)
@@ -394,34 +568,51 @@ class EngineJobResponse(StrictModel):
 
 
 class FindingRow(StrictModel):
-    id: str
+    id: UUID
     pair_id: str
     changed_field: str
-    left_inputs: dict[str, Any]
-    right_inputs: dict[str, Any]
-    expected_left: Any = None
-    expected_right: Any = None
+    left_inputs: ScalarMap
+    right_inputs: ScalarMap
+    expected_left: Scalar = None
+    expected_right: Scalar = None
     engine_outputs: dict[str, Any]
     review_label: ReviewLabel
     data_origin: DataOrigin
     preset_disclosure: str | None = None
     clause_quote: str = ""
 
+    @model_validator(mode="after")
+    def _require_disclosure(self) -> "FindingRow":
+        if self.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX and not self.preset_disclosure:
+            raise ValueError("KNOWN_HISTORICAL_FIX findings need a preset_disclosure")
+        return self
+
 
 class ExportBundle(StrictModel):
-    schema_version: str = CONTRACT_SCHEMA_VERSION
-    run_id: str
-    approval_hash: str = Field(min_length=64, max_length=64)
+    """Self-checking: approval_hash must match target, so a reader can verify the approval."""
+
+    run_id: UUID
+    approval_hash: Sha256Hex
+    target: ApprovalTarget
     case_id: str | None = None
-    jurisdiction: str
-    period: str
-    output_variable: OutputVariableSpec
-    sources: list[SourceExcerpt]
-    approved_clauses: list[ClauseSpec]
+    engine_versions: list[str] = Field(min_length=1)
     findings: list[FindingRow]
     data_origin: DataOrigin
     preset_disclosure: str | None = None
     exported_at: str
+
+    @field_validator("engine_versions")
+    @classmethod
+    def _check_engine_versions(cls, value: list[str]) -> list[str]:
+        if not set(value) <= ALLOWED_ENGINE_VERSIONS:
+            raise ValueError(f"engine_versions must be in {sorted(ALLOWED_ENGINE_VERSIONS)}")
+        return value
+
+    @model_validator(mode="after")
+    def _check_approval_hash(self) -> "ExportBundle":
+        if compute_approval_hash(self.target) != self.approval_hash:
+            raise ValueError("approval_hash does not match target")
+        return self
 
 
 class UpstreamPackageOffer(StrictModel):
@@ -447,59 +638,44 @@ class ErrorResponse(StrictModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
-def compute_sources_sha256(sources: list[SourceExcerpt | dict[str, Any]]) -> str:
-    normalized = [
-        src.model_dump(mode="json") if isinstance(src, BaseModel) else SourceExcerpt.model_validate(src).model_dump(mode="json")
-        for src in sources
-    ]
-    return sha256_canonical(normalized)
-
-
 def compute_request_hash(request: RunCreateRequest | dict[str, Any]) -> str:
-    model = request if isinstance(request, RunCreateRequest) else RunCreateRequest.model_validate(request)
-    return sha256_canonical(model.model_dump(mode="json"))
+    return sha256_canonical(RunCreateRequest.model_validate(request))
 
 
-def compute_approval_hash(
-    *,
-    compilation_id: str,
-    clauses: list[ClauseSpec | dict[str, Any]],
-    rule_ast: Any,
-    context_defaults: dict[str, Any],
-    output_variable: OutputVariableSpec | dict[str, Any],
-    period: str,
-    jurisdiction: str,
-    sources_sha256: str,
-    schema_version: str = CONTRACT_SCHEMA_VERSION,
-) -> str:
-    """Compute canonical SHA-256 over the complete approved evaluation target.
+def compute_approval_hash(target: ApprovalTarget | dict[str, Any]) -> str:
+    """Hash the complete approval target. Only the server calls this.
 
-    Changing any clause, rule AST, context default, output variable, period,
-    jurisdiction, source excerpt, or schema version invalidates the hash.
+    /approval-preview, /approve and /execute each rebuild the target from stored
+    rows, so a changed row, rule or schema version gives a different hash.
     """
 
-    state_code = context_defaults.get("state_code")
-    if not isinstance(state_code, str) or len(state_code.strip()) < 2:
-        raise ValueError("context_defaults must include state_code")
-    validate_ast_bounds(rule_ast)
-    norm_clauses = [
-        c.model_dump(mode="json") if isinstance(c, BaseModel) else ClauseSpec.model_validate(c).model_dump(mode="json")
-        for c in clauses
-    ]
-    norm_output = (
-        output_variable.model_dump(mode="json")
-        if isinstance(output_variable, BaseModel)
-        else OutputVariableSpec.model_validate(output_variable).model_dump(mode="json")
-    )
-    payload = {
-        "schema_version": schema_version,
-        "compilation_id": compilation_id,
-        "clauses": norm_clauses,
-        "rule_ast": rule_ast,
-        "context_defaults": context_defaults,
-        "output_variable": norm_output,
-        "period": period,
-        "jurisdiction": jurisdiction,
-        "sources_sha256": sources_sha256,
-    }
-    return sha256_canonical(payload)
+    return sha256_canonical(ApprovalTarget.model_validate(target))
+
+
+def compute_household_fingerprint(
+    inputs: dict[str, Any], input_fields: list[InputFieldSpec | dict[str, Any]]
+) -> str:
+    """Hash a household as the engine sees it: each value with its declared entity.
+
+    Without the entity, a request that declares a field on the wrong entity would
+    share cached results with a correct one.
+    """
+
+    entities = {field.name: field.entity for field in map(InputFieldSpec.model_validate, input_fields)}
+    undeclared = sorted(set(inputs) - set(entities))
+    if undeclared:
+        raise ValueError(f"inputs not declared in input_fields: {undeclared}")
+    return sha256_canonical({name: [entities[name], value] for name, value in inputs.items()})
+
+
+def check_declared_fields(request: RunCreateRequest, engine: EngineVariablesResponse) -> None:
+    """Raise ValueError when a declared variable does not match the engine's own metadata."""
+
+    for declared, supported in (
+        ([request.output_variable], engine.output_variables),
+        (request.input_fields, engine.input_fields),
+    ):
+        known = {variable.name: (variable.entity, variable.type) for variable in supported}
+        for variable in declared:
+            if known.get(variable.name) != (variable.entity, variable.type):
+                raise ValueError(f"{variable.name} is unsupported or declared with the wrong entity or type")

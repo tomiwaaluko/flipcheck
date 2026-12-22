@@ -1,36 +1,111 @@
 {
   "components": {
     "schemas": {
-      "ApprovalRequest": {
+      "ApprovalPreviewRequest": {
         "additionalProperties": false,
         "properties": {
-          "approval_hash": {
-            "maxLength": 64,
-            "minLength": 64,
-            "title": "Approval Hash",
-            "type": "string"
-          },
-          "approved_clauses": {
-            "items": {
-              "$ref": "#/components/schemas/ClauseSpec"
-            },
-            "minItems": 1,
-            "title": "Approved Clauses",
-            "type": "array"
-          },
           "compilation_id": {
-            "minLength": 1,
+            "format": "uuid",
             "title": "Compilation Id",
             "type": "string"
           },
           "context_defaults": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
             "title": "Context Defaults",
             "type": "object"
+          }
+        },
+        "required": [
+          "compilation_id",
+          "context_defaults"
+        ],
+        "title": "ApprovalPreviewRequest",
+        "type": "object"
+      },
+      "ApprovalPreviewResponse": {
+        "additionalProperties": false,
+        "description": "The browser shows target and sends approval_hash back unchanged.",
+        "properties": {
+          "approval_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approval Hash",
+            "type": "string"
           },
-          "question_answers": {
-            "additionalProperties": true,
-            "title": "Question Answers",
+          "target": {
+            "$ref": "#/components/schemas/ApprovalTarget"
+          }
+        },
+        "required": [
+          "approval_hash",
+          "target"
+        ],
+        "title": "ApprovalPreviewResponse",
+        "type": "object"
+      },
+      "ApprovalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approval Hash",
+            "type": "string"
+          },
+          "compilation_id": {
+            "format": "uuid",
+            "title": "Compilation Id",
+            "type": "string"
+          },
+          "context_defaults": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "title": "Context Defaults",
             "type": "object"
           },
           "reviewer_label": {
@@ -44,10 +119,125 @@
         "required": [
           "compilation_id",
           "approval_hash",
-          "approved_clauses",
           "context_defaults"
         ],
         "title": "ApprovalRequest",
+        "type": "object"
+      },
+      "ApprovalTarget": {
+        "additionalProperties": false,
+        "description": "Everything a person approves. The approval hash covers all of it and nothing else.",
+        "properties": {
+          "clauses": {
+            "items": {
+              "$ref": "#/components/schemas/ClauseSpec"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Clauses",
+            "type": "array"
+          },
+          "compilation_id": {
+            "format": "uuid",
+            "title": "Compilation Id",
+            "type": "string"
+          },
+          "context_defaults": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "title": "Context Defaults",
+            "type": "object"
+          },
+          "input_fields": {
+            "items": {
+              "$ref": "#/components/schemas/InputFieldSpec"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Input Fields",
+            "type": "array"
+          },
+          "jurisdiction": {
+            "pattern": "^[A-Za-z]{2}$",
+            "title": "Jurisdiction",
+            "type": "string"
+          },
+          "open_questions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestion"
+            },
+            "maxItems": 64,
+            "title": "Open Questions",
+            "type": "array"
+          },
+          "output_variable": {
+            "$ref": "#/components/schemas/OutputVariableSpec"
+          },
+          "period": {
+            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+            "title": "Period",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule"
+          },
+          "rule_text": {
+            "minLength": 1,
+            "title": "Rule Text",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "2026-12-22.v2",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceExcerpt"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "compilation_id",
+          "clauses",
+          "rule",
+          "open_questions",
+          "context_defaults",
+          "output_variable",
+          "input_fields",
+          "rule_text",
+          "sources",
+          "period",
+          "jurisdiction"
+        ],
+        "title": "ApprovalTarget",
         "type": "object"
       },
       "ClauseSpec": {
@@ -55,8 +245,11 @@
         "properties": {
           "fields": {
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 64,
             "title": "Fields",
             "type": "array"
           },
@@ -67,6 +260,7 @@
             "type": "string"
           },
           "quote": {
+            "maxLength": 4000,
             "minLength": 1,
             "title": "Quote",
             "type": "string"
@@ -98,50 +292,84 @@
         "title": "ClauseType",
         "type": "string"
       },
-      "CompilationPayload": {
+      "CompilationResponse": {
         "additionalProperties": false,
         "properties": {
-          "abstain": {
-            "default": false,
-            "title": "Abstain",
+          "checker_valid": {
+            "title": "Checker Valid",
             "type": "boolean"
           },
-          "abstain_reason": {
-            "default": "",
-            "title": "Abstain Reason",
-            "type": "string"
+          "checker_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Checker Warnings",
+            "type": "array"
           },
           "clauses": {
             "items": {
               "$ref": "#/components/schemas/ClauseSpec"
             },
+            "maxItems": 64,
             "title": "Clauses",
             "type": "array"
           },
-          "notes": {
-            "default": "",
-            "title": "Notes",
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
             "type": "string"
           },
           "open_questions": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestion"
             },
+            "maxItems": 64,
             "title": "Open Questions",
             "type": "array"
           },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
           "rule": {
             "title": "Rule"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "source_origin": {
+            "$ref": "#/components/schemas/SourceOrigin"
           },
           "unmapped_sentences": {
             "items": {
               "$ref": "#/components/schemas/UnmappedSentence"
             },
+            "maxItems": 1000,
             "title": "Unmapped Sentences",
             "type": "array"
           }
         },
-        "title": "CompilationPayload",
+        "required": [
+          "id",
+          "run_id",
+          "revision",
+          "source_origin",
+          "clauses",
+          "rule",
+          "open_questions",
+          "unmapped_sentences",
+          "checker_valid",
+          "checker_warnings",
+          "created_at"
+        ],
+        "title": "CompilationResponse",
         "type": "object"
       },
       "DataOrigin": {
@@ -153,65 +381,15 @@
         "title": "DataOrigin",
         "type": "string"
       },
-      "EngineJobRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "approval_hash": {
-            "maxLength": 64,
-            "minLength": 64,
-            "title": "Approval Hash",
-            "type": "string"
-          },
-          "engine_version": {
-            "title": "Engine Version",
-            "type": "string"
-          },
-          "households": {
-            "items": {
-              "$ref": "#/components/schemas/HouseholdInputRow"
-            },
-            "maxItems": 252,
-            "minItems": 1,
-            "title": "Households",
-            "type": "array"
-          },
-          "input_fields": {
-            "items": {
-              "$ref": "#/components/schemas/InputFieldSpec"
-            },
-            "title": "Input Fields",
-            "type": "array"
-          },
-          "output_variable": {
-            "$ref": "#/components/schemas/OutputVariableSpec"
-          },
-          "period": {
-            "maxLength": 16,
-            "minLength": 4,
-            "title": "Period",
-            "type": "string"
-          },
-          "run_id": {
-            "minLength": 1,
-            "title": "Run Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "run_id",
-          "approval_hash",
-          "engine_version",
-          "period",
-          "output_variable",
-          "input_fields",
-          "households"
-        ],
-        "title": "EngineJobRequest",
-        "type": "object"
-      },
       "EngineJobResponse": {
         "additionalProperties": false,
         "properties": {
+          "attempt": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Attempt",
+            "type": "integer"
+          },
           "engine_version": {
             "title": "Engine Version",
             "type": "string"
@@ -227,7 +405,19 @@
             ],
             "title": "Error Text"
           },
+          "heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat At"
+          },
           "job_id": {
+            "format": "uuid",
             "title": "Job Id",
             "type": "string"
           },
@@ -240,6 +430,18 @@
             "minimum": 0.0,
             "title": "Progress Total",
             "type": "integer"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
           },
           "results_count": {
             "minimum": 0.0,
@@ -254,6 +456,7 @@
           "job_id",
           "status",
           "engine_version",
+          "attempt",
           "progress_done",
           "progress_total",
           "results_count"
@@ -270,6 +473,37 @@
         ],
         "title": "EngineJobStatus",
         "type": "string"
+      },
+      "EngineVariablesResponse": {
+        "additionalProperties": false,
+        "description": "The supported variables, with entity and type read from the engine itself.",
+        "properties": {
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "input_fields": {
+            "items": {
+              "$ref": "#/components/schemas/InputFieldSpec"
+            },
+            "title": "Input Fields",
+            "type": "array"
+          },
+          "output_variables": {
+            "items": {
+              "$ref": "#/components/schemas/OutputVariableSpec"
+            },
+            "title": "Output Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine_version",
+          "output_variables",
+          "input_fields"
+        ],
+        "title": "EngineVariablesResponse",
+        "type": "object"
       },
       "ErrorResponse": {
         "additionalProperties": false,
@@ -299,8 +533,7 @@
         "additionalProperties": false,
         "properties": {
           "approval_hash": {
-            "maxLength": 64,
-            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
             "title": "Approval Hash",
             "type": "string"
           },
@@ -318,19 +551,12 @@
       },
       "ExportBundle": {
         "additionalProperties": false,
+        "description": "Self-checking: approval_hash must match target, so a reader can verify the approval.",
         "properties": {
           "approval_hash": {
-            "maxLength": 64,
-            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
             "title": "Approval Hash",
             "type": "string"
-          },
-          "approved_clauses": {
-            "items": {
-              "$ref": "#/components/schemas/ClauseSpec"
-            },
-            "title": "Approved Clauses",
-            "type": "array"
           },
           "case_id": {
             "anyOf": [
@@ -346,6 +572,14 @@
           "data_origin": {
             "$ref": "#/components/schemas/DataOrigin"
           },
+          "engine_versions": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Engine Versions",
+            "type": "array"
+          },
           "exported_at": {
             "title": "Exported At",
             "type": "string"
@@ -356,17 +590,6 @@
             },
             "title": "Findings",
             "type": "array"
-          },
-          "jurisdiction": {
-            "title": "Jurisdiction",
-            "type": "string"
-          },
-          "output_variable": {
-            "$ref": "#/components/schemas/OutputVariableSpec"
-          },
-          "period": {
-            "title": "Period",
-            "type": "string"
           },
           "preset_disclosure": {
             "anyOf": [
@@ -380,30 +603,19 @@
             "title": "Preset Disclosure"
           },
           "run_id": {
+            "format": "uuid",
             "title": "Run Id",
             "type": "string"
           },
-          "schema_version": {
-            "default": "2026-12-22.v1",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/SourceExcerpt"
-            },
-            "title": "Sources",
-            "type": "array"
+          "target": {
+            "$ref": "#/components/schemas/ApprovalTarget"
           }
         },
         "required": [
           "run_id",
           "approval_hash",
-          "jurisdiction",
-          "period",
-          "output_variable",
-          "sources",
-          "approved_clauses",
+          "target",
+          "engine_versions",
           "findings",
           "data_origin",
           "exported_at"
@@ -432,17 +644,78 @@
             "type": "object"
           },
           "expected_left": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Expected Left"
           },
           "expected_right": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Expected Right"
           },
           "id": {
+            "format": "uuid",
             "title": "Id",
             "type": "string"
           },
           "left_inputs": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
             "title": "Left Inputs",
             "type": "object"
           },
@@ -465,7 +738,31 @@
             "$ref": "#/components/schemas/ReviewLabel"
           },
           "right_inputs": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
             "title": "Right Inputs",
             "type": "object"
           }
@@ -481,41 +778,6 @@
           "data_origin"
         ],
         "title": "FindingRow",
-        "type": "object"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
-      },
-      "HouseholdInputRow": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          },
-          "inputs": {
-            "additionalProperties": true,
-            "title": "Inputs",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "inputs"
-        ],
-        "title": "HouseholdInputRow",
         "type": "object"
       },
       "InputFieldSpec": {
@@ -563,11 +825,15 @@
       },
       "OpenQuestion": {
         "additionalProperties": false,
+        "description": "A decision the text leaves open. The person's answer goes in resolved_value.",
         "properties": {
           "affected_clause_ids": {
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 64,
             "title": "Affected Clause Ids",
             "type": "array"
           },
@@ -590,6 +856,24 @@
             "type": "string"
           },
           "resolved_value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Resolved Value"
           }
         },
@@ -644,6 +928,40 @@
         "title": "OutputVariableSpec",
         "type": "object"
       },
+      "PresetResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "disclosure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclosure"
+          },
+          "request": {
+            "$ref": "#/components/schemas/RunCreateRequest-Output"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "title",
+          "request"
+        ],
+        "title": "PresetResponse",
+        "type": "object"
+      },
       "ReviewLabel": {
         "enum": [
           "NEEDS_REVIEW",
@@ -657,7 +975,7 @@
         "additionalProperties": false,
         "properties": {
           "base_compilation_id": {
-            "minLength": 1,
+            "format": "uuid",
             "title": "Base Compilation Id",
             "type": "string"
           },
@@ -665,19 +983,16 @@
             "items": {
               "$ref": "#/components/schemas/ClauseSpec"
             },
+            "maxItems": 64,
             "minItems": 1,
             "title": "Clauses",
             "type": "array"
-          },
-          "notes": {
-            "default": "",
-            "title": "Notes",
-            "type": "string"
           },
           "open_questions": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestion"
             },
+            "maxItems": 64,
             "title": "Open Questions",
             "type": "array"
           },
@@ -693,7 +1008,7 @@
         "title": "RevisionCreateRequest",
         "type": "object"
       },
-      "RunCreateRequest": {
+      "RunCreateRequest-Input": {
         "additionalProperties": false,
         "properties": {
           "case_id": {
@@ -712,13 +1027,13 @@
             "items": {
               "$ref": "#/components/schemas/InputFieldSpec"
             },
+            "maxItems": 64,
             "minItems": 1,
             "title": "Input Fields",
             "type": "array"
           },
           "jurisdiction": {
-            "maxLength": 16,
-            "minLength": 2,
+            "pattern": "^[A-Za-z]{2}$",
             "title": "Jurisdiction",
             "type": "string"
           },
@@ -726,8 +1041,7 @@
             "$ref": "#/components/schemas/OutputVariableSpec"
           },
           "period": {
-            "maxLength": 16,
-            "minLength": 4,
+            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
             "title": "Period",
             "type": "string"
           },
@@ -740,6 +1054,75 @@
             "items": {
               "$ref": "#/components/schemas/SourceExcerpt"
             },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          },
+          "use_cached_preset": {
+            "default": false,
+            "title": "Use Cached Preset",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rule_text",
+          "sources",
+          "output_variable",
+          "input_fields",
+          "jurisdiction",
+          "period"
+        ],
+        "title": "RunCreateRequest",
+        "type": "object"
+      },
+      "RunCreateRequest-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "input_fields": {
+            "items": {
+              "$ref": "#/components/schemas/InputFieldSpec"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Input Fields",
+            "type": "array"
+          },
+          "jurisdiction": {
+            "pattern": "^[A-Za-z]{2}$",
+            "title": "Jurisdiction",
+            "type": "string"
+          },
+          "output_variable": {
+            "$ref": "#/components/schemas/OutputVariableSpec"
+          },
+          "period": {
+            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+            "title": "Period",
+            "type": "string"
+          },
+          "rule_text": {
+            "minLength": 1,
+            "title": "Rule Text",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceExcerpt"
+            },
+            "maxItems": 20,
             "minItems": 1,
             "title": "Sources",
             "type": "array"
@@ -767,6 +1150,7 @@
           "active_compilation_id": {
             "anyOf": [
               {
+                "format": "uuid",
                 "type": "string"
               },
               {
@@ -778,6 +1162,7 @@
           "approved_hash": {
             "anyOf": [
               {
+                "pattern": "^[0-9a-f]{64}$",
                 "type": "string"
               },
               {
@@ -806,6 +1191,7 @@
             "default": "LIVE_ENGINE"
           },
           "id": {
+            "format": "uuid",
             "title": "Id",
             "type": "string"
           },
@@ -865,6 +1251,97 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "RunStepEvent": {
+        "additionalProperties": false,
+        "description": "The JSON in each `data:` line of the event stream; `id:` is step_index.",
+        "properties": {
+          "cost_usd": {
+            "default": "0",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Text"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "step_index": {
+            "minimum": 0.0,
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "step_type": {
+            "$ref": "#/components/schemas/StepType"
+          }
+        },
+        "required": [
+          "step_index",
+          "step_type",
+          "status",
+          "created_at"
+        ],
+        "title": "RunStepEvent",
+        "type": "object"
       },
       "SourceExcerpt": {
         "additionalProperties": false,
@@ -949,6 +1426,40 @@
         "title": "SourceOfferResponse",
         "type": "object"
       },
+      "SourceOrigin": {
+        "enum": [
+          "LLM_DRAFT",
+          "HUMAN_REVISION"
+        ],
+        "title": "SourceOrigin",
+        "type": "string"
+      },
+      "StepStatus": {
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "COMPLETE",
+          "FAILED",
+          "SKIPPED"
+        ],
+        "title": "StepStatus",
+        "type": "string"
+      },
+      "StepType": {
+        "enum": [
+          "INDEX_SENTENCES",
+          "DRAFT_LLM",
+          "CHECK_AST",
+          "REVISION",
+          "APPROVAL_GATE",
+          "GENERATE_BOUNDARIES",
+          "ENGINE_CHUNK",
+          "COMPLETE",
+          "ERROR"
+        ],
+        "title": "StepType",
+        "type": "string"
+      },
       "UnmappedSentence": {
         "additionalProperties": false,
         "properties": {
@@ -999,59 +1510,19 @@
         ],
         "title": "UpstreamPackageOffer",
         "type": "object"
-      },
-      "ValidationError": {
-        "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
       }
     }
   },
   "info": {
     "description": "Human-approved regulatory clause compiler and PolicyEngine verification API (AGPL-3.0).",
     "title": "Flipcheck API",
-    "version": "2026-12-22.v1"
+    "version": "2026-12-22.v2"
   },
   "openapi": "3.1.0",
   "paths": {
     "/api/source": {
       "get": {
-        "operationId": "get_source_api_source_get",
+        "operationId": "get_source",
         "responses": {
           "200": {
             "content": {
@@ -1076,14 +1547,47 @@
         "summary": "Get Source"
       }
     },
-    "/health": {
+    "/engine/variables": {
       "get": {
-        "operationId": "health_health_get",
+        "operationId": "list_engine_variables",
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/EngineVariablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List Engine Variables"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health",
+                  "type": "object"
+                }
               }
             },
             "description": "Successful Response",
@@ -1101,15 +1605,49 @@
         "summary": "Health"
       }
     },
+    "/presets": {
+      "get": {
+        "operationId": "list_presets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PresetResponse"
+                  },
+                  "title": "Response List Presets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List Presets"
+      }
+    },
     "/runs": {
       "post": {
-        "operationId": "create_run_runs_post",
+        "description": "422 also covers a variable whose entity or type differs from /engine/variables.",
+        "operationId": "create_run",
         "parameters": [
           {
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
+              "maxLength": 200,
+              "minLength": 1,
               "title": "Idempotency-Key",
               "type": "string"
             }
@@ -1119,7 +1657,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RunCreateRequest"
+                "$ref": "#/components/schemas/RunCreateRequest-Input"
               }
             }
           },
@@ -1145,6 +1683,25 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "MALFORMED_BODY",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "402": {
             "content": {
               "application/json": {
@@ -1153,7 +1710,16 @@
                 }
               }
             },
-            "description": "SPEND_CAP_EXCEEDED"
+            "description": "SPEND_CAP_EXCEEDED",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -1163,7 +1729,35 @@
                 }
               }
             },
-            "description": "IDEMPOTENCY_KEY_CONFLICT"
+            "description": "IDEMPOTENCY_KEY_CONFLICT",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "BODY_TOO_LARGE",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -1173,7 +1767,16 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1183,7 +1786,16 @@
                 }
               }
             },
-            "description": "RATE_OR_QUEUE_LIMIT"
+            "description": "RATE_OR_QUEUE_LIMIT",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Create Run"
@@ -1191,13 +1803,14 @@
     },
     "/runs/{run_id}": {
       "get": {
-        "operationId": "get_run_runs__run_id__get",
+        "operationId": "get_run",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1231,31 +1844,195 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Get Run"
       }
     },
-    "/runs/{run_id}/approve": {
+    "/runs/{run_id}/approval-preview": {
       "post": {
-        "operationId": "approve_run_runs__run_id__approve_post",
+        "description": "Returns what would be approved and its hash. Stores nothing.",
+        "operationId": "preview_approval",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "MALFORMED_BODY",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "STALE_COMPILATION",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "BODY_TOO_LARGE",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Preview Approval"
+      }
+    },
+    "/runs/{run_id}/approve": {
+      "post": {
+        "operationId": "approve_run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1291,6 +2068,44 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "MALFORMED_BODY",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "409": {
             "content": {
               "application/json": {
@@ -1299,7 +2114,35 @@
                 }
               }
             },
-            "description": "STALE_APPROVAL_HASH"
+            "description": "STALE_APPROVAL_HASH",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "BODY_TOO_LARGE",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -1309,21 +2152,119 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Approve Run"
       }
     },
-    "/runs/{run_id}/events": {
+    "/runs/{run_id}/compilations/{compilation_id}": {
       "get": {
-        "operationId": "stream_events_runs__run_id__events_get",
+        "operationId": "get_compilation",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "compilation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Compilation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompilationResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Compilation"
+      }
+    },
+    "/runs/{run_id}/events": {
+      "get": {
+        "description": "Server-Sent Events. Each `data:` line is one RunStepEvent and `id:` is its step_index.",
+        "operationId": "stream_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1364,11 +2305,33 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStepEvent",
+                  "type": "string"
+                }
               }
             },
-            "description": "Server-Sent Events stream of run_steps",
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
             "headers": {
               "X-AGPL-Source": {
                 "description": "URL to AGPL-3.0 Corresponding Source metadata",
@@ -1383,11 +2346,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Stream Events"
@@ -1395,13 +2367,14 @@
     },
     "/runs/{run_id}/execute": {
       "post": {
-        "operationId": "execute_run_runs__run_id__execute_post",
+        "operationId": "execute_run",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1437,6 +2410,44 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "MALFORMED_BODY",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "409": {
             "content": {
               "application/json": {
@@ -1445,17 +2456,54 @@
                 }
               }
             },
-            "description": "STALE_APPROVAL_HASH"
+            "description": "STALE_APPROVAL_HASH",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "BODY_TOO_LARGE",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -1465,7 +2513,16 @@
                 }
               }
             },
-            "description": "MAX_QUEUED_JOBS_EXCEEDED"
+            "description": "MAX_QUEUED_JOBS_EXCEEDED",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Execute Run"
@@ -1473,13 +2530,14 @@
     },
     "/runs/{run_id}/export": {
       "get": {
-        "operationId": "export_bundle_runs__run_id__export_get",
+        "operationId": "export_bundle",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1513,17 +2571,35 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Export Bundle"
@@ -1531,13 +2607,14 @@
     },
     "/runs/{run_id}/findings": {
       "get": {
-        "operationId": "get_findings_runs__run_id__findings_get",
+        "operationId": "get_findings",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
@@ -1551,7 +2628,7 @@
                   "items": {
                     "$ref": "#/components/schemas/FindingRow"
                   },
-                  "title": "Response Get Findings Runs  Run Id  Findings Get",
+                  "title": "Response Get Findings",
                   "type": "array"
                 }
               }
@@ -1575,52 +2652,62 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Get Findings"
       }
     },
-    "/runs/{run_id}/revisions": {
-      "post": {
-        "operationId": "create_revision_runs__run_id__revisions_post",
+    "/runs/{run_id}/job": {
+      "get": {
+        "description": "Queue position and progress of the latest job of this run.",
+        "operationId": "get_job",
         "parameters": [
           {
             "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "title": "Run Id",
               "type": "string"
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevisionCreateRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompilationPayload"
+                  "$ref": "#/components/schemas/EngineJobResponse"
                 }
               }
             },
@@ -1643,17 +2730,16 @@
                 }
               }
             },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "default": "/api/source",
+                  "type": "string"
                 }
               }
-            },
-            "description": "Conflict"
+            }
           },
           "422": {
             "content": {
@@ -1663,7 +2749,180 @@
                 }
               }
             },
-            "description": "Unprocessable Content"
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Job"
+      }
+    },
+    "/runs/{run_id}/revisions": {
+      "post": {
+        "description": "Edits and answers to open questions. Clears any earlier approval.",
+        "operationId": "create_revision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompilationResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "MALFORMED_BODY",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "STALE_BASE_COMPILATION",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "BODY_TOO_LARGE",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "RATE_OR_QUEUE_LIMIT",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Create Revision"
