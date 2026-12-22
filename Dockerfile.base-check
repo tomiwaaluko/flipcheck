@@ -1,0 +1,14 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN pip install --no-cache-dir --only-binary=:all: \
+    policyengine-us==2.239.23 \
+    fastapi==0.135.1 \
+    uvicorn==0.41.0 \
+    pydantic==2.12.5 \
+    asyncpg==0.31.0
+
+RUN python -c "from policyengine_us import Simulation; print('policyengine-us import OK')"
