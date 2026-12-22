@@ -16,9 +16,18 @@ from typing import Annotated, Any
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-CONTRACT_SCHEMA_VERSION = "2026-12-22.v2"
+CONTRACT_SCHEMA_VERSION = "2026-12-22.v3"
 
 ALLOWED_ENGINE_VERSIONS: frozenset[str] = frozenset({"2.239.23", "2.239.12"})
 LIVE_ENGINE_VERSION = "2.239.23"
@@ -178,10 +187,20 @@ def normalize_json(value: Any, depth: int = 0) -> Any:
 
     if depth > MAX_JSON_DEPTH:
         raise ValueError(f"JSON exceeds maximum nesting depth {MAX_JSON_DEPTH}")
+    if isinstance(value, bytes):
+        raise ValueError("bytes are not valid JSON data")
     if type(value) is str:
         if "\x00" in value or any("\ud800" <= char <= "\udfff" for char in value):
             raise ValueError("text must not contain NUL or unpaired surrogate characters")
         return unicodedata.normalize("NFC", value)
+    if isinstance(value, Decimal):
+        try:
+            number = float(value)
+        except OverflowError:
+            number = math.inf
+        if not value.is_finite() or not math.isfinite(number):
+            raise ValueError("numbers must be finite and within float range")
+        return value
     if type(value) in (int, float):
         try:
             number = float(value)
@@ -189,6 +208,8 @@ def normalize_json(value: Any, depth: int = 0) -> Any:
             number = math.inf
         if not math.isfinite(number):
             raise ValueError("numbers must be finite and within float range")
+        if type(value) is int and abs(value) >= 2**53 and Decimal(value) != Decimal(str(number)):
+            raise ValueError("integers outside safe JSON precision are not supported")
         return int(number) if number.is_integer() and abs(number) < 2**53 else number
     if isinstance(value, (list, tuple)):
         return [normalize_json(item, depth + 1) for item in value]
@@ -301,14 +322,32 @@ class StrictModel(BaseModel):
         return normalize_json(value)
 
 
+def _no_duplicate_stripped_keys(value: Any) -> Any:
+    if isinstance(value, dict):
+        seen: set[Any] = set()
+        for key in value:
+            norm_key = key.strip() if isinstance(key, str) else key
+            if norm_key in seen:
+                raise ValueError(f"duplicate key after whitespace stripping: {norm_key!r}")
+            seen.add(norm_key)
+    return value
+
+
+def _limit_payload_bytes(payload: dict[str, Any]) -> dict[str, Any]:
+    size = len(canonical_json(payload).encode("utf-8"))
+    if size > MAX_RULE_JSON_BYTES:
+        raise ValueError(f"event payload exceeds {MAX_RULE_JSON_BYTES} JSON bytes ({size})")
+    return payload
+
+
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 StateCode = Annotated[str, StringConstraints(to_upper=True, pattern=r"^[A-Za-z]{2}$")]
-Period = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}(-(0[1-9]|1[0-2]))?$")]
+Period = Annotated[str, StringConstraints(pattern=r"^(19|20)[0-9]{2}(-(0[1-9]|1[0-2]))?$")]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 RuleText = Annotated[str, StringConstraints(min_length=1), AfterValidator(_limit_rule_text)]
 RuleAst = Annotated[Any, AfterValidator(_check_rule)]
-Scalar = bool | int | float | Annotated[str, StringConstraints(max_length=500)] | None
-ScalarMap = Annotated[dict[Name, Scalar], Field(max_length=64)]
+Scalar = Annotated[bool | int | float | Annotated[str, StringConstraints(max_length=500)] | None, AfterValidator(normalize_json)]
+ScalarMap = Annotated[dict[Name, Scalar], BeforeValidator(_no_duplicate_stripped_keys), Field(max_length=64)]
 
 
 def _check_context_defaults(value: dict[str, Any]) -> dict[str, Any]:
@@ -325,7 +364,7 @@ ContextDefaults = Annotated[ScalarMap, AfterValidator(_check_context_defaults)]
 class SourceExcerpt(StrictModel):
     citation: str = Field(min_length=1, max_length=500)
     url: str = Field(min_length=1, max_length=2000)
-    accessed: str = Field(min_length=4, max_length=40)
+    accessed: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     text: RuleText
 
     @field_validator("url")
@@ -408,12 +447,15 @@ class CompilationResponse(StrictModel):
     run_id: UUID
     revision: int = Field(ge=1)
     source_origin: SourceOrigin
+    abstain: bool = False
+    abstain_reason: str = Field(default="", max_length=4000)
     clauses: ClauseList
     rule: RuleAst
     open_questions: OpenQuestionList
     unmapped_sentences: UnmappedList
+    notes: str = Field(default="", max_length=4000)
     checker_valid: bool
-    checker_warnings: list[str]
+    checker_warnings: list[Annotated[str, StringConstraints(max_length=1000)]] = Field(default_factory=list, max_length=100)
     created_at: str
 
 
@@ -436,7 +478,7 @@ class RunResponse(StrictModel):
     period: str
     active_compilation_id: UUID | None = None
     approved_hash: Sha256Hex | None = None
-    total_cost_usd: Decimal = Decimal("0")
+    total_cost_usd: Decimal = Field(default=Decimal("0"), ge=0)
     data_origin: DataOrigin = DataOrigin.LIVE_ENGINE
     preset_disclosure: str | None = None
     created_at: str
@@ -455,7 +497,7 @@ class RunStepEvent(StrictModel):
     output_tokens: int = Field(default=0, ge=0)
     cost_usd: Decimal = Decimal("0")
     latency_ms: int = Field(default=0, ge=0)
-    payload: dict[str, Any] = Field(default_factory=dict)
+    payload: Annotated[dict[Name, Any], BeforeValidator(_no_duplicate_stripped_keys), Field(default_factory=dict, max_length=64), AfterValidator(_limit_payload_bytes)]
     error_text: str | None = None
     created_at: str
 
@@ -524,12 +566,16 @@ class ExecuteRequest(StrictModel):
 
 
 class HouseholdInputRow(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_assignment=True, frozen=True)
+
     id: str = Field(min_length=1, max_length=64)
     inputs: ScalarMap
 
 
 class EngineJobRequest(StrictModel):
     """Built by the server for the engine worker; is_preset is never taken from a request."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, validate_assignment=True, frozen=True)
 
     run_id: UUID
     approval_hash: Sha256Hex
@@ -538,7 +584,7 @@ class EngineJobRequest(StrictModel):
     output_variable: OutputVariableSpec
     input_fields: InputFieldList
     is_preset: bool = False
-    households: list[HouseholdInputRow] = Field(min_length=1, max_length=MAX_PRESET_HOUSEHOLDS)
+    households: tuple[HouseholdInputRow, ...] = Field(min_length=1, max_length=MAX_PRESET_HOUSEHOLDS)
 
     @field_validator("engine_version")
     @classmethod
@@ -614,6 +660,12 @@ class ExportBundle(StrictModel):
             raise ValueError("approval_hash does not match target")
         return self
 
+    @model_validator(mode="after")
+    def _check_preset_disclosure(self) -> "ExportBundle":
+        if any(f.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX for f in self.findings) and not self.preset_disclosure:
+            raise ValueError("KNOWN_HISTORICAL_FIX export bundles require a preset_disclosure")
+        return self
+
 
 class UpstreamPackageOffer(StrictModel):
     name: str
@@ -661,7 +713,11 @@ def compute_household_fingerprint(
     share cached results with a correct one.
     """
 
-    entities = {field.name: field.entity for field in map(InputFieldSpec.model_validate, input_fields)}
+    entities: dict[str, str] = {}
+    for field in map(InputFieldSpec.model_validate, input_fields):
+        if field.name in entities:
+            raise ValueError(f"duplicate input_fields entry: {field.name}")
+        entities[field.name] = field.entity
     undeclared = sorted(set(inputs) - set(entities))
     if undeclared:
         raise ValueError(f"inputs not declared in input_fields: {undeclared}")
@@ -671,11 +727,15 @@ def compute_household_fingerprint(
 def check_declared_fields(request: RunCreateRequest, engine: EngineVariablesResponse) -> None:
     """Raise ValueError when a declared variable does not match the engine's own metadata."""
 
-    for declared, supported in (
-        ([request.output_variable], engine.output_variables),
-        (request.input_fields, engine.input_fields),
+    for declared, supported, check_duplicates in (
+        ([request.output_variable], engine.output_variables, False),
+        (request.input_fields, engine.input_fields, True),
     ):
-        known = {variable.name: (variable.entity, variable.type) for variable in supported}
+        known = {variable.name: (variable.entity, variable.type, getattr(variable, "unit", None)) for variable in supported}
+        seen: set[str] = set()
         for variable in declared:
-            if known.get(variable.name) != (variable.entity, variable.type):
-                raise ValueError(f"{variable.name} is unsupported or declared with the wrong entity or type")
+            if check_duplicates and variable.name in seen:
+                raise ValueError(f"duplicate input field {variable.name}")
+            seen.add(variable.name)
+            if known.get(variable.name) != (variable.entity, variable.type, getattr(variable, "unit", None)):
+                raise ValueError(f"{variable.name} is unsupported or declared with the wrong entity, type, or unit")

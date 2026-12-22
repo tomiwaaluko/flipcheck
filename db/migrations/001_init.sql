@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS runs (
     id UUID PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
-    request_hash CHAR(64) NOT NULL,
+    request_hash CHAR(64) NOT NULL CHECK (request_hash ~ '^[0-9a-f]{64}$'),
     case_id TEXT,
     status TEXT NOT NULL CHECK (
         status IN (
@@ -21,10 +21,10 @@ CREATE TABLE IF NOT EXISTS runs (
     sources_json JSONB NOT NULL,
     output_var_json JSONB NOT NULL,
     input_fields_json JSONB NOT NULL,
-    jurisdiction TEXT NOT NULL,
-    period TEXT NOT NULL,
+    jurisdiction TEXT NOT NULL CHECK (jurisdiction ~ '^[A-Z]{2}$'),
+    period TEXT NOT NULL CHECK (period ~ '^(19|20)[0-9]{2}(-(0[1-9]|1[0-2]))?$'),
     active_compilation_id UUID,
-    approved_hash CHAR(64),
+    approved_hash CHAR(64) CHECK (approved_hash IS NULL OR approved_hash ~ '^[0-9a-f]{64}$'),
     lease_owner TEXT,
     lease_expires_at TIMESTAMPTZ,
     attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt BETWEEN 0 AND 3),
@@ -35,7 +35,11 @@ CREATE TABLE IF NOT EXISTS runs (
     preset_disclosure TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK (status <> 'DRAFTING' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL))
+    CHECK (status <> 'DRAFTING' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)),
+    CHECK (
+        status NOT IN ('QUEUED_ENGINE', 'RUNNING_ENGINE', 'COMPLETE')
+        OR (approved_hash IS NOT NULL AND active_compilation_id IS NOT NULL)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_draft_lease
@@ -81,10 +85,13 @@ CREATE TABLE IF NOT EXISTS compilations (
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL CHECK (revision >= 1),
     source_origin TEXT NOT NULL CHECK (source_origin IN ('LLM_DRAFT', 'HUMAN_REVISION')),
+    abstain BOOLEAN NOT NULL DEFAULT FALSE,
+    abstain_reason TEXT NOT NULL DEFAULT '',
     clauses_json JSONB NOT NULL,
     rule_ast_json JSONB,
     unmapped_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     open_questions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    notes TEXT NOT NULL DEFAULT '',
     checker_valid BOOLEAN NOT NULL,
     checker_warnings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -100,7 +107,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     compilation_id UUID NOT NULL,
-    approval_hash CHAR(64) NOT NULL,
+    approval_hash CHAR(64) NOT NULL CHECK (approval_hash ~ '^[0-9a-f]{64}$'),
     context_defaults_json JSONB NOT NULL,
     reviewer_label TEXT NOT NULL DEFAULT 'human_reviewer',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -113,8 +120,13 @@ CREATE TABLE IF NOT EXISTS approvals (
     ))
 );
 
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_approved_fk;
+ALTER TABLE runs ADD CONSTRAINT runs_approved_fk
+    FOREIGN KEY (id, approved_hash) REFERENCES approvals (run_id, approval_hash);
+
 -- What a person approves never changes in place: an edit is a new compilation,
--- and switching to it must clear the approval.
+-- and switching to it must clear the approval. Direct deletes on compilations,
+-- approvals, or run_steps are refused; deleting an unspent run still cascades.
 CREATE OR REPLACE FUNCTION reject_update() RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -123,21 +135,72 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION reject_child_delete() RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'run_steps' OR EXISTS (SELECT 1 FROM runs WHERE id = OLD.run_id) THEN
+        RAISE EXCEPTION '% cannot be deleted', TG_ARGV[0];
+    END IF;
+    RETURN OLD;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER run_steps_append_only_update
+    BEFORE UPDATE ON run_steps
+    FOR EACH ROW EXECUTE FUNCTION reject_update('run_steps');
+
+CREATE OR REPLACE TRIGGER run_steps_append_only_delete
+    BEFORE DELETE ON run_steps
+    FOR EACH ROW EXECUTE FUNCTION reject_child_delete('run_steps');
+
 CREATE OR REPLACE TRIGGER compilations_immutable
     BEFORE UPDATE ON compilations
     FOR EACH ROW EXECUTE FUNCTION reject_update('a compilation');
+
+CREATE OR REPLACE TRIGGER compilations_no_delete
+    BEFORE DELETE ON compilations
+    FOR EACH ROW EXECUTE FUNCTION reject_child_delete('a compilation');
 
 CREATE OR REPLACE TRIGGER approvals_immutable
     BEFORE UPDATE ON approvals
     FOR EACH ROW EXECUTE FUNCTION reject_update('an approval');
 
+CREATE OR REPLACE TRIGGER approvals_no_delete
+    BEFORE DELETE ON approvals
+    FOR EACH ROW EXECUTE FUNCTION reject_child_delete('an approval');
+
 CREATE OR REPLACE TRIGGER runs_target_immutable
     BEFORE UPDATE ON runs
     FOR EACH ROW
     WHEN (
-        (NEW.rule_text, NEW.sources_json, NEW.output_var_json, NEW.input_fields_json, NEW.jurisdiction, NEW.period)
+        (
+            NEW.idempotency_key,
+            NEW.request_hash,
+            NEW.case_id,
+            NEW.data_origin,
+            NEW.preset_disclosure,
+            NEW.rule_text,
+            NEW.sources_json,
+            NEW.output_var_json,
+            NEW.input_fields_json,
+            NEW.jurisdiction,
+            NEW.period
+        )
         IS DISTINCT FROM
-        (OLD.rule_text, OLD.sources_json, OLD.output_var_json, OLD.input_fields_json, OLD.jurisdiction, OLD.period)
+        (
+            OLD.idempotency_key,
+            OLD.request_hash,
+            OLD.case_id,
+            OLD.data_origin,
+            OLD.preset_disclosure,
+            OLD.rule_text,
+            OLD.sources_json,
+            OLD.output_var_json,
+            OLD.input_fields_json,
+            OLD.jurisdiction,
+            OLD.period
+        )
     )
     EXECUTE FUNCTION reject_update('the evaluation target of a run');
 
@@ -145,11 +208,20 @@ CREATE OR REPLACE TRIGGER runs_approved_compilation_immutable
     BEFORE UPDATE ON runs
     FOR EACH ROW
     WHEN (
-        OLD.approved_hash IS NOT NULL
-        AND NEW.approved_hash IS NOT NULL
-        AND NEW.active_compilation_id IS DISTINCT FROM OLD.active_compilation_id
+        (
+            OLD.approved_hash IS NOT NULL
+            AND NEW.approved_hash IS NOT NULL
+            AND NEW.active_compilation_id IS DISTINCT FROM OLD.active_compilation_id
+        )
+        OR (
+            OLD.status IN ('QUEUED_ENGINE', 'RUNNING_ENGINE')
+            AND (
+                NEW.approved_hash IS DISTINCT FROM OLD.approved_hash
+                OR NEW.active_compilation_id IS DISTINCT FROM OLD.active_compilation_id
+            )
+        )
     )
-    EXECUTE FUNCTION reject_update('the active compilation of an approved run');
+    EXECUTE FUNCTION reject_update('the active compilation of an approved or executing run');
 
 -- fingerprint is contracts.schemas.compute_household_fingerprint, which covers the
 -- declared entity of each input as well as its value.
@@ -165,7 +237,7 @@ CREATE TABLE IF NOT EXISTS households (
 CREATE TABLE IF NOT EXISTS engine_jobs (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-    approval_hash CHAR(64) NOT NULL,
+    approval_hash CHAR(64) NOT NULL CHECK (approval_hash ~ '^[0-9a-f]{64}$'),
     engine_version TEXT NOT NULL CHECK (engine_version IN ('2.239.23')),
     status TEXT NOT NULL CHECK (status IN ('QUEUED', 'LEASED', 'COMPLETE', 'FAILED')),
     lease_owner TEXT,
@@ -178,6 +250,7 @@ CREATE TABLE IF NOT EXISTS engine_jobs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (run_id, approval_hash, engine_version),
+    FOREIGN KEY (run_id, approval_hash) REFERENCES approvals (run_id, approval_hash) ON DELETE CASCADE,
     CHECK (progress_done <= progress_total),
     CHECK (status <> 'LEASED' OR (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL))
 );
@@ -193,7 +266,7 @@ CREATE TABLE IF NOT EXISTS engine_results (
     period TEXT NOT NULL,
     output_var_name TEXT NOT NULL,
     household_fingerprint CHAR(64) NOT NULL REFERENCES households(fingerprint) ON DELETE RESTRICT,
-    output_json JSONB NOT NULL,
+    output_json JSONB NOT NULL CHECK (output_json <> 'null'::jsonb),
     data_origin TEXT NOT NULL CHECK (
         data_origin IN ('LIVE_ENGINE', 'SEEDED_HISTORICAL_CACHE', 'RECORDED_TRACE')
     ),
@@ -205,7 +278,7 @@ CREATE TABLE IF NOT EXISTS engine_results (
 CREATE TABLE IF NOT EXISTS findings (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-    approval_hash CHAR(64) NOT NULL,
+    approval_hash CHAR(64) NOT NULL CHECK (approval_hash ~ '^[0-9a-f]{64}$'),
     pair_id TEXT NOT NULL,
     left_fingerprint CHAR(64) NOT NULL REFERENCES households(fingerprint) ON DELETE RESTRICT,
     right_fingerprint CHAR(64) NOT NULL REFERENCES households(fingerprint) ON DELETE RESTRICT,
@@ -221,22 +294,27 @@ CREATE TABLE IF NOT EXISTS findings (
     ),
     clause_quote TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (run_id, approval_hash, pair_id)
+    UNIQUE (run_id, approval_hash, pair_id),
+    FOREIGN KEY (run_id, approval_hash) REFERENCES approvals (run_id, approval_hash) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS spend_ledger (
     id BIGSERIAL PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,
-    provider TEXT NOT NULL,
-    model_id TEXT NOT NULL,
+    provider TEXT NOT NULL CHECK (btrim(provider) <> ''),
+    model_id TEXT NOT NULL CHECK (btrim(model_id) <> ''),
     estimated_usd NUMERIC(10, 6) NOT NULL CHECK (estimated_usd >= 0 AND estimated_usd < 'NaN'),
     actual_usd NUMERIC(10, 6) CHECK (actual_usd >= 0 AND actual_usd < 'NaN'),
     status TEXT NOT NULL CHECK (
         status IN ('RESERVED', 'SETTLED', 'RELEASED', 'UNKNOWN_TIMEOUT')
     ),
     expires_at TIMESTAMPTZ NOT NULL,
+    settled_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK ((status = 'SETTLED') = (actual_usd IS NOT NULL))
+    CHECK (
+        (status = 'SETTLED' AND actual_usd IS NOT NULL AND settled_at IS NOT NULL)
+        OR (status <> 'SETTLED' AND actual_usd IS NULL AND settled_at IS NULL)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_spend_ledger_active_created
@@ -257,6 +335,12 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'spend_ledger rows cannot be deleted';
     END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status = 'SETTLED' THEN
+            NEW.settled_at := COALESCE(NEW.settled_at, NOW());
+        END IF;
+        RETURN NEW;
+    END IF;
     IF (NEW.id, NEW.run_id, NEW.provider, NEW.model_id, NEW.estimated_usd, NEW.expires_at, NEW.created_at)
         IS DISTINCT FROM
         (OLD.id, OLD.run_id, OLD.provider, OLD.model_id, OLD.estimated_usd, OLD.expires_at, OLD.created_at)
@@ -267,9 +351,16 @@ BEGIN
     THEN
         RAISE EXCEPTION 'spend_ledger change % -> % is not allowed', OLD.status, NEW.status;
     END IF;
+    IF NEW.status = 'SETTLED' THEN
+        NEW.settled_at := COALESCE(NEW.settled_at, NOW());
+    END IF;
     RETURN NEW;
 END;
 $$;
+
+CREATE OR REPLACE TRIGGER spend_ledger_insert_defaults
+    BEFORE INSERT ON spend_ledger
+    FOR EACH ROW EXECUTE FUNCTION guard_spend_ledger();
 
 CREATE OR REPLACE TRIGGER spend_ledger_guard
     BEFORE UPDATE OR DELETE ON spend_ledger
@@ -321,7 +412,9 @@ BEGIN
 
     -- NaN sorts above every number, so these ranges exclude it. COALESCE excludes NULL.
     IF NOT COALESCE(
-        p_estimated_usd >= 0.000001 AND p_estimated_usd < 'NaN'
+        btrim(p_provider) <> '' AND btrim(p_model_id) <> ''
+        AND p_ttl_seconds BETWEEN 1 AND 3600
+        AND p_estimated_usd >= 0.000001 AND p_estimated_usd < 'NaN'
         AND p_run_cap BETWEEN 0 AND 0.25
         AND p_daily_cap BETWEEN 0 AND 1.50
         AND p_global_cap BETWEEN 0 AND 10.00,
@@ -340,7 +433,11 @@ BEGIN
             FILTER (WHERE created_at >= v_today OR status = 'RESERVED'), 0),
         COALESCE(SUM(COALESCE(actual_usd, estimated_usd)), 0),
         COALESCE(BOOL_OR(actual_usd > estimated_usd)
-            FILTER (WHERE created_at >= v_today AND provider = p_provider AND model_id = p_model_id), FALSE)
+            FILTER (
+                WHERE (created_at >= v_today OR settled_at >= v_today)
+                  AND lower(btrim(provider)) = lower(btrim(p_provider))
+                  AND lower(btrim(model_id)) = lower(btrim(p_model_id))
+            ), FALSE)
     INTO v_run_spent, v_daily_spent, v_global_spent, v_overrun
     FROM spend_ledger
     WHERE status IN ('RESERVED', 'SETTLED', 'UNKNOWN_TIMEOUT');
@@ -370,8 +467,8 @@ BEGIN
     )
     VALUES (
         p_run_id,
-        p_provider,
-        p_model_id,
+        btrim(p_provider),
+        btrim(p_model_id),
         p_estimated_usd,
         'RESERVED',
         NOW() + make_interval(secs => p_ttl_seconds)

@@ -75,9 +75,12 @@ def _printable(text: str) -> str:
     return text[:300].encode("ascii", "backslashreplace").decode("ascii")
 
 
-def _error(status: int, code: str, message: str, details: dict[str, Any] | None = None) -> JSONResponse:
+def _error(
+    status: int, code: str, message: str, details: dict[str, Any] | None = None, headers: dict[str, str] | None = None
+) -> JSONResponse:
     body = ErrorResponse(code=code, message=message, details=details or {})
-    return JSONResponse(body.model_dump(mode="json"), status_code=status, headers={"X-AGPL-Source": "/api/source"})
+    merged = {**(headers or {}), "X-AGPL-Source": "/api/source"}
+    return JSONResponse(body.model_dump(mode="json"), status_code=status, headers=merged)
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -97,8 +100,21 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
-        code = {400: "MALFORMED_BODY", 404: "NOT_FOUND"}.get(exc.status_code, "HTTP_ERROR")
-        return _error(exc.status_code, code, _printable(str(exc.detail)))
+        codes = {
+            400: "MALFORMED_BODY",
+            402: "SPEND_CAP_EXCEEDED",
+            404: "NOT_FOUND",
+            409: "CONFLICT",
+            413: "BODY_TOO_LARGE",
+            422: "VALIDATION_ERROR",
+            429: "RATE_OR_QUEUE_LIMIT",
+        }
+        code = codes.get(exc.status_code, "HTTP_ERROR")
+        return _error(exc.status_code, code, _printable(str(exc.detail)), headers=exc.headers)
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(500, "INTERNAL_ERROR", "An unexpected internal error occurred.")
 
 
 app = FastAPI(
@@ -139,9 +155,12 @@ def list_engine_variables() -> EngineVariablesResponse:
 )
 def create_run(
     body: RunCreateRequest,
-    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200, pattern=r".*\S.*")],
 ) -> RunResponse:
-    """422 also covers a variable whose entity or type differs from /engine/variables."""
+    """422 also covers a variable whose entity, type, or unit differs from /engine/variables.
+
+    use_cached_preset is matched against server-side preset definitions only; never trusted to bypass reserve_spend.
+    """
     raise NotImplementedError
 
 
@@ -203,6 +222,7 @@ def approve_run(run_id: UUID, body: ApprovalRequest) -> RunResponse:
     responses=_responses(202, {**BODY, **NOT_FOUND, 409: "STALE_APPROVAL_HASH", 429: "MAX_QUEUED_JOBS_EXCEEDED"}),
 )
 def execute_run(run_id: UUID, body: ExecuteRequest) -> EngineJobResponse:
+    """include_seeded_historical is honored only when the run matches a server-side preset definition."""
     raise NotImplementedError
 
 

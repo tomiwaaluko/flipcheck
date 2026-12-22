@@ -30,7 +30,7 @@
                 }
               ]
             },
-            "maxProperties": 64,
+            "maxLength": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -100,7 +100,7 @@
                 }
               ]
             },
-            "maxProperties": 64,
+            "maxLength": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -163,7 +163,7 @@
                 }
               ]
             },
-            "maxProperties": 64,
+            "maxLength": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -197,7 +197,7 @@
             "$ref": "#/components/schemas/OutputVariableSpec"
           },
           "period": {
-            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+            "pattern": "^(19|20)[0-9]{2}(-(0[1-9]|1[0-2]))?$",
             "title": "Period",
             "type": "string"
           },
@@ -210,7 +210,7 @@
             "type": "string"
           },
           "schema_version": {
-            "default": "2026-12-22.v2",
+            "default": "2026-12-22.v3",
             "title": "Schema Version",
             "type": "string"
           },
@@ -295,14 +295,27 @@
       "CompilationResponse": {
         "additionalProperties": false,
         "properties": {
+          "abstain": {
+            "default": false,
+            "title": "Abstain",
+            "type": "boolean"
+          },
+          "abstain_reason": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Abstain Reason",
+            "type": "string"
+          },
           "checker_valid": {
             "title": "Checker Valid",
             "type": "boolean"
           },
           "checker_warnings": {
             "items": {
+              "maxLength": 1000,
               "type": "string"
             },
+            "maxItems": 100,
             "title": "Checker Warnings",
             "type": "array"
           },
@@ -321,6 +334,12 @@
           "id": {
             "format": "uuid",
             "title": "Id",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Notes",
             "type": "string"
           },
           "open_questions": {
@@ -366,7 +385,6 @@
           "open_questions",
           "unmapped_sentences",
           "checker_valid",
-          "checker_warnings",
           "created_at"
         ],
         "title": "CompilationResponse",
@@ -711,7 +729,7 @@
                 }
               ]
             },
-            "maxProperties": 64,
+            "maxLength": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -758,7 +776,7 @@
                 }
               ]
             },
-            "maxProperties": 64,
+            "maxLength": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -1041,7 +1059,7 @@
             "$ref": "#/components/schemas/OutputVariableSpec"
           },
           "period": {
-            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+            "pattern": "^(19|20)[0-9]{2}(-(0[1-9]|1[0-2]))?$",
             "title": "Period",
             "type": "string"
           },
@@ -1109,7 +1127,7 @@
             "$ref": "#/components/schemas/OutputVariableSpec"
           },
           "period": {
-            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+            "pattern": "^(19|20)[0-9]{2}(-(0[1-9]|1[0-2]))?$",
             "title": "Period",
             "type": "string"
           },
@@ -1308,6 +1326,11 @@
           },
           "payload": {
             "additionalProperties": true,
+            "maxLength": 64,
+            "propertyNames": {
+              "maxLength": 128,
+              "minLength": 1
+            },
             "title": "Payload",
             "type": "object"
           },
@@ -1347,8 +1370,7 @@
         "additionalProperties": false,
         "properties": {
           "accessed": {
-            "maxLength": 40,
-            "minLength": 4,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "title": "Accessed",
             "type": "string"
           },
@@ -1516,7 +1538,7 @@
   "info": {
     "description": "Human-approved regulatory clause compiler and PolicyEngine verification API (AGPL-3.0).",
     "title": "Flipcheck API",
-    "version": "2026-12-22.v2"
+    "version": "2026-12-22.v3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -1638,7 +1660,7 @@
     },
     "/runs": {
       "post": {
-        "description": "422 also covers a variable whose entity or type differs from /engine/variables.",
+        "description": "422 also covers a variable whose entity, type, or unit differs from /engine/variables.\n\nuse_cached_preset is matched against server-side preset definitions only; never trusted to bypass reserve_spend.",
         "operationId": "create_run",
         "parameters": [
           {
@@ -1648,6 +1670,7 @@
             "schema": {
               "maxLength": 200,
               "minLength": 1,
+              "pattern": ".*\\S.*",
               "title": "Idempotency-Key",
               "type": "string"
             }
@@ -2367,6 +2390,7 @@
     },
     "/runs/{run_id}/execute": {
       "post": {
+        "description": "include_seeded_historical is honored only when the run matches a server-side preset definition.",
         "operationId": "execute_run",
         "parameters": [
           {

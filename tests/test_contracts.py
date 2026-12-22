@@ -235,9 +235,13 @@ def test_untrusted_fields_are_size_limited(name: str):
         OVERSIZED[name]()
 
 
-@pytest.mark.parametrize("bad", ["a\x00b", "\ud800", float("nan"), float("inf"), 10**400], ids=ascii)
+@pytest.mark.parametrize(
+    "bad",
+    ["a\x00b", "\ud800", b"a\x00b", float("nan"), float("inf"), D("NaN"), D("Infinity"), D("1e400"), 10**400],
+    ids=ascii,
+)
 def test_values_postgres_or_the_hash_cannot_hold_are_rejected(bad):
-    """M8."""
+    """M8 and N5."""
     with pytest.raises(ValidationError):
         revision(rule=["eq", ["var", "x"], bad])
     with pytest.raises(ValidationError):
@@ -246,9 +250,113 @@ def test_values_postgres_or_the_hash_cannot_hold_are_rejected(bad):
         approval(context_defaults={"state_code": "MS", "x": bad})
     with pytest.raises(ValidationError):
         job(households=[{"id": "h", "inputs": {"state_code": bad}}])
-    if isinstance(bad, str):
+    if isinstance(bad, (str, bytes)):
         with pytest.raises(ValidationError):
             run_request(rule_text=bad)
+
+
+def test_large_integers_do_not_collide_silently():
+    """N1: integers outside float64 integer precision must not collapse to the same hash."""
+    for bad in (2**53 + 1, 10**20 + 1, 10**99 + 1):
+        with pytest.raises(ValidationError, match="precision"):
+            revision(rule=["eq", ["var", "x"], bad])
+        with pytest.raises(ValidationError, match="precision"):
+            approval_hash(rule=["eq", ["var", "x"], bad])
+    h = approval_hash(rule=["eq", ["var", "x"], 2**53])
+    assert approval_hash(rule=["eq", ["var", "x"], 2**53 + 2]) != h
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from contracts.api import install_error_handlers
+
+    app = FastAPI()
+    install_error_handlers(app)
+    app.post("/revisions")(accept_revision)
+    client = TestClient(app, raise_server_exceptions=False)
+    body = '{"base_compilation_id":"' + COMP_ID + '","clauses":' + json.dumps(CLAUSES) + ',"rule":["eq",["var","x"],9007199254740993]}'
+    response = client.post("/revisions", content=body, headers={"content-type": "application/json"})
+    assert response.status_code == 422
+    assert s.ErrorResponse.model_validate(response.json()).code == "VALIDATION_ERROR"
+
+
+def test_n8_bounds_and_api_error_handlers():
+    """N8: bounds on response/event models, duplicate stripped keys, negative cost, and error handler edge cases."""
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    from contracts.api import app as contract_app
+    from contracts.api import install_error_handlers
+
+    with pytest.raises(ValidationError):
+        s.RunStepEvent(
+            step_index=0,
+            step_type="INDEX_SENTENCES",
+            status="COMPLETE",
+            payload={"blob": "x" * 20_000},
+            created_at="2026-12-22T00:00:00Z",
+        )
+    with pytest.raises(ValidationError):
+        s.CompilationResponse(
+            id=COMP_ID,
+            run_id=RUN_ID,
+            revision=1,
+            source_origin="LLM_DRAFT",
+            clauses=CLAUSES,
+            rule=RULE,
+            open_questions=[],
+            unmapped_sentences=[],
+            checker_valid=True,
+            checker_warnings=["w"] * 101,
+            created_at="2026-12-22T00:00:00Z",
+        )
+    with pytest.raises(ValidationError):
+        s.RunResponse(
+            id=RUN_ID,
+            status="DRAFTING",
+            jurisdiction="MS",
+            period="2026-10",
+            total_cost_usd=D("-1"),
+            created_at="2026-12-22T00:00:00Z",
+            updated_at="2026-12-22T00:00:00Z",
+        )
+    with pytest.raises(ValidationError):
+        approval(context_defaults={"state_code": "MS", "a": 1, " a ": 2})
+    with pytest.raises(ValidationError):
+        s.SourceExcerpt.model_validate({**SOURCE, "accessed": "abcd"})
+
+    client = TestClient(contract_app, raise_server_exceptions=False)
+    blank_key = client.post("/runs", json=run_request().model_dump(mode="json"), headers={"Idempotency-Key": "   "})
+    assert blank_key.status_code == 422
+    assert blank_key.headers.get("X-AGPL-Source") == "/api/source"
+
+    method_not_allowed = client.delete("/health")
+    assert method_not_allowed.status_code == 405
+    assert method_not_allowed.headers.get("X-AGPL-Source") == "/api/source"
+    assert "allow" in {k.lower() for k in method_not_allowed.headers}
+
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.get("/conflict")
+    def conflict():
+        raise HTTPException(status_code=409, detail="stale hash")
+
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("secret-internal-trace")
+
+    err_client = TestClient(app, raise_server_exceptions=False)
+    r409 = err_client.get("/conflict")
+    assert r409.status_code == 409
+    assert s.ErrorResponse.model_validate(r409.json()).code == "CONFLICT"
+    assert r409.headers.get("X-AGPL-Source") == "/api/source"
+
+    r500 = err_client.get("/boom")
+    assert r500.status_code == 500
+    assert s.ErrorResponse.model_validate(r500.json()).code == "INTERNAL_ERROR"
+    assert "secret-internal-trace" not in r500.text
+    assert r500.headers.get("X-AGPL-Source") == "/api/source"
 
 
 INVALID_BODIES = {
@@ -294,6 +402,8 @@ def test_engine_jobs_run_only_the_live_version():
     built = job()
     with pytest.raises(ValidationError):
         built.engine_version = "9.9.9"
+    with pytest.raises((AttributeError, TypeError, ValidationError)):
+        built.households.append(built.households[0])
 
 
 def test_household_limit_is_100_unless_the_server_marks_a_preset():
@@ -316,7 +426,7 @@ def test_context_defaults_need_a_real_state_code():
     assert approval(context_defaults={"state_code": " ms "}).context_defaults == {"state_code": "MS"}
 
 
-@pytest.mark.parametrize("period", ["abcd", "2026-99", "2026-1", "2026-10-45", "../../x", "20261"])
+@pytest.mark.parametrize("period", ["abcd", "0000-01", "2026-99", "2026-1", "2026-10-45", "../../x", "20261"])
 def test_period_format(period: str):
     """L3."""
     with pytest.raises(ValidationError, match="period"):
@@ -428,12 +538,14 @@ def test_household_fingerprint_includes_the_declared_entity():
 
 
 def test_declared_fields_must_match_the_engine():
-    """H5."""
+    """H5 and N6."""
     engine = s.EngineVariablesResponse(engine_version="2.239.23", output_variables=[OUTPUT], input_fields=FIELDS)
     s.check_declared_fields(run_request(), engine)
     for changes, message in (
         ({"input_fields": [{**FIELDS[0], "entity": "person"}]}, "ms_ccpp_countable_income"),
         ({"input_fields": [{**FIELDS[0], "type": "int"}]}, "ms_ccpp_countable_income"),
+        ({"input_fields": [{**FIELDS[0], "unit": "USD/year"}]}, "ms_ccpp_countable_income"),
+        ({"input_fields": [FIELDS[0], FIELDS[0], FIELDS[1]]}, "duplicate"),
         ({"input_fields": [{**FIELDS[0], "name": "made_up"}]}, "made_up"),
         ({"output_variable": {**OUTPUT, "entity": "person"}}, "ms_ccpp_income_eligible"),
     ):
@@ -467,6 +579,10 @@ def test_export_proves_what_was_approved():
         s.ExportBundle.model_validate(exported)
     with pytest.raises(ValidationError, match="engine_versions"):
         s.ExportBundle.model_validate({**bundle, "engine_versions": ["9.9.9"]})
+    with pytest.raises(ValidationError, match="preset_disclosure"):
+        s.ExportBundle.model_validate(
+            {**bundle, "findings": [finding(review_label="KNOWN_HISTORICAL_FIX", preset_disclosure="Fixed in 2.239.23")]}
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +607,7 @@ def test_openapi_json_is_generated_from_code():
     from contracts.api import render_openapi
 
     assert (REPO_ROOT / "contracts" / "openapi.json").read_text(encoding="utf-8") == render_openapi()
-    assert _spec()["info"]["version"] == s.CONTRACT_SCHEMA_VERSION != "2026-12-22.v1"
+    assert _spec()["info"]["version"] == s.CONTRACT_SCHEMA_VERSION not in {"2026-12-22.v1", "2026-12-22.v2"}
 
 
 def test_openapi_lets_a_browser_approve_without_hashing():
@@ -512,7 +628,9 @@ def test_openapi_lets_a_browser_approve_without_hashing():
 
     schemas = _spec()["components"]["schemas"]
     draft = {"id", "run_id", "revision", "source_origin", "clauses", "rule", "open_questions", "unmapped_sentences"}
-    assert draft | {"checker_valid", "checker_warnings"} <= set(schemas["CompilationResponse"]["required"])
+    assert draft | {"checker_valid", "checker_warnings", "abstain", "abstain_reason", "notes"} <= set(
+        schemas["CompilationResponse"]["required"] | schemas["CompilationResponse"]["properties"].keys()
+    )
     assert set(schemas["ApprovalPreviewResponse"]["required"]) == {"approval_hash", "target"}
     assert set(schemas["ApprovalPreviewRequest"]["properties"]) == {"compilation_id", "context_defaults"}
     assert {"queue_position", "progress_done", "attempt"} <= set(schemas["EngineJobResponse"]["properties"])
@@ -669,6 +787,14 @@ async def add_compilation(pool, run_id, rule=RULE, number=1) -> uuid.UUID:
     return compilation_id
 
 
+async def add_approval(pool, run_id, compilation_id=None, h=HASH, defaults='{"state_code": "MS"}') -> uuid.UUID:
+    if compilation_id is None:
+        compilation_id = await add_compilation(pool, run_id)
+    approval_id = uuid.uuid4()
+    await pool.execute(ADD_APPROVAL, approval_id, run_id, compilation_id, h, defaults)
+    return approval_id
+
+
 ADD_APPROVAL = (
     "INSERT INTO approvals (id, run_id, compilation_id, approval_hash, context_defaults_json) VALUES ($1, $2, $3, $4, $5)"
 )
@@ -741,6 +867,12 @@ async def test_rejected_households_are_not_cached():
         assert {c[0] for c in columns}.isdisjoint({"status", "message"})
         await pool.execute(ADD_RESULT, "2.239.23", "2026-10", "snap", household, "LIVE_ENGINE")
         await refused(pool, "UPDATE engine_results SET output_json = NULL")
+        await refused(
+            pool,
+            "INSERT INTO engine_results (engine_version, period, output_var_name, household_fingerprint, output_json, data_origin)"
+            " VALUES ('2.239.23', '2026-10', 'bad_null', $1, 'null'::jsonb, 'LIVE_ENGINE')",
+            household,
+        )
 
 
 @needs_database
@@ -749,8 +881,11 @@ async def test_job_lease_attempt_and_retry_rules():
     """M2 and M9."""
     async with database() as pool:
         run_id, job_id = await add_run(pool), uuid.uuid4()
+        await add_approval(pool, run_id)
         await refused(pool, ADD_JOB, job_id, run_id, HASH, "2.239.12", "QUEUED")
         await refused(pool, ADD_JOB, job_id, run_id, HASH, "2.239.23", "LEASED")
+        await refused(pool, ADD_JOB, job_id, run_id, "not-a-hash", "2.239.23", "QUEUED")
+        await refused(pool, ADD_JOB, job_id, run_id, "f" * 64, "2.239.23", "QUEUED")
         await pool.execute(ADD_JOB, job_id, run_id, HASH, "2.239.23", "QUEUED")
         await refused(pool, ADD_JOB, uuid.uuid4(), run_id, HASH, "2.239.23", "QUEUED")
 
@@ -820,12 +955,12 @@ async def test_approval_hash_survives_storage():
 @needs_database
 @pytest.mark.asyncio
 async def test_approved_content_cannot_be_edited():
-    """M4."""
+    """M4 and N3."""
     async with database() as pool:
         run_id = await add_run(pool)
         first = await add_compilation(pool, run_id)
-        await pool.execute("UPDATE runs SET active_compilation_id = $1, approved_hash = $2", first, HASH)
         await pool.execute(ADD_APPROVAL, uuid.uuid4(), run_id, first, HASH, '{"state_code": "MS"}')
+        await pool.execute("UPDATE runs SET active_compilation_id = $1, approved_hash = $2", first, HASH)
         for change in (
             "period = '2025-01'",
             "jurisdiction = 'NJ'",
@@ -833,16 +968,34 @@ async def test_approved_content_cannot_be_edited():
             "output_var_json = '{}'",
             "input_fields_json = '[1]'",
             "sources_json = '[1]'",
+            "idempotency_key = 'tampered'",
+            f"request_hash = '{'b' * 64}'",
+            "data_origin = 'RECORDED_TRACE'",
         ):
             assert "immutable" in await refused(pool, f"UPDATE runs SET {change}"), change
         assert "immutable" in await refused(pool, "UPDATE compilations SET rule_ast_json = '1'")
         assert "immutable" in await refused(pool, "UPDATE approvals SET reviewer_label = 'someone else'")
+        await refused(pool, "DELETE FROM approvals")
+        await refused(pool, "DELETE FROM compilations WHERE id = $1", first)
+        await refused(pool, "UPDATE runs SET approved_hash = $1", "e" * 64)
+        await refused(pool, "UPDATE runs SET approved_hash = 'abc'")
 
-        # A revision switches the active compilation and must clear the approval with it.
+        # Cannot switch active compilation or clear approved_hash while executing, or enter execution unapproved.
+        await pool.execute("UPDATE runs SET status = 'RUNNING_ENGINE'")
         second = await add_compilation(pool, run_id, number=2)
+        await refused(pool, "UPDATE runs SET active_compilation_id = $1, approved_hash = NULL", second)
+        await pool.execute("UPDATE runs SET status = 'AWAITING_APPROVAL'")
         await refused(pool, "UPDATE runs SET active_compilation_id = $1", second)
         await pool.execute("UPDATE runs SET active_compilation_id = $1, approved_hash = NULL", second)
+        await refused(pool, "UPDATE runs SET status = 'COMPLETE'")
         await pool.execute("UPDATE runs SET status = 'AWAITING_APPROVAL', updated_at = now()")
+
+        # run_steps are append-only, and runs enforce jurisdiction/period format in SQL.
+        await pool.execute("INSERT INTO run_steps (run_id, step_index, step_type, status) VALUES ($1, 0, 'INDEX_SENTENCES', 'COMPLETE')", run_id)
+        await refused(pool, "UPDATE run_steps SET status = 'FAILED'")
+        await refused(pool, "DELETE FROM run_steps")
+        await refused(pool, "INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json, output_var_json, input_fields_json, jurisdiction, period) VALUES ($1, $2, $3, 'AWAITING_APPROVAL', 't', '[]', '{}', '[]', '!!', '2026-10')", uuid.uuid4(), str(uuid.uuid4()), HASH)
+        await refused(pool, "INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json, output_var_json, input_fields_json, jurisdiction, period) VALUES ($1, $2, $3, 'AWAITING_APPROVAL', 't', '[]', '{}', '[]', 'MS', 'not-a-period')", uuid.uuid4(), str(uuid.uuid4()), HASH)
 
 
 @needs_database
@@ -870,10 +1023,14 @@ async def test_approval_rows_are_checked():
 @needs_database
 @pytest.mark.asyncio
 async def test_findings_cannot_be_duplicated():
-    """M6."""
+    """M6 and N3."""
     async with database() as pool:
         run_id, household = await add_run(pool), "c" * 64
+        compilation_id = await add_compilation(pool, run_id)
+        await add_approval(pool, run_id, compilation_id, HASH)
+        await add_approval(pool, run_id, compilation_id, "b" * 64)
         await pool.execute("INSERT INTO households (fingerprint, inputs_json) VALUES ($1, '{}')", household)
+        await refused(pool, ADD_FINDING, uuid.uuid4(), run_id, "f" * 64, "pair-unapproved", household)
         await pool.execute(ADD_FINDING, uuid.uuid4(), run_id, HASH, "pair-1", household)
         await refused(pool, ADD_FINDING, uuid.uuid4(), run_id, HASH, "pair-1", household)
         await pool.execute(ADD_FINDING, uuid.uuid4(), run_id, HASH, "pair-2", household)
@@ -965,6 +1122,10 @@ async def test_reserve_spend_rejects_bad_amounts_and_caps():
         lower = (D("0.01"), *CAPS[1:])
         assert (await reserve(pool, run_id, "0.02", lower))["rejection_reason"] == "RUN_CAP_EXCEEDED"
         assert (await reserve(pool, run_id, "0.000001"))["reservation_id"] is not None
+        await refused(pool, "SELECT * FROM reserve_spend($1, 'p', 'm', 0.01, 0.25, 1.50, 10.00, 0)", run_id)
+        await refused(pool, "SELECT * FROM reserve_spend($1, 'p', 'm', 0.01, 0.25, 1.50, 10.00, -10)", run_id)
+        await refused(pool, "SELECT * FROM reserve_spend($1, '   ', 'm', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
+        await refused(pool, "SELECT * FROM reserve_spend($1, 'p', '', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
 
 
 @needs_database
@@ -1013,11 +1174,14 @@ async def test_spend_transitions():
 @needs_database
 @pytest.mark.asyncio
 async def test_recorded_spend_cannot_be_erased():
-    """H3."""
+    """H3 and N10."""
+    import asyncpg
+
     async with database() as pool:
         run_id = await add_run(pool)
         reservation = (await reserve(pool, run_id))["reservation_id"]
-        await refused(pool, "DELETE FROM runs")
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await pool.execute("DELETE FROM runs")
         await refused(pool, "DELETE FROM spend_ledger")
         await refused(pool, "UPDATE spend_ledger SET estimated_usd = 0.01")
         await refused(pool, "UPDATE spend_ledger SET created_at = now() - interval '2 days'")
@@ -1029,11 +1193,32 @@ async def test_recorded_spend_cannot_be_erased():
 @needs_database
 @pytest.mark.asyncio
 async def test_an_overrun_stops_that_model_for_the_day():
-    """M1: a bill above the estimate means the price table is wrong for that model."""
+    """M1, N2 and N10: an overrun stops only that provider+model until the next UTC day."""
     async with database() as pool:
         first, second = await add_run(pool), await add_run(pool)
         for actual, reason in (("0.05", None), ("0.06", "ESTIMATE_OVERRUN")):
             reservation = (await reserve(pool, first))["reservation_id"]
             await pool.execute(MARK, reservation, "SETTLED", D(actual))
             assert (await reserve(pool, second))["rejection_reason"] == reason
+        # Case/whitespace variants of the same provider+model are still stopped, while other providers/models work.
+        assert (await pool.fetchrow("SELECT * FROM reserve_spend($1, 'P', ' m ', 0.01, $2, $3, $4)", second, *CAPS))["rejection_reason"] == "ESTIMATE_OVERRUN"
+        assert (await pool.fetchrow("SELECT * FROM reserve_spend($1, 'other', 'm', 0.01, $2, $3, $4)", second, *CAPS))["reservation_id"] is not None
         assert (await reserve(pool, second, model="fallback"))["reservation_id"] is not None
+
+        # Yesterday's overrun resets on the new UTC day, while a stale timeout settled today with an overrun triggers it.
+        await pool.execute("TRUNCATE spend_ledger")
+        await pool.execute(
+            "INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, actual_usd, status, expires_at, created_at, settled_at)"
+            " VALUES ($1, 'p', 'm', 0.05, 0.06, 'SETTLED', now(), now() - interval '1 day', now() - interval '1 day')",
+            first,
+        )
+        assert (await reserve(pool, second))["reservation_id"] is not None
+
+        await pool.execute(
+            "INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, status, expires_at, created_at)"
+            " VALUES ($1, 'p', 'm', 0.05, 'UNKNOWN_TIMEOUT', now() - interval '2 days', now() - interval '2 days')",
+            first,
+        )
+        tid = await pool.fetchval("SELECT id FROM spend_ledger WHERE status = 'UNKNOWN_TIMEOUT'")
+        await pool.execute(MARK, tid, "SETTLED", D("0.08"))
+        assert (await reserve(pool, second))["rejection_reason"] == "ESTIMATE_OVERRUN"
