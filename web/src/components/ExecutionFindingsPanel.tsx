@@ -10,6 +10,7 @@ import {
   ServerCrash,
   ShieldCheck,
 } from "lucide-react";
+import { LinkifiedText } from "@/components/LinkifiedText";
 import { LIVE_ENGINE_VERSION } from "@/lib/config";
 import { friendlyDataOrigin, friendlyFieldLabel, friendlyJobStatus, humanizeIdentifier } from "@/lib/copy";
 import { formatFieldValue, formatScalar } from "@/lib/safety";
@@ -18,12 +19,16 @@ import type {
   EngineVersionPairOutput,
   ExportBundle,
   FindingRow,
+  HouseholdSummaryResponse,
   InputFieldSpec,
   OutputVariableSpec,
   ReviewLabel,
   RunResponse,
   RunStepEvent,
 } from "@/lib/types";
+
+/** Result of asking for the evidence package: saved, not offered by this server, or failed. */
+export type ZipDownloadOutcome = "downloaded" | "unavailable" | "failed";
 
 interface ExecutionFindingsPanelProps {
   run: RunResponse;
@@ -37,6 +42,27 @@ interface ExecutionFindingsPanelProps {
   onExecute: (includeSeededHistorical: boolean) => Promise<void>;
   onRefreshJob: () => Promise<void>;
   onDownloadBundle: () => Promise<ExportBundle | null>;
+  /** Downloads the evidence package (.zip). When absent, only the JSON download is offered. */
+  onDownloadZip?: () => Promise<ZipDownloadOutcome>;
+  /** Household-level counts from the server; null when not loaded or not offered by the server. */
+  householdSummary?: HouseholdSummaryResponse | null;
+  /**
+   * Set only when this example really has saved results from an older engine version
+   * (or when the server could not say). Null hides the comparison option.
+   */
+  olderComparison?: { version: string | null } | null;
+}
+
+function householdsLabel(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "household" : "households"}`;
+}
+
+function MobileCellLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="mb-0.5 block font-sans text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">
+      {children}
+    </span>
+  );
 }
 
 function renderEngineOutputPair(
@@ -63,7 +89,7 @@ function ReviewBadge({ label }: { label: ReviewLabel }) {
   if (label === "KNOWN_HISTORICAL_FIX") {
     return (
       <span className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-sky-950">
-        KNOWN HISTORICAL FIX (matches 2.239.23)
+        KNOWN HISTORICAL FIX (matches {LIVE_ENGINE_VERSION})
       </span>
     );
   }
@@ -86,10 +112,14 @@ export function ExecutionFindingsPanel({
   onExecute,
   onRefreshJob,
   onDownloadBundle,
+  onDownloadZip,
+  householdSummary = null,
+  olderComparison = null,
 }: ExecutionFindingsPanelProps) {
-  const [includeHistorical, setIncludeHistorical] = useState<boolean>(Boolean(run.case_id));
+  const [includeHistorical, setIncludeHistorical] = useState<boolean>(true);
   const [filterLabel, setFilterLabel] = useState<"ALL" | ReviewLabel>("ALL");
   const [lastExportMeta, setLastExportMeta] = useState<ExportBundle | null>(null);
+  const [zipOutcome, setZipOutcome] = useState<ZipDownloadOutcome | null>(null);
 
   const unitByField = useMemo(
     () => new Map(inputFields.map((f) => [f.name, f.unit])),
@@ -101,10 +131,19 @@ export function ExecutionFindingsPanel({
     [steps]
   );
 
-  const hasHistoricalColumn = useMemo(
-    () => findings.some((f) => "2.239.12" in f.engine_outputs),
-    [findings]
-  );
+  // The older engine version is whichever extra version the findings actually carry answers for.
+  const olderVersionInFindings = useMemo(() => {
+    for (const f of findings) {
+      const other = Object.keys(f.engine_outputs).find((version) => version !== LIVE_ENGINE_VERSION);
+      if (other) return other;
+    }
+    return null;
+  }, [findings]);
+  const hasHistoricalColumn = olderVersionInFindings !== null;
+
+  const cachedHits = Math.max(0, Number(latestGenStep?.payload?.cached_hits ?? 0));
+  const canDownload = Boolean(run.approved_hash) && run.status === "COMPLETE" && !busy;
+  const zipOffered = Boolean(onDownloadZip) && zipOutcome !== "unavailable";
 
   const hasKnownHistoricalFix = useMemo(
     () => findings.some((f) => f.review_label === "KNOWN_HISTORICAL_FIX"),
@@ -151,6 +190,11 @@ export function ExecutionFindingsPanel({
     }
   }
 
+  async function handleZipClick() {
+    if (!onDownloadZip) return;
+    setZipOutcome(await onDownloadZip());
+  }
+
   return (
     <div className="space-y-6">
       {/* Screen 4: Durable Engine Execution */}
@@ -175,23 +219,27 @@ export function ExecutionFindingsPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {run.case_id ? (
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+            {olderComparison ? (
+              <label className="inline-flex items-start gap-1.5 text-xs text-slate-700">
                 <input
                   type="checkbox"
                   checked={includeHistorical}
                   onChange={(e) => setIncludeHistorical(e.target.checked)}
                   disabled={!canExecute || busy}
-                  className="h-3.5 w-3.5 rounded border-slate-300"
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300"
                 />
-                Also compare with saved results from the older version (2.239.12)
+                <span>
+                  {olderComparison.version
+                    ? `Also compare with saved results from the older version (${olderComparison.version})`
+                    : "Also compare with saved results from an older engine version, if this example has any"}
+                </span>
               </label>
             ) : null}
 
             <button
               type="button"
               disabled={!canExecute || busy}
-              onClick={() => void onExecute(Boolean(run.case_id && includeHistorical))}
+              onClick={() => void onExecute(Boolean(olderComparison && includeHistorical))}
               className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -256,8 +304,8 @@ export function ExecutionFindingsPanel({
                 <span>
                   Tested <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> cutoff
                   households
-                  {latestGenStep && Number(latestGenStep.payload.cached_hits ?? 0) > 0
-                    ? ` — ${String(latestGenStep.payload.cached_hits)} already done, resumed from checkpoint`
+                  {cachedHits > 0
+                    ? ` — ${cachedHits} of these answers were reused from saved engine results instead of being recomputed`
                     : ""}
                 </span>
                 <span className="font-mono">{progressPct}%</span>
@@ -327,15 +375,31 @@ export function ExecutionFindingsPanel({
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={!run.approved_hash || run.status !== "COMPLETE" || busy}
-            onClick={() => void handleExportClick()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Download evidence file
-          </button>
+          <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+            {zipOffered ? (
+              <button
+                type="button"
+                disabled={!canDownload}
+                onClick={() => void handleZipClick()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Download evidence package (.zip)
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={!canDownload}
+              onClick={() => void handleExportClick()}
+              className={
+                zipOffered
+                  ? "text-xs font-medium text-slate-700 underline underline-offset-2 hover:text-slate-900 disabled:opacity-50"
+                  : "inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              }
+            >
+              {zipOffered ? "or download only the findings as JSON" : "Download the findings as JSON"}
+            </button>
+          </div>
         </div>
 
         {(hasKnownHistoricalFix || run.preset_disclosure) && findings.length > 0 ? (
@@ -344,24 +408,51 @@ export function ExecutionFindingsPanel({
             className="mt-4 flex items-start gap-2.5 rounded-lg border-2 border-amber-400 bg-amber-50 p-3.5 text-xs text-amber-950"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-            <div className="space-y-1">
-              <p className="font-bold uppercase tracking-wide">{knownFixDisclosure}</p>
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold">Read this before the results</p>
+              <p className="leading-relaxed [overflow-wrap:anywhere]">
+                <LinkifiedText text={knownFixDisclosure} />
+              </p>
             </div>
           </div>
+        ) : null}
+
+        {zipOutcome === "downloaded" ? (
+          <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-semibold">The evidence package was downloaded</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed">
+                The zip holds four files: <code className="font-mono">README.txt</code> (how to run the check and
+                what it does and does not prove), <code className="font-mono">bundle.json</code> (the approved rule,
+                its fingerprint and the findings), <code className="font-mono">households.json</code> (every
+                household that was tested, with each engine answer) and{" "}
+                <code className="font-mono">test_flipcheck_bundle.py</code> (a check anyone can run offline with
+                pytest). It does not prove that the rule reading is legally correct.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {zipOutcome === "unavailable" ? (
+          <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            This server does not offer the evidence package for this check. You can still download the findings as
+            JSON.
+          </p>
         ) : null}
 
         {lastExportMeta ? (
           <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-            <div>
+            <div className="min-w-0">
               <p className="font-semibold">
-                Downloaded a verified evidence file covering {lastExportMeta.findings.length} household pair(s)
+                Downloaded the findings as JSON, covering {lastExportMeta.findings.length} household pair(s)
               </p>
               <p className="text-[11px]">
-                The file contains the approved rule, the approval fingerprint, the test households, and every engine
-                answer — enough for anyone to check the results independently.
+                This file contains the approved rule, the approval fingerprint, and the household pairs listed
+                below with their engine answers. It does not list every tested household{zipOffered ? "; the evidence package does" : ""}.
               </p>
-              <details className="mt-1 text-[11px]">
+              <details className="mt-1 text-[11px] [overflow-wrap:anywhere]">
                 <summary className="cursor-pointer font-medium">Technical details</summary>
                 <p className="mt-0.5 font-mono">
                   approval_hash={lastExportMeta.approval_hash.slice(0, 16)}… · engines=
@@ -380,6 +471,46 @@ export function ExecutionFindingsPanel({
           </p>
         ) : (
           <div className="mt-4 space-y-4">
+            {householdSummary ? (
+              <div
+                role="note"
+                aria-label="Household counts"
+                className="rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800"
+              >
+                <p className="text-sm font-semibold text-slate-900">
+                  {householdsLabel(householdSummary.households_tested)}{" "}
+                  {householdSummary.households_tested === 1 ? "was" : "were"} tested
+                </p>
+                <ul className="mt-1.5 space-y-1">
+                  {householdSummary.versions.map((version) => {
+                    const skipped = householdSummary.households_tested - version.households_compared;
+                    return (
+                      <li key={`${version.role}-${version.engine_version}`}>
+                        <strong>
+                          {version.households_differing.toLocaleString("en-US")} of{" "}
+                          {householdsLabel(version.households_compared)}
+                        </strong>{" "}
+                        got a different answer from the approved rule in{" "}
+                        {version.role === "saved_older"
+                          ? `the older version (${version.engine_version}), using saved results`
+                          : `the current engine version (${version.engine_version})`}
+                        .
+                        {skipped > 0
+                          ? ` The other ${skipped.toLocaleString("en-US")} could not be compared, because the rule gave no expected answer or there was no usable engine answer for them.`
+                          : ""}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
+                  Why the table below shows different numbers: each row is a <strong>pair</strong> of households
+                  that differ by one fact, not a single household. One household can appear in more than one pair,
+                  so the {counts.total.toLocaleString("en-US")} {counts.total === 1 ? "row" : "rows"} below{" "}
+                  {counts.total === 1 ? "is" : "are"} pairs and will not add up to the household counts above.
+                </p>
+              </div>
+            ) : null}
+
             {/* Summary & Filters */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5 text-xs">
@@ -392,7 +523,7 @@ export function ExecutionFindingsPanel({
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                   }`}
                 >
-                  All ({counts.total})
+                  All pairs ({counts.total})
                 </button>
                 <button
                   type="button"
@@ -431,20 +562,23 @@ export function ExecutionFindingsPanel({
             </div>
 
             {/* Counterexample Pairs Table */}
-            <div className="overflow-x-auto rounded-md border border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+            {/* On narrow screens each pair is a stacked card; from the md breakpoint it is a table. */}
+            <div className="rounded-md border border-slate-200 md:overflow-x-auto">
+              <table className="block w-full text-left text-xs md:table md:min-w-full md:divide-y md:divide-slate-200">
+                <thead className="hidden bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600 md:table-header-group">
                   <tr>
                     <th className="px-3 py-2.5">Result</th>
                     <th className="px-3 py-2.5">What changed</th>
                     <th className="px-3 py-2.5">The two households</th>
                     <th className="px-3 py-2.5">What the approved rule says</th>
                     <th className="px-3 py-2.5">What the engine computed</th>
-                    {hasHistoricalColumn ? <th className="px-3 py-2.5">Older version 2.239.12 (saved)</th> : null}
+                    {hasHistoricalColumn ? (
+                      <th className="px-3 py-2.5">Older version {olderVersionInFindings} (saved)</th>
+                    ) : null}
                     <th className="px-3 py-2.5">Official quote</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
+                <tbody className="block divide-y divide-slate-200 bg-white md:table-row-group">
                   {filteredFindings.map((row) => {
                     const changedUnit = unitByField.get(row.changed_field);
                     const leftChanged = formatFieldValue(row.left_inputs[row.changed_field], changedUnit);
@@ -455,20 +589,22 @@ export function ExecutionFindingsPanel({
                       .join(", ");
 
                     return (
-                      <tr key={row.id} className="align-top hover:bg-slate-50/70">
-                        <td className="px-3 py-3">
+                      <tr key={row.id} className="block py-1.5 align-top hover:bg-slate-50/70 md:table-row md:py-0">
+                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
                           <div className="space-y-1">
                             <ReviewBadge label={row.review_label} />
                             <div className="text-[10px] text-slate-500">{friendlyDataOrigin(row.data_origin)}</div>
                           </div>
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
+                          <MobileCellLabel>What changed</MobileCellLabel>
                           <div className="font-mono font-semibold text-slate-900">{row.pair_id}</div>
                           <div className="text-[11px] text-slate-700" title={`Technical field: ${row.changed_field}`}>
                             {humanizeIdentifier(row.changed_field)}
                           </div>
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
+                          <MobileCellLabel>The two households</MobileCellLabel>
                           <div className="font-mono font-semibold text-slate-900">
                             {leftChanged} <span className="text-slate-400">vs</span> {rightChanged}
                           </div>
@@ -476,18 +612,22 @@ export function ExecutionFindingsPanel({
                             <div className="mt-1 font-mono text-[11px] text-slate-600 break-all">{otherInputs}</div>
                           ) : null}
                         </td>
-                        <td className="px-3 py-3 font-mono text-slate-900">
+                        <td className="block px-3 py-1.5 font-mono text-slate-900 md:table-cell md:py-3">
+                          <MobileCellLabel>What the approved rule says</MobileCellLabel>
                           {formatScalar(row.expected_left)} → {formatScalar(row.expected_right)}
                         </td>
-                        <td className="px-3 py-3 font-mono text-slate-900">
+                        <td className="block px-3 py-1.5 font-mono text-slate-900 md:table-cell md:py-3">
+                          <MobileCellLabel>What the engine computed</MobileCellLabel>
                           {renderEngineOutputPair(row.engine_outputs[LIVE_ENGINE_VERSION])}
                         </td>
-                        {hasHistoricalColumn ? (
-                          <td className="px-3 py-3 font-mono text-slate-800">
-                            {renderEngineOutputPair(row.engine_outputs["2.239.12"])}
+                        {hasHistoricalColumn && olderVersionInFindings ? (
+                          <td className="block px-3 py-1.5 font-mono text-slate-800 md:table-cell md:py-3">
+                            <MobileCellLabel>Older version {olderVersionInFindings} (saved)</MobileCellLabel>
+                            {renderEngineOutputPair(row.engine_outputs[olderVersionInFindings])}
                           </td>
                         ) : null}
-                        <td className="max-w-xs px-3 py-3 text-slate-700">
+                        <td className="block px-3 py-1.5 text-slate-700 [overflow-wrap:anywhere] md:table-cell md:max-w-xs md:py-3">
+                          <MobileCellLabel>Official quote</MobileCellLabel>
                           {row.clause_quote ? `“${row.clause_quote}”` : "—"}
                         </td>
                       </tr>
