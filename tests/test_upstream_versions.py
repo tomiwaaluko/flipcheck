@@ -51,3 +51,17 @@ async def test_api_source_endpoint_advertises_locked_versions():
 
     assert locked["policyengine-us"] in us_versions
     assert core_versions == [locked["policyengine-core"]]
+
+
+def test_upstream_packages_have_https_source_archive_urls():
+    locked = _parse_locked_versions(REQUIREMENTS_LOCK)
+    assert UPSTREAM_PACKAGES
+
+    for pkg in UPSTREAM_PACKAGES:
+        assert pkg.source_archive_url.startswith("https://"), (
+            f"{pkg.name}=={pkg.version} must have a non-empty https source_archive_url"
+        )
+
+    core_packages = [pkg for pkg in UPSTREAM_PACKAGES if pkg.name.lower() == "policyengine-core"]
+    assert len(core_packages) == 1
+    assert locked["policyengine-core"] in core_packages[0].source_archive_url
