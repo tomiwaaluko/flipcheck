@@ -65,6 +65,37 @@ def test_real_preset_registry_contract_and_provenance() -> None:
     assert current.provenance["current_release_probe"]["no_bug_claim"] is True
 
 
+def test_ca_medicaid_upstream_disclosure_and_committed_probe_paths() -> None:
+    document = get_preset_document("CA_MEDICAID_1619B")
+    assert document is not None
+    assert "PolicyEngine/policyengine-us" in document.disclosure
+    assert "issue #12528" in document.disclosure
+    assert "https://github.com/PolicyEngine/policyengine-us/issues/12528" in document.disclosure
+    assert "not a Flipcheck discovery" in document.disclosure
+
+    probe = document.provenance["current_release_probe"]
+    assert probe["probe_file"] == "scripts/probes/wp19_medicaid_1619b_probe_2025.py"
+    assert probe["production_runner_probe_file"] == "scripts/probes/wp19_runner_boundary_probe.py"
+    assert probe["input_override_probe_file"] == "scripts/probes/wp19_check_set_input.py"
+    repo_root = Path(__file__).resolve().parents[2]
+    for key in ("probe_file", "production_runner_probe_file", "input_override_probe_file"):
+        assert (repo_root / probe[key]).is_file(), key
+
+    def walk(value):
+        if isinstance(value, dict):
+            for child in value.values():
+                yield from walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from walk(child)
+        elif isinstance(value, str):
+            yield value
+
+    for text in walk(document.provenance):
+        if ".tmp/" in text:
+            assert text.startswith("local generated artifact (not committed): .tmp/"), text
+
+
 def test_optional_preset_adapter_matches_exact_server_side_definition() -> None:
     adapter = OptionalPresetAdapter()
     document = get_preset_document("R12")
@@ -164,12 +195,19 @@ async def test_hand_authored_cached_compilation_is_not_labeled_llm_draft(db) -> 
     app = build_test_app(db, presets=OptionalPresetAdapter(), engine_variables=engine_variables)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        listed = await client.get("/presets")
+        assert listed.status_code == 200, listed.text
+        ca_listed = next(row for row in listed.json() if row["case_id"] == "CA_MEDICAID_1619B")
+        assert "https://github.com/PolicyEngine/policyengine-us/issues/12528" in ca_listed["disclosure"]
+        assert "not a Flipcheck discovery" in ca_listed["disclosure"]
+
         request_payload = document.request.model_dump(mode="json")
         request_payload["use_cached_preset"] = True
         response = await client.post("/runs", json=request_payload, headers={"Idempotency-Key": "wp19-ca-origin"})
         assert response.status_code == 201, response.text
         body = response.json()
         assert body["data_origin"] == "RECORDED_TRACE"
+        assert body["preset_disclosure"] == ca_listed["disclosure"]
         compilation = await client.get(f"/runs/{body['id']}/compilations/{body['active_compilation_id']}")
         assert compilation.status_code == 200, compilation.text
         assert compilation.json()["source_origin"] == "HUMAN_REVISION"

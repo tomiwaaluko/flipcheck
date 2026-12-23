@@ -1,6 +1,6 @@
 {
   "case_id": "CA_MEDICAID_1619B",
-  "disclosure": "Current-release NEEDS REVIEW demonstration on policyengine-us 2.239.23, not a bug claim. The cached compilation is hand-authored and expressly not a model output. The quoted official text is 42 CFR 435.120 from GovInfo's CFR edition dated 2025-10-01; the paragraph has been in force since 1990-08-17 and the demo period is 2025-06. A pinned-engine probe returned false when section 1619(b) status was the sole affirmative SSI-receipt fact, while this scoped reading of the quoted text expects true.",
+  "disclosure": "Current-release NEEDS REVIEW demonstration on policyengine-us 2.239.23, not a bug claim. The cached compilation is hand-authored and expressly not a model output. The quoted official text is 42 CFR 435.120 from GovInfo's CFR edition dated 2025-10-01; the paragraph has been in force since 1990-08-17 and the demo period is 2025-06. A pinned-engine probe returned false when section 1619(b) status was the sole affirmative SSI-receipt fact, while this scoped reading of the quoted text expects true. That engine/expectation gap was already reported upstream as PolicyEngine/policyengine-us issue #12528 (open, created 2026-12-14, https://github.com/PolicyEngine/policyengine-us/issues/12528); it is not a Flipcheck discovery.",
   "provenance": {
     "approved_rule": {
       "author": "WP19 implementation agent hand-authored scoped interpretation",
@@ -27,22 +27,23 @@
       "written_after_seeing_engine_behavior": true
     },
     "current_release_probe": {
-      "boundary_input_file": ".tmp/wp19-current-boundary-input.json",
+      "boundary_input_file": "local generated artifact (not committed): .tmp/wp19-current-boundary-input.json",
       "boundary_mismatch_rows": 2,
-      "boundary_output_file": ".tmp/wp19-current-boundary-output.json",
+      "boundary_output_file": "local generated artifact (not committed): .tmp/wp19-current-boundary-output.json",
       "boundary_rejected_rows": 0,
       "boundary_rows": 12,
       "engine_version": "2.239.23",
       "image": "zyx-wp19-engine:2.239.23",
-      "input_override_check_file": ".tmp/wp19_check_set_input.out",
+      "input_override_check_file": "local generated artifact (not committed): .tmp/wp19_check_set_input.out",
       "key_observation": "CA, medicaid_ltss_has_section_1619b_ssi_status=true for 2025-06, ssi=0, receives_ssi=false -> is_ssi_recipient_for_medicaid=false for 2025; positive ssi or receives_ssi=true -> true. The direct input check confirmed the 2025-06 indicator itself evaluated true.",
       "method": "12-household deterministic boundary sweep executed through production flipcheck_engine.runner.evaluate_chunk inside the pinned local Docker image",
       "no_bug_claim": true,
-      "output_file": ".tmp/wp19_medicaid_1619b_probe_2025.out",
-      "probe_file": ".tmp/wp19_medicaid_1619b_probe_2025.py",
-      "production_runner_output_file": ".tmp/wp19-runner-boundary-output.json",
-      "production_runner_probe_file": ".tmp/wp19_runner_boundary_probe.py",
-      "state_classification_observed": "SECTION_1634"
+      "output_file": "local generated artifact (not committed): .tmp/wp19_medicaid_1619b_probe_2025.out",
+      "probe_file": "scripts/probes/wp19_medicaid_1619b_probe_2025.py",
+      "production_runner_output_file": "local generated artifact (not committed): .tmp/wp19-runner-boundary-output.json",
+      "production_runner_probe_file": "scripts/probes/wp19_runner_boundary_probe.py",
+      "state_classification_observed": "SECTION_1634",
+      "input_override_probe_file": "scripts/probes/wp19_check_set_input.py"
     },
     "official_source": {
       "accessed": "2026-12-23",
