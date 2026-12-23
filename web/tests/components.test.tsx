@@ -1,6 +1,6 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgplFooter } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
 import { ExecutionFindingsPanel } from "@/components/ExecutionFindingsPanel";
@@ -85,11 +85,25 @@ const BASE_COMPILATION: CompilationResponse = {
 };
 
 describe("HonestyBanner and AGPL Source Offer", () => {
-  it("renders persistent honesty banner with https benchmark link", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("says the benchmark report link is not published yet when no URL is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_HELDOUT_URL", "");
     render(<HonestyBanner />);
     expect(screen.getByText(/No accuracy claim/i)).toBeInTheDocument();
-    const link = screen.getByRole("link", { name: /Held-out Benchmark/i });
-    expect(link).toHaveAttribute("href", expect.stringMatching(/^https:\/\//));
+    expect(screen.getByText(/Held-out benchmark report link is not published yet/i)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /held-out benchmark report/i })).not.toBeInTheDocument();
+  });
+
+  it("renders the benchmark report link only when a safe https URL is configured", () => {
+    const configuredUrl = "https://example.com/published/heldout-report";
+    vi.stubEnv("NEXT_PUBLIC_HELDOUT_URL", configuredUrl);
+    render(<HonestyBanner />);
+    const link = screen.getByRole("link", { name: /held-out benchmark report/i });
+    expect(link).toHaveAttribute("href", configuredUrl);
+    expect(screen.queryByText(/link is not published yet/i)).not.toBeInTheDocument();
   });
 
   it("opens AGPL-3.0 source offer modal with only https links", () => {
@@ -121,6 +135,33 @@ describe("HonestyBanner and AGPL Source Offer", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /Close source offer dialog/i }));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says deployment source links are not published yet when the API returns empty fields", () => {
+    const offer: SourceOfferResponse = {
+      license: "AGPL-3.0-only",
+      git_sha: "abc1234",
+      repo_archive_url: "",
+      dockerfile_url: "",
+      requirements_lock_url: "",
+      acknowledgments_url: "",
+      upstream_packages: [
+        {
+          name: "policyengine-us",
+          version: "2.239.23",
+          license: "AGPL-3.0-only",
+          source_archive_url: "https://github.com/PolicyEngine/policyengine-us/archive/test.tar.gz",
+        },
+      ],
+    };
+
+    render(<AgplFooter sourceOffer={offer} sourceError={null} onRetry={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /License & source code/i }));
+    expect(screen.getAllByText(/source link is not published yet/i)).toHaveLength(4);
+    expect(screen.queryByRole("link", { name: /Repository Source Archive/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Dockerfile/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /requirements\.lock/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /ACKNOWLEDGMENTS\.md/i })).not.toBeInTheDocument();
   });
 });
 

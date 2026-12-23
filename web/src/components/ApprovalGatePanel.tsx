@@ -661,8 +661,9 @@ export function ApprovalGatePanel({
                 </p>
                 <p>
                   A separate one-prompt approach flagged 104 of 712 households. Once the state was supplied, 97 of
-                  those 104 flags disappeared; the remaining 7 were never adjudicated. That is why Flipcheck puts a
-                  person between the model draft and any engine test.
+                  those 104 flags disappeared; the remaining 7 were never adjudicated, so the experiment did not
+                  decide whether they were real problems. Flipcheck's fallback is separate and narrower: a person
+                  answers missing facts and approves every clause before any engine test.
                 </p>
                 <p className="text-[11px] text-slate-500">
                   Technical names in the report: structured reader arm F; one-prompt baseline arm O; this example R12.

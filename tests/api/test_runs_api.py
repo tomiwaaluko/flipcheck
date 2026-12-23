@@ -70,6 +70,43 @@ async def test_system_endpoints_and_agpl_headers(db):
 
 
 @pytest.mark.asyncio
+async def test_source_offer_without_repo_source_url_uses_empty_contract_fields(db, monkeypatch):
+    monkeypatch.delenv("REPO_SOURCE_URL", raising=False)
+    monkeypatch.delenv("REPO_ARCHIVE_BASE_URL", raising=False)
+    app = build_test_app(db)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/source")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["license"] == "AGPL-3.0-only"
+    assert payload["repo_archive_url"] == ""
+    assert payload["dockerfile_url"] == ""
+    assert payload["requirements_lock_url"] == ""
+    assert payload["acknowledgments_url"] == ""
+    assert "source.example/flipcheck" not in json.dumps(payload)
+
+
+@pytest.mark.asyncio
+async def test_source_offer_with_repo_source_url_builds_links(db, monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "abc123")
+    monkeypatch.setenv("REPO_SOURCE_URL", "https://source.example/flipcheck/")
+    monkeypatch.setenv("REPO_ARCHIVE_BASE_URL", "https://ignored.example/flipcheck")
+    app = build_test_app(db)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/source")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["repo_archive_url"] == "https://source.example/flipcheck/archive/abc123.tar.gz"
+    assert payload["dockerfile_url"] == "https://source.example/flipcheck/blob/abc123/Dockerfile"
+    assert payload["requirements_lock_url"] == "https://source.example/flipcheck/blob/abc123/requirements.lock"
+    assert payload["acknowledgments_url"] == "https://source.example/flipcheck/blob/abc123/ACKNOWLEDGMENTS.md"
+
+
+@pytest.mark.asyncio
 async def test_idempotency_replay_and_conflict(db):
     app = build_test_app(db)
     transport = httpx.ASGITransport(app=app)

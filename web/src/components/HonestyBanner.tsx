@@ -37,7 +37,11 @@ export function HonestyBanner() {
             Read the held-out benchmark report
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
-        ) : null}
+        ) : (
+          <span className="shrink-0 font-medium text-amber-900">
+            Held-out benchmark report link is not published yet
+          </span>
+        )}
       </div>
     </div>
   );

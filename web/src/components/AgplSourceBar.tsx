@@ -14,6 +14,9 @@ interface AgplSourceModalProps {
 
 function SafeLinkOrText({ url, label }: { url: string; label: string }) {
   const href = safeHttpsHref(url);
+  if (!url.trim()) {
+    return <span className="text-xs text-slate-700">{label}: source link is not published yet</span>;
+  }
   if (!href) {
     return (
       <span className="font-mono text-xs text-slate-700 break-all">

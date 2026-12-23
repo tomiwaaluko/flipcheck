@@ -74,18 +74,24 @@ async def health(request: Request) -> dict[str, str]:
 @router.get("/api/source", responses=_responses(200))
 async def get_source() -> SourceOfferResponse:
     git_sha = os.environ.get("GIT_SHA", "HEAD")
-    repo_base = (
-        os.environ.get("REPO_SOURCE_URL")
-        or os.environ.get("REPO_ARCHIVE_BASE_URL")
-        or "https://source.example/flipcheck"
-    ).rstrip("/")
+    repo_base = os.environ.get("REPO_SOURCE_URL", "").strip().rstrip("/")
+    if repo_base:
+        repo_archive_url = f"{repo_base}/archive/{git_sha}.tar.gz"
+        dockerfile_url = f"{repo_base}/blob/{git_sha}/Dockerfile"
+        requirements_lock_url = f"{repo_base}/blob/{git_sha}/requirements.lock"
+        acknowledgments_url = f"{repo_base}/blob/{git_sha}/ACKNOWLEDGMENTS.md"
+    else:
+        repo_archive_url = ""
+        dockerfile_url = ""
+        requirements_lock_url = ""
+        acknowledgments_url = ""
     return SourceOfferResponse(
         license="AGPL-3.0-only",
         git_sha=git_sha,
-        repo_archive_url=f"{repo_base}/archive/{git_sha}.tar.gz",
-        dockerfile_url=f"{repo_base}/blob/{git_sha}/Dockerfile",
-        requirements_lock_url=f"{repo_base}/blob/{git_sha}/requirements.lock",
-        acknowledgments_url=f"{repo_base}/blob/{git_sha}/ACKNOWLEDGMENTS.md",
+        repo_archive_url=repo_archive_url,
+        dockerfile_url=dockerfile_url,
+        requirements_lock_url=requirements_lock_url,
+        acknowledgments_url=acknowledgments_url,
         upstream_packages=UPSTREAM_PACKAGES,
     )
 
