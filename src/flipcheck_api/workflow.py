@@ -8,7 +8,7 @@ import json
 import logging
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable
@@ -58,7 +58,7 @@ from contracts.schemas import (
     compute_request_hash,
 )
 from flipcheck_api.db import Database, append_run_step
-from flipcheck_api.errors import ApiError, SpendCapExceededError
+from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
 from flipcheck_api.model_router import ModelRouter
 from flipcheck_api.ports import (
     CorePort,
@@ -70,26 +70,58 @@ from flipcheck_api.ports import (
 
 logger = logging.getLogger("flipcheck.workflow")
 
+EXECUTE_QUEUE_LOCK_ID = 741_903
 LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "metadata.google.internal"})
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
 
 class SlidingWindowRateLimiter:
-    """Simple in-memory sliding-window per-IP rate limiter (used for /runs, /revisions, /execute)."""
+    """Bounded-memory sliding-window per-IP rate limiter (used for /runs, /revisions, /execute)."""
 
-    def __init__(self, *, max_requests: int, window_seconds: int = 3600, enabled: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        max_requests: int,
+        window_seconds: int = 3600,
+        enabled: bool = True,
+        max_keys: int = 10_000,
+    ) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.enabled = enabled
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self.max_keys = max(1, max_keys)
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def _evict_if_needed(self, cutoff: float, incoming_key: str) -> None:
+        if len(self._hits) < self.max_keys or incoming_key in self._hits:
+            return
+        # First drop keys whose hits have completely expired.
+        expired_keys: list[str] = []
+        for k, dq in self._hits.items():
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if not dq:
+                expired_keys.append(k)
+        for k in expired_keys:
+            del self._hits[k]
+        # If still at capacity, evict least-recently-used keys.
+        while len(self._hits) >= self.max_keys:
+            self._hits.popitem(last=False)
 
     def check_and_record(self, key: str) -> None:
         if not self.enabled or self.max_requests <= 0:
             return
         now = time.monotonic()
         cutoff = now - self.window_seconds
-        bucket = self._hits[key]
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
+        self._evict_if_needed(cutoff, key)
+        bucket = self._hits.get(key)
+        if bucket is None:
+            bucket = deque()
+            self._hits[key] = bucket
+        else:
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            self._hits.move_to_end(key)
         if len(bucket) >= self.max_requests:
             raise ApiError(
                 429,
@@ -120,8 +152,65 @@ def _bounded_step_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return {"truncated": True, "summary": raw[:2000]}
 
 
+def _parse_noncanonical_ipv4(host: str) -> ipaddress.IPv4Address | None:
+    """Parse legacy/non-canonical IPv4 literals (decimal int, hex, octal, shorthand dotted)."""
+    if not host or any(ch not in "0123456789abcdefABCDEFxX." for ch in host):
+        return None
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4 or any(not p for p in parts):
+        return None
+    parsed: list[int] = []
+    for part in parts:
+        try:
+            if part.lower().startswith("0x"):
+                val = int(part, 16)
+            elif part.startswith("0") and len(part) > 1:
+                val = int(part, 8)
+            else:
+                val = int(part, 10)
+        except ValueError:
+            return None
+        if val < 0:
+            return None
+        parsed.append(val)
+    if len(parsed) == 1:
+        num = parsed[0]
+        if num > 0xFFFFFFFF:
+            return None
+    else:
+        if any(p > 0xFF for p in parsed[:-1]):
+            return None
+        last = parsed[-1]
+        max_last = (1 << (8 * (5 - len(parsed)))) - 1
+        if last > max_last:
+            return None
+        num = 0
+        for p in parsed[:-1]:
+            num = (num << 8) | p
+        shift = 8 * (5 - len(parsed))
+        num = (num << shift) | last
+    return ipaddress.IPv4Address(num)
+
+
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        if _is_disallowed_ip(ip.ipv4_mapped):
+            return True
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
+        return True
+    return bool(
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
 def validate_citation_urls(sources: list[SourceExcerpt], *, strict_https: bool) -> None:
-    """Enforce https:// and block loopback/private/metadata URLs in production (N8)."""
+    """Enforce https:// and block loopback/private/CGNAT/metadata URLs in production (N8)."""
     if not strict_https:
         return
     for src in sources:
@@ -142,16 +231,14 @@ def validate_citation_urls(sources: list[SourceExcerpt], *, strict_https: bool) 
                 {"host": host},
             )
         try:
-            ip = ipaddress.ip_address(host)
+            ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(host)
         except ValueError:
-            ip = None
-        if ip is not None and (
-            ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast
-        ):
+            ip = _parse_noncanonical_ipv4(host)
+        if ip is not None and _is_disallowed_ip(ip):
             raise ApiError(
                 422,
                 "VALIDATION_ERROR",
-                "Citation URL IP address is not allowed (private/loopback/link-local).",
+                "Citation URL IP address is not allowed (private/loopback/CGNAT/link-local).",
                 {"host": host},
             )
 
@@ -242,7 +329,7 @@ class WorkflowService:
         presets: PresetPort,
         engine_variables: EngineVariablesPort,
         instance_id: str | None = None,
-        strict_https_citations: bool = False,
+        strict_https_citations: bool = True,
         run_rate_limiter: SlidingWindowRateLimiter | None = None,
         revision_rate_limiter: SlidingWindowRateLimiter | None = None,
         execute_rate_limiter: SlidingWindowRateLimiter | None = None,
@@ -255,9 +342,9 @@ class WorkflowService:
         self.engine_variables = engine_variables
         self.instance_id = instance_id or f"api-{uuid.uuid4().hex[:12]}"
         self.strict_https_citations = strict_https_citations
-        self.run_rate_limiter = run_rate_limiter or SlidingWindowRateLimiter(max_requests=3, window_seconds=3600, enabled=False)
+        self.run_rate_limiter = run_rate_limiter or SlidingWindowRateLimiter(max_requests=3, window_seconds=3600, enabled=True)
         self.revision_rate_limiter = revision_rate_limiter or SlidingWindowRateLimiter(max_requests=30, window_seconds=60, enabled=True)
-        self.execute_rate_limiter = execute_rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=3600, enabled=False)
+        self.execute_rate_limiter = execute_rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=3600, enabled=True)
         self.on_job_queued = on_job_queued
 
     def _run_checker(
@@ -270,38 +357,73 @@ class WorkflowService:
         checker_valid = True
         unmapped: list[UnmappedSentence] = []
         try:
-            unmapped = list(self.core.check_compilation(payload, sources))
+            if hasattr(self.core, "validate_compilation"):
+                result = self.core.validate_compilation(
+                    payload,
+                    sources,
+                    target_or_req.input_fields,
+                    target_or_req.output_variable.type,
+                )
+                unmapped = list(result.get("unmapped_sentences") or [])
+                checker_valid = bool(result.get("valid", True))
+                warnings.extend(str(e)[:300] for e in (result.get("errors") or []))
+                warnings.extend(str(w)[:300] for w in (result.get("warnings") or []))
+            else:
+                unmapped = list(self.core.check_compilation(payload, sources))
+                if payload.abstain:
+                    if not payload.abstain_reason.strip():
+                        warnings.append("abstain is true without a reason")
+                elif payload.rule is None:
+                    checker_valid = False
+                    warnings.append("rule is null and requires human completion")
+                else:
+                    invoke_compile_expression(self.core, payload.rule, target_or_req)
         except Exception as exc:
             checker_valid = False
-            warnings.append(f"checker error: {str(exc)[:300]}")
+            prefix = "compile error" if is_compile_error(exc, self.core) else "checker error"
+            warnings.append(f"{prefix}: {str(exc)[:300]}")
 
-        if payload.abstain:
-            if not payload.abstain_reason.strip():
-                warnings.append("abstain is true without a reason")
-        elif payload.rule is None:
-            checker_valid = False
-            warnings.append("rule is null and requires human completion")
-        else:
-            try:
-                invoke_compile_expression(self.core, payload.rule, target_or_req)
-            except Exception as exc:
-                checker_valid = False
-                prefix = "compile error" if is_compile_error(exc, self.core) else "compile check error"
-                warnings.append(f"{prefix}: {str(exc)[:300]}")
+        unresolved_count = sum(1 for q in payload.open_questions if q.resolved_value is None)
+        if unresolved_count:
+            warnings.append(f"{unresolved_count} open question(s) await human resolution")
 
         if unmapped:
             warnings.append(f"{len(unmapped)} unmapped sentence(s) flagged for human review")
 
         return unmapped, checker_valid, warnings[:100]
 
-    async def _validate_run_target(self, request: RunCreateRequest) -> None:
+    async def _validate_run_target(self, request: RunCreateRequest, *, is_cached_preset: bool = False) -> None:
         validate_citation_urls(request.sources, strict_https=self.strict_https_citations)
-        engine_vars = await asyncio.to_thread(self.engine_variables.get_engine_variables)
-        if engine_vars.output_variables or engine_vars.input_fields:
-            try:
-                check_declared_fields(request, engine_vars)
-            except ValueError as exc:
-                raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
+        seen_fields: set[str] = set()
+        for field in request.input_fields:
+            if field.name in seen_fields:
+                raise ApiError(422, "VALIDATION_ERROR", f"duplicate input field {field.name}")
+            seen_fields.add(field.name)
+
+        try:
+            engine_vars = await asyncio.to_thread(self.engine_variables.get_engine_variables)
+        except Exception as exc:
+            if not is_cached_preset:
+                raise ApiError(
+                    503,
+                    "ENGINE_UNAVAILABLE",
+                    "Engine variable metadata is unavailable; cannot validate custom run target.",
+                ) from exc
+            return
+
+        if not engine_vars.output_variables or not engine_vars.input_fields:
+            if not is_cached_preset:
+                raise ApiError(
+                    503,
+                    "ENGINE_UNAVAILABLE",
+                    "Engine variable metadata is empty; cannot validate custom run target.",
+                )
+            return
+
+        try:
+            check_declared_fields(request, engine_vars)
+        except ValueError as exc:
+            raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
 
     async def create_run(
         self,
@@ -310,8 +432,16 @@ class WorkflowService:
         idempotency_key: str,
         client_ip: str = "unknown",
     ) -> RunResponse:
-        await self._validate_run_target(request)
         req_hash = compute_request_hash(request)
+        matched_preset = self.presets.match_preset(request, req_hash)
+        recorded_payload = (
+            self.presets.get_recorded_compilation(matched_preset.case_id)
+            if (request.use_cached_preset and matched_preset is not None)
+            else None
+        )
+        use_recorded = bool(request.use_cached_preset and matched_preset is not None and recorded_payload is not None)
+
+        await self._validate_run_target(request, is_cached_preset=use_recorded)
 
         # Fast idempotency check
         async with self.db.connection() as conn:
@@ -325,14 +455,6 @@ class WorkflowService:
                     "Idempotency-Key was already used with a different request payload.",
                 )
             return row_to_run_response(existing)
-
-        matched_preset = self.presets.match_preset(request, req_hash)
-        recorded_payload = (
-            self.presets.get_recorded_compilation(matched_preset.case_id)
-            if (request.use_cached_preset and matched_preset is not None)
-            else None
-        )
-        use_recorded = bool(request.use_cached_preset and matched_preset is not None and recorded_payload is not None)
 
         if not use_recorded:
             self.run_rate_limiter.check_and_record(client_ip)
@@ -394,7 +516,47 @@ class WorkflowService:
             use_recorded=use_recorded,
             recorded_payload=recorded_payload,
             matched_preset=matched_preset,
+            lease_owner=self.instance_id,
+            attempt=1,
         )
+
+    async def _assert_drafting_lease(
+        self,
+        conn: psycopg.AsyncConnection[dict[str, Any]],
+        *,
+        run_id: UUID,
+        lease_owner: str,
+        attempt: int,
+    ) -> None:
+        cur = await conn.execute(
+            "SELECT status, lease_owner, attempt FROM runs WHERE id = %s FOR UPDATE",
+            (run_id,),
+        )
+        row = await cur.fetchone()
+        if (
+            row is None
+            or row["status"] != RunStatus.DRAFTING.value
+            or row["lease_owner"] != lease_owner
+            or int(row["attempt"]) != attempt
+        ):
+            raise LeaseLostError(
+                f"Lost drafting lease on run {run_id} (expected owner={lease_owner}, attempt={attempt})"
+            )
+
+    async def _sync_run_total_cost(
+        self, conn: psycopg.AsyncConnection[dict[str, Any]], run_id: UUID
+    ) -> Decimal:
+        cur = await conn.execute(
+            """
+            SELECT COALESCE(SUM(COALESCE(actual_usd, estimated_usd)), 0) AS total
+            FROM spend_ledger
+            WHERE run_id = %s AND status IN ('RESERVED', 'SETTLED', 'UNKNOWN_TIMEOUT')
+            """,
+            (run_id,),
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        return Decimal(row["total"])
 
     async def _execute_drafting(
         self,
@@ -404,8 +566,11 @@ class WorkflowService:
         use_recorded: bool,
         recorded_payload: CompilationPayload | None,
         matched_preset: PresetResponse | None,
+        lease_owner: str,
+        attempt: int,
     ) -> RunResponse:
         async with self.db.transaction() as conn:
+            await self._assert_drafting_lease(conn, run_id=run_id, lease_owner=lease_owner, attempt=attempt)
             await append_run_step(
                 conn,
                 run_id=run_id,
@@ -432,17 +597,24 @@ class WorkflowService:
                 )
             except SpendCapExceededError as exc:
                 async with self.db.transaction() as conn:
-                    await conn.execute(
+                    total_cost = await self._sync_run_total_cost(conn, run_id)
+                    upd = await conn.execute(
                         """
                         UPDATE runs
                         SET status = 'HALTED_SPEND_CAP',
                             lease_owner = NULL,
                             lease_expires_at = NULL,
+                            total_cost_usd = %s,
                             updated_at = NOW()
-                        WHERE id = %s
+                        WHERE id = %s AND status = 'DRAFTING' AND lease_owner = %s AND attempt = %s
+                        RETURNING id
                         """,
-                        (run_id,),
+                        (total_cost, run_id, lease_owner, attempt),
                     )
+                    if await upd.fetchone() is None:
+                        raise LeaseLostError(
+                            f"Lost drafting lease on run {run_id} before HALTED_SPEND_CAP"
+                        ) from exc
                     await append_run_step(
                         conn,
                         run_id=run_id,
@@ -454,17 +626,22 @@ class WorkflowService:
                 raise
             except Exception as exc:
                 async with self.db.transaction() as conn:
-                    await conn.execute(
+                    total_cost = await self._sync_run_total_cost(conn, run_id)
+                    upd = await conn.execute(
                         """
                         UPDATE runs
                         SET status = 'FAILED',
                             lease_owner = NULL,
                             lease_expires_at = NULL,
+                            total_cost_usd = %s,
                             updated_at = NOW()
-                        WHERE id = %s
+                        WHERE id = %s AND status = 'DRAFTING' AND lease_owner = %s AND attempt = %s
+                        RETURNING id
                         """,
-                        (run_id,),
+                        (total_cost, run_id, lease_owner, attempt),
                     )
+                    if await upd.fetchone() is None:
+                        raise LeaseLostError(f"Lost drafting lease on run {run_id} before FAILED") from exc
                     await append_run_step(
                         conn,
                         run_id=run_id,
@@ -482,11 +659,18 @@ class WorkflowService:
             cost_usd = outcome.cost_usd
             latency_ms = outcome.latency_ms
 
-        unmapped, checker_valid, warnings = self._run_checker(payload, request.sources, request)
-        effective_unmapped = payload.unmapped_sentences or unmapped
+        surfaced_questions = (
+            list(payload.open_questions)
+            if payload.abstain
+            else self.core.surface_open_questions(payload.rule, payload.clauses, payload.open_questions)
+        )
+        checked_payload = payload.model_copy(update={"open_questions": surfaced_questions})
+        unmapped, checker_valid, warnings = self._run_checker(checked_payload, request.sources, request)
         comp_id = uuid.uuid4()
 
         async with self.db.transaction() as conn:
+            await self._assert_drafting_lease(conn, run_id=run_id, lease_owner=lease_owner, attempt=attempt)
+            total_cost = await self._sync_run_total_cost(conn, run_id)
             await append_run_step(
                 conn,
                 run_id=run_id,
@@ -523,8 +707,8 @@ class WorkflowService:
                     payload.abstain_reason,
                     Jsonb([c.model_dump(mode="json") for c in payload.clauses]),
                     Jsonb(payload.rule) if payload.rule is not None else None,
-                    Jsonb([u.model_dump(mode="json") for u in effective_unmapped]),
-                    Jsonb([q.model_dump(mode="json") for q in payload.open_questions]),
+                    Jsonb([u.model_dump(mode="json") for u in unmapped]),
+                    Jsonb([q.model_dump(mode="json") for q in surfaced_questions]),
                     payload.notes,
                     checker_valid,
                     Jsonb(warnings),
@@ -540,7 +724,7 @@ class WorkflowService:
                         "compilation_id": str(comp_id),
                         "checker_valid": checker_valid,
                         "warnings": warnings,
-                        "unmapped_count": len(effective_unmapped),
+                        "unmapped_count": len(unmapped),
                     }
                 ),
             )
@@ -551,24 +735,41 @@ class WorkflowService:
                     active_compilation_id = %s,
                     lease_owner = NULL,
                     lease_expires_at = NULL,
-                    total_cost_usd = total_cost_usd + %s,
+                    total_cost_usd = %s,
                     updated_at = NOW()
-                WHERE id = %s
+                WHERE id = %s AND status = 'DRAFTING' AND lease_owner = %s AND attempt = %s
                 RETURNING *
                 """,
-                (comp_id, cost_usd, run_id),
+                (comp_id, total_cost, run_id, lease_owner, attempt),
             )
             updated = await cur.fetchone()
             assert updated is not None
         return row_to_run_response(updated)
 
-    async def resume_drafting_run(self, run_id: UUID) -> RunResponse:
+    async def resume_drafting_run(
+        self,
+        run_id: UUID,
+        *,
+        lease_owner: str | None = None,
+        attempt: int | None = None,
+    ) -> RunResponse:
         """Resume a crashed DRAFTING run reclaimed by the reaper."""
         async with self.db.connection() as conn:
             cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
             row = await cur.fetchone()
         if row is None:
             raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+        if row["status"] != RunStatus.DRAFTING.value:
+            raise LeaseLostError(f"Run {run_id} is in status {row['status']}, not DRAFTING")
+        actual_owner = row["lease_owner"]
+        actual_attempt = int(row["attempt"])
+        if actual_owner is None:
+            raise LeaseLostError(f"Run {run_id} has no drafting lease_owner")
+        if lease_owner is not None and actual_owner != lease_owner:
+            raise LeaseLostError(f"Run {run_id} lease_owner mismatch ({actual_owner} != {lease_owner})")
+        if attempt is not None and actual_attempt != attempt:
+            raise LeaseLostError(f"Run {run_id} attempt mismatch ({actual_attempt} != {attempt})")
+
         request = RunCreateRequest(
             case_id=row["case_id"],
             rule_text=row["rule_text"],
@@ -591,11 +792,29 @@ class WorkflowService:
             use_recorded=(recorded_payload is not None),
             recorded_payload=recorded_payload,
             matched_preset=matched_preset,
+            lease_owner=actual_owner,
+            attempt=actual_attempt,
         )
 
     async def get_run(self, run_id: UUID) -> RunResponse:
         async with self.db.connection() as conn:
-            cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            cur = await conn.execute(
+                """
+                SELECT r.*,
+                       COALESCE(
+                           (
+                               SELECT SUM(COALESCE(s.actual_usd, s.estimated_usd))
+                               FROM spend_ledger s
+                               WHERE s.run_id = r.id
+                                 AND s.status IN ('RESERVED', 'SETTLED', 'UNKNOWN_TIMEOUT')
+                           ),
+                           r.total_cost_usd
+                       ) AS total_cost_usd
+                FROM runs r
+                WHERE r.id = %s
+                """,
+                (run_id,),
+            )
             row = await cur.fetchone()
         if row is None:
             raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
@@ -645,8 +864,12 @@ class WorkflowService:
             run_row = await cur.fetchone()
             if run_row is None:
                 raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
-            if run_row["status"] in (RunStatus.QUEUED_ENGINE.value, RunStatus.RUNNING_ENGINE.value):
-                raise ApiError(409, "CONFLICT", "Cannot revise a run while engine execution is queued or running.")
+            if run_row["status"] in (
+                RunStatus.QUEUED_ENGINE.value,
+                RunStatus.RUNNING_ENGINE.value,
+                RunStatus.COMPLETE.value,
+            ):
+                raise ApiError(409, "CONFLICT", "Cannot revise a run while engine execution is queued, running, or complete.")
             if run_row["active_compilation_id"] != body.base_compilation_id:
                 raise ApiError(
                     409,
@@ -664,10 +887,11 @@ class WorkflowService:
                 jurisdiction=run_row["jurisdiction"],
                 period=run_row["period"],
             )
+            surfaced_questions = self.core.surface_open_questions(body.rule, body.clauses, body.open_questions)
             payload = CompilationPayload(
                 clauses=body.clauses,
                 rule=body.rule,
-                open_questions=body.open_questions,
+                open_questions=surfaced_questions,
             )
             unmapped, checker_valid, warnings = self._run_checker(payload, sources, pseudo_req)
 
@@ -697,7 +921,7 @@ class WorkflowService:
                     Jsonb([c.model_dump(mode="json") for c in body.clauses]),
                     Jsonb(body.rule) if body.rule is not None else None,
                     Jsonb([u.model_dump(mode="json") for u in unmapped]),
-                    Jsonb([q.model_dump(mode="json") for q in body.open_questions]),
+                    Jsonb([q.model_dump(mode="json") for q in surfaced_questions]),
                     checker_valid,
                     Jsonb(warnings),
                 ),
@@ -780,8 +1004,12 @@ class WorkflowService:
             run_row = await run_cur.fetchone()
             if run_row is None:
                 raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
-            if run_row["status"] in (RunStatus.QUEUED_ENGINE.value, RunStatus.RUNNING_ENGINE.value):
-                raise ApiError(409, "CONFLICT", "Cannot change approval while engine execution is queued or running.")
+            if run_row["status"] in (
+                RunStatus.QUEUED_ENGINE.value,
+                RunStatus.RUNNING_ENGINE.value,
+                RunStatus.COMPLETE.value,
+            ):
+                raise ApiError(409, "CONFLICT", "Cannot change approval while engine execution is queued, running, or complete.")
 
             comp_cur = await conn.execute(
                 "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
@@ -899,6 +1127,7 @@ class WorkflowService:
                 job_row = existing_job
             else:
                 self.execute_rate_limiter.check_and_record(client_ip)
+                await conn.execute("SELECT pg_advisory_xact_lock(%s)", (EXECUTE_QUEUE_LOCK_ID,))
                 q_cur = await conn.execute(
                     "SELECT COUNT(*) AS cnt FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED')"
                 )
@@ -1031,50 +1260,43 @@ class WorkflowService:
             if run_row is None:
                 raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
 
-            if run_row["approved_hash"]:
-                cur = await conn.execute(
-                    """
-                    SELECT f.*, hl.inputs_json AS left_inputs_json, hr.inputs_json AS right_inputs_json
-                    FROM findings f
-                    JOIN households hl ON hl.fingerprint = f.left_fingerprint
-                    JOIN households hr ON hr.fingerprint = f.right_fingerprint
-                    WHERE f.run_id = %s AND f.approval_hash = %s
-                    ORDER BY f.created_at ASC, f.pair_id ASC
-                    """,
-                    (run_id, run_row["approved_hash"]),
-                )
-            else:
-                cur = await conn.execute(
-                    """
-                    SELECT f.*, hl.inputs_json AS left_inputs_json, hr.inputs_json AS right_inputs_json
-                    FROM findings f
-                    JOIN households hl ON hl.fingerprint = f.left_fingerprint
-                    JOIN households hr ON hr.fingerprint = f.right_fingerprint
-                    WHERE f.run_id = %s
-                    ORDER BY f.created_at ASC, f.pair_id ASC
-                    """,
-                    (run_id,),
-                )
+            if not run_row["approved_hash"]:
+                return []
+
+            cur = await conn.execute(
+                """
+                SELECT f.*, hl.inputs_json AS left_inputs_json, hr.inputs_json AS right_inputs_json
+                FROM findings f
+                JOIN households hl ON hl.fingerprint = f.left_fingerprint
+                JOIN households hr ON hr.fingerprint = f.right_fingerprint
+                WHERE f.run_id = %s AND f.approval_hash = %s
+                ORDER BY f.created_at ASC, f.pair_id ASC
+                """,
+                (run_id, run_row["approved_hash"]),
+            )
             rows = await cur.fetchall()
 
         disclosure = run_row["preset_disclosure"]
-        return [
-            FindingRow(
-                id=row["id"],
-                pair_id=row["pair_id"],
-                changed_field=row["changed_field"],
-                left_inputs=_loads_if_str(row["left_inputs_json"]),
-                right_inputs=_loads_if_str(row["right_inputs_json"]),
-                expected_left=_loads_if_str(row["expected_left"]),
-                expected_right=_loads_if_str(row["expected_right"]),
-                engine_outputs=_loads_if_str(row["engine_outputs_json"]),
-                review_label=ReviewLabel(row["review_label"]),
-                data_origin=DataOrigin(row["data_origin"]),
-                preset_disclosure=disclosure,
-                clause_quote=row["clause_quote"] or "",
+        result: list[FindingRow] = []
+        for row in rows:
+            review_label = ReviewLabel(row["review_label"])
+            result.append(
+                FindingRow(
+                    id=row["id"],
+                    pair_id=row["pair_id"],
+                    changed_field=row["changed_field"],
+                    left_inputs=_loads_if_str(row["left_inputs_json"]),
+                    right_inputs=_loads_if_str(row["right_inputs_json"]),
+                    expected_left=_loads_if_str(row["expected_left"]),
+                    expected_right=_loads_if_str(row["expected_right"]),
+                    engine_outputs=_loads_if_str(row["engine_outputs_json"]),
+                    review_label=review_label,
+                    data_origin=DataOrigin(row["data_origin"]),
+                    preset_disclosure=disclosure if review_label is ReviewLabel.KNOWN_HISTORICAL_FIX else None,
+                    clause_quote=row["clause_quote"] or "",
+                )
             )
-            for row in rows
-        ]
+        return result
 
     async def export_bundle(self, run_id: UUID) -> ExportBundle:
         async with self.db.connection() as conn:

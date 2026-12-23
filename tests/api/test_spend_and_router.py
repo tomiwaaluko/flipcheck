@@ -291,3 +291,241 @@ async def test_spend_cap_halts_run_and_80_percent_alert_fires(db):
         row = await cur.fetchone()
     assert row is not None
     assert row["status"] == "HALTED_SPEND_CAP"
+
+
+def test_h5_and_m7_provider_models_params_thought_parts_and_pricing():
+    """H5 + M7-API: verified OpenAI/Google/Anthropic model IDs, uppercase thinkingLevel, thought filtering, stop_reason, Haiku cache scaling."""
+    from flipcheck_api.model_router import MODEL_PRICING, _decode_compilation_payload
+
+    assert ("openai", "gpt-6.2-sol") in MODEL_PRICING
+    assert ("openai", "gpt-6.1-terra") in MODEL_PRICING
+    assert ("openai", "gpt-6-2-sol") not in MODEL_PRICING
+    assert ("openai", "gpt-6-1-terra") not in MODEL_PRICING
+
+    # H5: Haiku 5.5 >100k scales cache_write (5x: 0.625/M) and cache_read (5x: 0.05/M)
+    assert compute_actual_cost_usd(
+        "anthropic",
+        "claude-haiku-5-5",
+        input_tokens=1,
+        output_tokens=0,
+        cache_creation_input_tokens=150_000,
+    ) == Decimal("0.093751")
+    assert compute_actual_cost_usd(
+        "anthropic",
+        "claude-haiku-5-5",
+        input_tokens=1,
+        output_tokens=0,
+        cache_read_input_tokens=150_000,
+    ) == Decimal("0.007501")
+
+    router = ModelRouter(
+        SpendGuard(None),  # type: ignore[arg-type]
+        [ModelCandidate("google", "gemini-4-hydrogen", "g-key", "https://generativelanguage.googleapis.com")],
+    )
+    _url, _headers, body = router._build_google_request(router.candidates[0], "sys", "usr")
+    assert body["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "MEDIUM"
+
+    # Google response with thought=True part must skip thought text and include thoughtsTokenCount
+    valid_payload = {
+        "abstain": False,
+        "abstain_reason": "",
+        "clauses": CLAUSES,
+        "rule": json.dumps(RULE),
+        "unmapped_sentences": [],
+        "open_questions": [],
+        "notes": "",
+    }
+    google_resp = {
+        "candidates": [
+            {
+                "finishReason": "STOP",
+                "content": {
+                    "parts": [
+                        {"thought": True, "text": "Let me think step by step..."},
+                        {"text": json.dumps(valid_payload)},
+                    ]
+                },
+            }
+        ],
+        "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 100, "thoughtsTokenCount": 200},
+    }
+    parsed, in_tok, out_tok, _cw, _cr, _cw_1h = router._parse_provider_response(router.candidates[0], google_resp)
+    assert parsed.rule == RULE
+    assert in_tok == 500
+    assert out_tok == 300
+
+    # Non-STOP finishReason rejected
+    with pytest.raises(ValueError, match="finishReason"):
+        router._parse_provider_response(
+            router.candidates[0],
+            {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "{}"}]}}]},
+        )
+
+    # Anthropic non-end_turn stop_reason rejected
+    ant_cand = ModelCandidate("anthropic", "claude-sonnet-5-6", "a-key", "https://api.anthropic.com")
+    with pytest.raises(ValueError, match="stop_reason"):
+        router._parse_provider_response(
+            ant_cand,
+            {"stop_reason": "max_tokens", "content": [{"type": "text", "text": json.dumps(valid_payload)}], "usage": {}},
+        )
+
+    # M7-API: rule string starting with [ or { that fails json.loads must raise
+    with pytest.raises(ValueError):
+        _decode_compilation_payload(json.dumps({**valid_payload, "rule": "[1, 2"}))
+    with pytest.raises(ValueError):
+        _decode_compilation_payload(json.dumps({**valid_payload, "rule": "{broken"}))
+
+
+@pytest.mark.asyncio
+async def test_h6_haiku_100k_cliff_and_invalid_payload_cache_settlement(db):
+    """H6: Haiku 5.5 100k cliff reservation safety margin and invalid 200 JSON cache usage settlement."""
+    # Dense 100k-char prompt near Haiku 5.5 cliff must reserve at >100k rate so 100,001 actual never overruns
+    dense_prompt = "x" * 100_000
+    est_usd = estimate_call_cost_usd("anthropic", "claude-haiku-5-5", "sys", dense_prompt, max_output_tokens=2500)
+    actual_over_cliff = compute_actual_cost_usd(
+        "anthropic", "claude-haiku-5-5", input_tokens=100_001, output_tokens=2500
+    )
+    assert est_usd >= actual_over_cliff
+
+    # Invalid 200 JSON response with cache_creation_input_tokens settles full cache cost
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "not valid json"}],
+                "usage": {
+                    "input_tokens": 200,
+                    "output_tokens": 100,
+                    "cache_creation_input_tokens": 50_000,
+                },
+            },
+        )
+
+    run_id = uuid.uuid4()
+    async with db.transaction() as conn:
+        await conn.execute(
+            """
+            INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json,
+                              output_var_json, input_fields_json, jurisdiction, period, lease_owner, lease_expires_at)
+            VALUES (%s, %s, %s, 'DRAFTING', 't', '[]', '{}', '[]', 'MS', '2026-10', 'w', NOW() + interval '5 minutes')
+            """,
+            (run_id, str(run_id), "e" * 64),
+        )
+
+    router = ModelRouter(
+        SpendGuard(db),
+        [ModelCandidate("anthropic", "claude-sonnet-5-6", "k", "https://api.anthropic.com")],
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(Exception):
+        await router.compile_rule(run_id=run_id, system_prompt="sys", user_prompt="usr")
+
+    async with db.connection() as conn:
+        row = await (await conn.execute("SELECT status, actual_usd FROM spend_ledger WHERE run_id = %s", (run_id,))).fetchone()
+    assert row["status"] == "SETTLED"
+    # 50k cache write ($2.50/M = $0.125) + 200 in ($0.0004) + 100 out ($0.001) = $0.126400
+    assert Decimal(row["actual_usd"]) == Decimal("0.126400")
+
+
+@pytest.mark.asyncio
+async def test_h11_and_l4_spend_guard_alert_isolation_and_reconcile(db, caplog):
+    """H11: on_global_alert failure must not roll back SETTLED; L4: reconcile_timeout_spend logs overrun & alerts."""
+    seed_run_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    async with db.transaction() as conn:
+        for rid, key, h in ((seed_run_id, "seed-h11", "f" * 64), (run_id, "run-h11", "0" * 64)):
+            await conn.execute(
+                """
+                INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json,
+                                  output_var_json, input_fields_json, jurisdiction, period)
+                VALUES (%s, %s, %s, 'AWAITING_APPROVAL', 't', '[]', '{}', '[]', 'MS', '2026-10')
+                """,
+                (rid, key, h),
+            )
+        await conn.execute(
+            """
+            INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, actual_usd, status, expires_at, created_at, settled_at)
+            VALUES (%s, 'anthropic', 'claude-sonnet-5-6', 8.00, 8.00, 'SETTLED', NOW(), NOW() - interval '2 days', NOW() - interval '2 days')
+            """,
+            (seed_run_id,),
+        )
+
+    def broken_alert(_g: Decimal, _t: Decimal) -> None:
+        raise RuntimeError("alert webhook down")
+
+    guard_broken = SpendGuard(db, on_global_alert=broken_alert)
+    res = await guard_broken.reserve_spend(
+        run_id=run_id, provider="anthropic", model_id="claude-sonnet-5-6", estimated_usd=Decimal("0.05")
+    )
+    assert res.accepted
+    await guard_broken.settle_spend(reservation_id=res.reservation_id, actual_usd=Decimal("0.04"))
+    async with db.connection() as conn:
+        s_row = await (await conn.execute("SELECT status, actual_usd FROM spend_ledger WHERE id = %s", (res.reservation_id,))).fetchone()
+    assert s_row["status"] == "SETTLED"
+    assert Decimal(s_row["actual_usd"]) == Decimal("0.040000")
+
+    # L4: reconcile_timeout_spend logs overrun and fires global alert
+    alerts: list[tuple[Decimal, Decimal]] = []
+    guard_ok = SpendGuard(db, on_global_alert=lambda g, t: alerts.append((g, t)))
+    res_to = await guard_ok.reserve_spend(
+        run_id=run_id, provider="anthropic", model_id="claude-sonnet-5-6", estimated_usd=Decimal("0.01")
+    )
+    assert res_to.accepted
+    await guard_ok.mark_unknown_timeout(reservation_id=res_to.reservation_id)
+    alerts.clear()
+    with caplog.at_level("WARNING"):
+        rec = await guard_ok.reconcile_timeout_spend(reservation_id=res_to.reservation_id, actual_usd=Decimal("0.02"))
+    assert rec["status"] == "SETTLED"
+    assert any("spend_estimate_overrun" in m for m in caplog.messages)
+    assert len(alerts) == 1
+
+
+@pytest.mark.asyncio
+async def test_m5_run_total_cost_includes_timed_out_and_failed_attempts(db):
+    """M5: runs.total_cost_usd must include UNKNOWN_TIMEOUT and failed billed attempts."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["model"] == "claude-sonnet-5-6":
+            raise httpx.ReadTimeout("timeout on primary")
+        return httpx.Response(
+            200,
+            json={
+                "stop_reason": "end_turn",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "abstain": False,
+                                "abstain_reason": "",
+                                "clauses": CLAUSES,
+                                "rule": json.dumps(RULE),
+                                "unmapped_sentences": [],
+                                "open_questions": [],
+                                "notes": "",
+                            }
+                        ),
+                    }
+                ],
+                "usage": {"input_tokens": 1000, "output_tokens": 200},
+            },
+        )
+
+    app = build_test_app(db, transport=httpx.MockTransport(handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/runs", json=make_run_request_dict(), headers={"Idempotency-Key": "m5-1"})
+        assert resp.status_code == 201
+        run_data = resp.json()
+        run_id = run_data["id"]
+
+        async with db.connection() as conn:
+            summary = await conn.execute(
+                "SELECT COALESCE(SUM(COALESCE(actual_usd, estimated_usd)), 0) AS s FROM spend_ledger WHERE run_id = %s AND status IN ('RESERVED','SETTLED','UNKNOWN_TIMEOUT')",
+                (run_id,),
+            )
+            expected_total = Decimal(str((await summary.fetchone())["s"]))
+        assert Decimal(str(run_data["total_cost_usd"])) == expected_total
+        assert expected_total > Decimal("0.01")
+        fetched = (await client.get(f"/runs/{run_id}")).json()
+        assert Decimal(str(fetched["total_cost_usd"])) == expected_total

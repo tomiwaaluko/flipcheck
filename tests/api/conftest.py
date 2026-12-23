@@ -29,6 +29,7 @@ for path in (str(REPO_ROOT), str(SRC_ROOT)):
 
 from contracts.schemas import (  # noqa: E402
     ApprovalTarget,
+    ClauseSpec,
     CompilationPayload,
     DataOrigin,
     EngineJobRequest,
@@ -36,6 +37,7 @@ from contracts.schemas import (  # noqa: E402
     FindingRow,
     HouseholdInputRow,
     LIVE_ENGINE_VERSION,
+    OpenQuestion,
     OutputVarType,
     PresetResponse,
     ReviewLabel,
@@ -152,18 +154,20 @@ class FakeCore:
     """Deterministic fake implementing WP15's CorePort interface."""
 
     def __init__(self, *, unmapped: list[UnmappedSentence] | None = None, household_count: int = 4) -> None:
-        self.unmapped = unmapped or []
+        self.unmapped = unmapped
         self.household_count = household_count
 
     def get_compile_error_type(self) -> type[Exception]:
-        return FakeCompileError
+        from flipcheck_core.expr import CompileError
 
-    def compile_expression(self, rule: Any) -> Any:
-        if rule is None or (isinstance(rule, list) and rule == ["var"]):
-            raise FakeCompileError("invalid rule expression")
-        if isinstance(rule, list) and rule and rule[0] == "bad_op":
-            raise FakeCompileError("unsupported operator bad_op")
-        return (lambda _x: True, {"variables": ["ms_ccpp_countable_income"]})
+        return CompileError
+
+    def compile_expression(
+        self, rule: Any, input_fields: Any = None, output_type: Any = None
+    ) -> Any:
+        from flipcheck_core.expr import compile_expression as _real_compile_expression
+
+        return _real_compile_expression(rule, input_fields, output_type)
 
     def build_compile_prompt(self, request: RunCreateRequest) -> tuple[str, str]:
         return (
@@ -174,7 +178,35 @@ class FakeCore:
     def check_compilation(
         self, payload: CompilationPayload, sources: list[SourceExcerpt]
     ) -> list[UnmappedSentence]:
-        return list(self.unmapped)
+        if self.unmapped is not None:
+            return list(self.unmapped)
+        from flipcheck_core.checker import check_compilation as _real_check_compilation
+
+        return _real_check_compilation(payload, sources)
+
+    def validate_compilation(
+        self,
+        payload: CompilationPayload,
+        sources: list[SourceExcerpt],
+        input_fields: Any = None,
+        output_type: Any = None,
+    ) -> dict[str, Any]:
+        from flipcheck_core.checker import validate_compilation as _real_validate_compilation
+
+        res = _real_validate_compilation(payload, sources, input_fields, output_type)
+        if self.unmapped is not None:
+            res = {**res, "unmapped_sentences": list(self.unmapped)}
+        return res
+
+    def surface_open_questions(
+        self,
+        rule: Any,
+        clauses: Sequence[ClauseSpec] | None = None,
+        existing: Sequence[OpenQuestion] | None = None,
+    ) -> list[OpenQuestion]:
+        from flipcheck_core.boundary import surface_open_questions as _real_surface_open_questions
+
+        return _real_surface_open_questions(rule, clauses=clauses, existing=existing)
 
     def generate_households(self, target: ApprovalTarget, *, is_preset: bool = False) -> list[HouseholdInputRow]:
         rows: list[HouseholdInputRow] = []
@@ -200,35 +232,16 @@ class FakeCore:
         preset_disclosure: str | None = None,
         data_origin: DataOrigin = DataOrigin.LIVE_ENGINE,
     ) -> list[FindingRow]:
-        if len(households) < 2:
-            return []
-        left, right = households[0], households[1]
-        if left.id not in engine_values or right.id not in engine_values:
-            return []
-        outputs: dict[str, Any] = {
-            LIVE_ENGINE_VERSION: {"left": engine_values[left.id], "right": engine_values[right.id]}
-        }
-        label = ReviewLabel.NEEDS_REVIEW
-        if historical_values and left.id in historical_values and right.id in historical_values:
-            outputs["2.239.12"] = {"left": historical_values[left.id], "right": historical_values[right.id]}
-            if preset_disclosure:
-                label = ReviewLabel.KNOWN_HISTORICAL_FIX
-        return [
-            FindingRow(
-                id=uuid.uuid5(uuid.NAMESPACE_URL, f"{target.compilation_id}:pair-0"),
-                pair_id="pair-0",
-                changed_field="ms_ccpp_countable_income",
-                left_inputs=left.inputs,
-                right_inputs=right.inputs,
-                expected_left=True,
-                expected_right=False,
-                engine_outputs=outputs,
-                review_label=label,
-                data_origin=data_origin,
-                preset_disclosure=preset_disclosure if label is ReviewLabel.KNOWN_HISTORICAL_FIX else None,
-                clause_quote=target.clauses[0].quote,
-            )
-        ]
+        from flipcheck_core.scorer import build_findings as _real_build_findings
+
+        return _real_build_findings(
+            target,
+            households,
+            engine_values,
+            historical_values=historical_values,
+            preset_disclosure=preset_disclosure,
+            data_origin=data_origin,
+        )
 
 
 @dataclass

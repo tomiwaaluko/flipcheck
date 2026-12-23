@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+from collections import defaultdict
 from typing import Annotated, AsyncIterator
 from uuid import UUID
 
@@ -24,6 +26,7 @@ from contracts.schemas import (
     RunStatus,
     RunStepEvent,
 )
+from flipcheck_api.errors import ApiError
 from flipcheck_api.workflow import WorkflowService
 
 router = APIRouter()
@@ -31,13 +34,48 @@ router = APIRouter()
 TERMINAL_RUN_STATUSES = frozenset({RunStatus.COMPLETE, RunStatus.FAILED, RunStatus.HALTED_SPEND_CAP})
 
 
+class SseConnectionTracker:
+    """Bounds concurrent global and per-IP SSE streams."""
+
+    def __init__(self, *, max_global: int = 20, max_per_ip: int = 5) -> None:
+        self.max_global = max(1, max_global)
+        self.max_per_ip = max(1, max_per_ip)
+        self._total = 0
+        self._per_ip: dict[str, int] = defaultdict(int)
+
+    def acquire(self, client_ip: str) -> None:
+        if self._total >= self.max_global or self._per_ip[client_ip] >= self.max_per_ip:
+            raise ApiError(
+                429,
+                "RATE_OR_QUEUE_LIMIT",
+                "Too many concurrent SSE event streams.",
+            )
+        self._total += 1
+        self._per_ip[client_ip] += 1
+
+    def release(self, client_ip: str) -> None:
+        self._total = max(0, self._total - 1)
+        remaining = self._per_ip.get(client_ip, 0) - 1
+        if remaining <= 0:
+            self._per_ip.pop(client_ip, None)
+        else:
+            self._per_ip[client_ip] = remaining
+
+
 def _client_ip(request: Request) -> str:
+    direct_ip = request.client.host if (request.client and request.client.host) else "unknown"
+    trusted_hops = int(getattr(request.app.state, "trusted_proxy_hops", 0) or 0)
+    if trusted_hops <= 0:
+        return direct_ip
     forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+    if len(parts) < trusted_hops:
+        return direct_ip
+    candidate = parts[-trusted_hops]
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return direct_ip
 
 
 def _workflow(request: Request) -> WorkflowService:
@@ -87,28 +125,45 @@ async def stream_events(
     """Server-Sent Events. Each `data:` line is one RunStepEvent and `id:` is its step_index."""
     wf = _workflow(request)
     cursor = last_event_id if last_event_id is not None else after_step
-    status, initial_steps = await wf.list_steps(run_id, after_step=cursor)
+    if cursor is not None and (cursor < 0 or cursor > 2_147_483_647):
+        raise ApiError(422, "VALIDATION_ERROR", "SSE event cursor must be a non-negative 32-bit integer.")
+
+    tracker: SseConnectionTracker | None = getattr(request.app.state, "sse_tracker", None)
+    client_ip = _client_ip(request)
+    if tracker is not None:
+        tracker.acquire(client_ip)
+
+    try:
+        status, initial_steps = await wf.list_steps(run_id, after_step=cursor)
+    except Exception:
+        if tracker is not None:
+            tracker.release(client_ip)
+        raise
 
     async def event_generator() -> AsyncIterator[str]:
-        last_sent = cursor
-        for step in initial_steps:
-            last_sent = step.step_index
-            yield f"id: {step.step_index}\ndata: {step.model_dump_json()}\n\n"
-
-        current_status = status
-        poll_interval = float(getattr(request.app.state, "sse_poll_interval", 0.25))
-        max_idle_polls = int(getattr(request.app.state, "sse_max_polls", 240))
-        polls = 0
-        while current_status not in TERMINAL_RUN_STATUSES and polls < max_idle_polls:
-            if await request.is_disconnected():
-                break
-            await asyncio.sleep(poll_interval)
-            polls += 1
-            current_status, new_steps = await wf.list_steps(run_id, after_step=last_sent)
-            for step in new_steps:
+        try:
+            last_sent = cursor
+            for step in initial_steps:
                 last_sent = step.step_index
-                polls = 0
                 yield f"id: {step.step_index}\ndata: {step.model_dump_json()}\n\n"
+
+            current_status = status
+            poll_interval = float(getattr(request.app.state, "sse_poll_interval", 1.0))
+            max_idle_polls = int(getattr(request.app.state, "sse_max_polls", 60))
+            polls = 0
+            while current_status not in TERMINAL_RUN_STATUSES and polls < max_idle_polls:
+                if await request.is_disconnected():
+                    break
+                await asyncio.sleep(poll_interval)
+                polls += 1
+                current_status, new_steps = await wf.list_steps(run_id, after_step=last_sent)
+                for step in new_steps:
+                    last_sent = step.step_index
+                    polls = 0
+                    yield f"id: {step.step_index}\ndata: {step.model_dump_json()}\n\n"
+        finally:
+            if tracker is not None:
+                tracker.release(client_ip)
 
     return EventStream(event_generator())
 

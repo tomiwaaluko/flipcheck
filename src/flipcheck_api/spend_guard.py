@@ -67,7 +67,10 @@ class SpendGuard:
                 self.global_cap_usd,
             )
             if self.on_global_alert is not None:
-                self.on_global_alert(global_spent, threshold)
+                try:
+                    self.on_global_alert(global_spent, threshold)
+                except Exception:
+                    logger.exception("on_global_alert callback failed")
 
     async def reserve_spend(
         self,
@@ -108,6 +111,7 @@ class SpendGuard:
         return reservation
 
     async def settle_spend(self, *, reservation_id: int, actual_usd: Decimal) -> None:
+        global_spent: Decimal | None = None
         async with self.db.transaction(isolation="READ COMMITTED") as conn:
             cur = await conn.execute(
                 """
@@ -137,7 +141,9 @@ class SpendGuard:
             )
             total_row = await total_cur.fetchone()
             if total_row is not None:
-                self._maybe_alert_global(Decimal(total_row["global_spent"]))
+                global_spent = Decimal(total_row["global_spent"])
+        if global_spent is not None:
+            self._maybe_alert_global(global_spent)
 
     async def release_spend(self, *, reservation_id: int) -> None:
         async with self.db.transaction(isolation="READ COMMITTED") as conn:
@@ -181,6 +187,7 @@ class SpendGuard:
 
     async def reconcile_timeout_spend(self, *, reservation_id: int, actual_usd: Decimal) -> dict[str, Any]:
         """Operator reconciliation: transition UNKNOWN_TIMEOUT -> SETTLED with billed amount (M13)."""
+        global_spent: Decimal | None = None
         async with self.db.transaction(isolation="READ COMMITTED") as conn:
             cur = await conn.execute(
                 """
@@ -194,7 +201,26 @@ class SpendGuard:
             row = await cur.fetchone()
             if row is None:
                 raise ValueError(f"spend_ledger row {reservation_id} is not in UNKNOWN_TIMEOUT status")
-            return row
+            if Decimal(row["actual_usd"]) > Decimal(row["estimated_usd"]):
+                logger.warning(
+                    "spend_estimate_overrun: reservation_id=%s estimated=%s actual=%s",
+                    reservation_id,
+                    row["estimated_usd"],
+                    row["actual_usd"],
+                )
+            total_cur = await conn.execute(
+                """
+                SELECT COALESCE(SUM(COALESCE(actual_usd, estimated_usd)), 0) AS global_spent
+                FROM spend_ledger
+                WHERE status IN ('RESERVED', 'SETTLED', 'UNKNOWN_TIMEOUT')
+                """
+            )
+            total_row = await total_cur.fetchone()
+            if total_row is not None:
+                global_spent = Decimal(total_row["global_spent"])
+        if global_spent is not None:
+            self._maybe_alert_global(global_spent)
+        return row
 
     async def get_spend_summary(self) -> dict[str, Decimal]:
         async with self.db.connection() as conn:

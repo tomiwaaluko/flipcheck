@@ -196,6 +196,7 @@ async def append_run_step(
     """Atomically append the next monotonic run_step row for run_id."""
     from psycopg.types.json import Jsonb
 
+    await conn.execute("SELECT 1 FROM runs WHERE id = %s FOR UPDATE", (run_id,))
     cur = await conn.execute(
         """
         INSERT INTO run_steps (

@@ -32,13 +32,14 @@ ANTHROPIC_VERSION = "2023-06-01"
 ONE_MILLION = Decimal("1000000")
 QUANT_6 = Decimal("0.000001")
 
-# Verified against Anthropic official pricing page (USD per 1M tokens) and HLD section 6.
-# Haiku 5.5 uses <= 100k vs > 100k prompt length tiers.
+# Verified against official Anthropic, OpenAI, and Google documentation (USD per 1M tokens).
+# Haiku 5.5 uses <= 100k vs > 100k prompt length tiers; OpenAI Sol/Terra use <= 272k vs > 272k.
 MODEL_PRICING: dict[tuple[str, str], dict[str, Decimal]] = {
     ("anthropic", "claude-sonnet-5-6"): {
         "input": Decimal("2.00"),
         "output": Decimal("10.00"),
         "cache_write": Decimal("2.50"),
+        "cache_write_1h": Decimal("4.00"),
         "cache_read": Decimal("0.10"),
     },
     ("anthropic", "claude-haiku-5-5"): {
@@ -47,19 +48,35 @@ MODEL_PRICING: dict[tuple[str, str], dict[str, Decimal]] = {
         "input_over_100k": Decimal("0.50"),
         "output_over_100k": Decimal("2.50"),
         "cache_write": Decimal("0.125"),
+        "cache_write_1h": Decimal("0.20"),
         "cache_read": Decimal("0.01"),
+        "cache_write_over_100k": Decimal("0.625"),
+        "cache_write_1h_over_100k": Decimal("1.00"),
+        "cache_read_over_100k": Decimal("0.05"),
     },
-    ("openai", "gpt-6-2-sol"): {
+    ("openai", "gpt-6.2-sol"): {
         "input": Decimal("2.00"),
         "output": Decimal("10.00"),
+        "input_over_272k": Decimal("4.00"),
+        "output_over_272k": Decimal("15.00"),
+        "cache_write": Decimal("2.50"),
+        "cache_read": Decimal("0.10"),
+        "cache_read_over_272k": Decimal("0.20"),
     },
-    ("openai", "gpt-6-1-terra"): {
+    ("openai", "gpt-6.1-terra"): {
         "input": Decimal("1.00"),
         "output": Decimal("5.00"),
+        "input_over_272k": Decimal("2.00"),
+        "output_over_272k": Decimal("7.50"),
+        "cache_write": Decimal("1.25"),
+        "cache_write_over_272k": Decimal("2.50"),
+        "cache_read": Decimal("0.05"),
+        "cache_read_over_272k": Decimal("0.10"),
     },
     ("google", "gemini-4-hydrogen"): {
         "input": Decimal("1.50"),
         "output": Decimal("7.50"),
+        "cache_read": Decimal("0.075"),
     },
 }
 
@@ -174,10 +191,19 @@ class ModelCallError(ApiError):
         super().__init__(status_code=502, code="MODEL_PROVIDER_ERROR", message=message, details=details)
 
 
+_SCHEMA_OVERHEAD_BYTES = len(
+    json.dumps(ANTHROPIC_COMPILATION_SCHEMA, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+)
+
+
 def estimate_prompt_tokens(system_prompt: str, user_prompt: str) -> int:
-    """Conservative upper-bound token estimate counting system + user + source text."""
-    total_chars = len(system_prompt) + len(user_prompt)
-    return max(1, math.ceil(total_chars / 3) + 64)
+    """Conservative upper-bound token estimate counting system, user, and schema overhead."""
+    total_bytes = (
+        len(system_prompt.encode("utf-8"))
+        + len(user_prompt.encode("utf-8"))
+        + _SCHEMA_OVERHEAD_BYTES
+    )
+    return max(1, math.ceil(total_bytes * 0.75) + 1024)
 
 
 def estimate_call_cost_usd(
@@ -197,7 +223,13 @@ def estimate_call_cost_usd(
     if rates is None:
         raise ValueError(f"Unknown model pricing for {provider}:{model_id}")
     est_prompt_tokens = estimate_prompt_tokens(system_prompt, user_prompt)
-    out_rate = rates["output_over_100k"] if (est_prompt_tokens > 100_000 and "output_over_100k" in rates) else rates["output"]
+    total_chars = len(system_prompt) + len(user_prompt)
+    if (est_prompt_tokens > 200_000 or total_chars > 220_000) and "output_over_272k" in rates:
+        out_rate = rates["output_over_272k"]
+    elif (est_prompt_tokens > 60_000 or total_chars > 80_000) and "output_over_100k" in rates:
+        out_rate = rates["output_over_100k"]
+    else:
+        out_rate = rates["output"]
     raw = (Decimal(est_prompt_tokens + max_output_tokens) * out_rate) / ONE_MILLION
     quantized = raw.quantize(QUANT_6, rounding=ROUND_CEILING)
     return max(QUANT_6, quantized)
@@ -211,22 +243,44 @@ def compute_actual_cost_usd(
     output_tokens: int,
     cache_creation_input_tokens: int = 0,
     cache_read_input_tokens: int = 0,
+    cache_creation_1h_input_tokens: int = 0,
 ) -> Decimal:
     key = (provider.strip().lower(), model_id.strip().lower())
     rates = MODEL_PRICING.get(key)
     if rates is None:
         raise ValueError(f"Unknown model pricing for {provider}:{model_id}")
-    total_prompt = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+    total_prompt = (
+        input_tokens
+        + cache_creation_input_tokens
+        + cache_creation_1h_input_tokens
+        + cache_read_input_tokens
+    )
+    over_272k = total_prompt > 272_000 and "input_over_272k" in rates
     over_100k = total_prompt > 100_000 and "input_over_100k" in rates
-    in_rate = rates["input_over_100k"] if over_100k else rates["input"]
-    out_rate = rates["output_over_100k"] if (over_100k and "output_over_100k" in rates) else rates["output"]
-    cache_write_rate = rates.get("cache_write", in_rate)
-    cache_read_rate = rates.get("cache_read", in_rate)
+    if over_272k:
+        in_rate = rates["input_over_272k"]
+        out_rate = rates.get("output_over_272k", rates["output"])
+        cache_write_rate = rates.get("cache_write_over_272k", rates.get("cache_write", in_rate))
+        cache_write_1h_rate = rates.get("cache_write_1h_over_272k", cache_write_rate)
+        cache_read_rate = rates.get("cache_read_over_272k", rates.get("cache_read", in_rate))
+    elif over_100k:
+        in_rate = rates["input_over_100k"]
+        out_rate = rates.get("output_over_100k", rates["output"])
+        cache_write_rate = rates.get("cache_write_over_100k", rates.get("cache_write", in_rate))
+        cache_write_1h_rate = rates.get("cache_write_1h_over_100k", rates.get("cache_write_1h", cache_write_rate))
+        cache_read_rate = rates.get("cache_read_over_100k", rates.get("cache_read", in_rate))
+    else:
+        in_rate = rates["input"]
+        out_rate = rates["output"]
+        cache_write_rate = rates.get("cache_write", in_rate)
+        cache_write_1h_rate = rates.get("cache_write_1h", cache_write_rate)
+        cache_read_rate = rates.get("cache_read", in_rate)
 
     cost = (
         Decimal(input_tokens) * in_rate
         + Decimal(output_tokens) * out_rate
         + Decimal(cache_creation_input_tokens) * cache_write_rate
+        + Decimal(cache_creation_1h_input_tokens) * cache_write_1h_rate
         + Decimal(cache_read_input_tokens) * cache_read_rate
     ) / ONE_MILLION
     return cost.quantize(QUANT_6, rounding=ROUND_HALF_UP)
@@ -244,11 +298,9 @@ def _decode_compilation_payload(raw_text: str) -> CompilationPayload:
     data = json.loads(text)
     if isinstance(data, dict) and isinstance(data.get("rule"), str):
         rule_str = data["rule"].strip()
-        if rule_str in {"true", "false", "null"} or rule_str.startswith("[") or rule_str.startswith('"'):
-            try:
-                data["rule"] = json.loads(rule_str)
-            except json.JSONDecodeError:
-                pass
+        if rule_str in {"true", "false", "null"} or rule_str.startswith(("[", "{", '"')):
+            # Malformed JSON rule strings starting with [ or { must raise rather than pass as raw strings (M7).
+            data["rule"] = json.loads(rule_str)
         else:
             try:
                 parsed = json.loads(rule_str)
@@ -383,41 +435,85 @@ class ModelRouter:
             "generationConfig": {
                 "maxOutputTokens": self.max_output_tokens,
                 "responseMimeType": "application/json",
-                "thinkingConfig": {"thinkingLevel": self.reasoning_effort},
+                "thinkingConfig": {"thinkingLevel": self.reasoning_effort.strip().upper()},
             },
         }
         return url, headers, body
 
+    def _extract_usage_tokens(self, provider: str, data: dict[str, Any]) -> tuple[int, int, int, int, int] | None:
+        if provider == "anthropic":
+            usage = data.get("usage")
+            if not isinstance(usage, dict):
+                return None
+            in_tok = int(usage.get("input_tokens") or 0)
+            out_tok = int(usage.get("output_tokens") or 0)
+            cw_total = int(usage.get("cache_creation_input_tokens") or 0)
+            cw_detail = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+            cw_1h = int((cw_detail or {}).get("ephemeral_1h_input_tokens") or 0)
+            cw_5m = max(0, cw_total - cw_1h) if cw_total >= cw_1h else cw_total
+            cr_tok = int(usage.get("cache_read_input_tokens") or 0)
+            return in_tok, out_tok, cw_5m, cr_tok, cw_1h
+
+        if provider == "openai":
+            usage = data.get("usage")
+            if not isinstance(usage, dict):
+                return None
+            prompt_tok = int(usage.get("prompt_tokens") or 0)
+            out_tok = int(usage.get("completion_tokens") or 0)
+            details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
+            cr_tok = int((details or {}).get("cached_tokens") or 0)
+            in_tok = max(0, prompt_tok - cr_tok)
+            return in_tok, out_tok, 0, cr_tok, 0
+
+        if provider == "google":
+            usage = data.get("usageMetadata")
+            if not isinstance(usage, dict):
+                return None
+            prompt_tok = int(usage.get("promptTokenCount") or 0)
+            out_tok = int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0)
+            cr_tok = int(usage.get("cachedContentTokenCount") or 0)
+            in_tok = max(0, prompt_tok - cr_tok)
+            return in_tok, out_tok, 0, cr_tok, 0
+
+        return None
+
     def _parse_provider_response(
         self, candidate: ModelCandidate, data: dict[str, Any]
-    ) -> tuple[CompilationPayload, int, int, int, int]:
+    ) -> tuple[CompilationPayload, int, int, int, int, int]:
         if candidate.provider == "anthropic":
+            stop_reason = data.get("stop_reason")
+            if stop_reason is not None and stop_reason != "end_turn":
+                raise ValueError(f"Anthropic response stopped with stop_reason={stop_reason!r}")
             blocks = data.get("content") or []
             text_parts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
             raw_text = "".join(text_parts)
-            usage = data.get("usage") or {}
-            in_tok = int(usage.get("input_tokens", 0))
-            out_tok = int(usage.get("output_tokens", 0))
-            cw_tok = int(usage.get("cache_creation_input_tokens") or 0)
-            cr_tok = int(usage.get("cache_read_input_tokens") or 0)
-            return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok
+            in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._extract_usage_tokens("anthropic", data) or (0, 0, 0, 0, 0)
+            return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok, cw_1h
 
         if candidate.provider == "openai":
             choices = data.get("choices") or []
-            raw_text = choices[0]["message"]["content"] if choices else ""
-            usage = data.get("usage") or {}
-            in_tok = int(usage.get("prompt_tokens", 0))
-            out_tok = int(usage.get("completion_tokens", 0))
-            return _decode_compilation_payload(raw_text), in_tok, out_tok, 0, 0
+            if not choices:
+                raise ValueError("OpenAI response missing choices")
+            finish_reason = choices[0].get("finish_reason")
+            if finish_reason is not None and finish_reason != "stop":
+                raise ValueError(f"OpenAI response stopped with finish_reason={finish_reason!r}")
+            raw_text = choices[0]["message"]["content"]
+            in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._extract_usage_tokens("openai", data) or (0, 0, 0, 0, 0)
+            return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok, cw_1h
 
         if candidate.provider == "google":
             cands = data.get("candidates") or []
-            parts = cands[0]["content"]["parts"] if cands else []
-            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-            usage = data.get("usageMetadata") or {}
-            in_tok = int(usage.get("promptTokenCount", 0))
-            out_tok = int(usage.get("candidatesTokenCount", 0)) + int(usage.get("thoughtsTokenCount", 0))
-            return _decode_compilation_payload(raw_text), in_tok, out_tok, 0, 0
+            if not cands:
+                raise ValueError("Google response missing candidates")
+            finish_reason = cands[0].get("finishReason")
+            if finish_reason is not None and finish_reason != "STOP":
+                raise ValueError(f"Google response stopped with finishReason={finish_reason!r}")
+            parts = cands[0].get("content", {}).get("parts", [])
+            raw_text = "".join(
+                p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")
+            )
+            in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._extract_usage_tokens("google", data) or (0, 0, 0, 0, 0)
+            return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok, cw_1h
 
         raise ValueError(f"Unsupported provider {candidate.provider!r}")
 
@@ -506,19 +602,25 @@ class ModelRouter:
 
                 try:
                     raw_json = resp.json()
-                    payload, in_tok, out_tok, cw_tok, cr_tok = self._parse_provider_response(candidate, raw_json)
+                    payload, in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._parse_provider_response(candidate, raw_json)
                 except Exception as exc:
                     # The provider responded 200 OK and likely billed us; settle conservatively.
                     fallback_cost = estimated_usd
                     try:
-                        usage = resp.json().get("usage") or {}
-                        if "input_tokens" in usage or "output_tokens" in usage:
-                            fallback_cost = compute_actual_cost_usd(
-                                candidate.provider,
-                                candidate.model_id,
-                                input_tokens=int(usage.get("input_tokens", 0)),
-                                output_tokens=int(usage.get("output_tokens", 0)),
-                            )
+                        parsed_json = resp.json()
+                        usage_tuple = self._extract_usage_tokens(candidate.provider, parsed_json)
+                        if usage_tuple is not None:
+                            u_in, u_out, u_cw, u_cr, u_cw1h = usage_tuple
+                            if u_in or u_out or u_cw or u_cr or u_cw1h:
+                                fallback_cost = compute_actual_cost_usd(
+                                    candidate.provider,
+                                    candidate.model_id,
+                                    input_tokens=u_in,
+                                    output_tokens=u_out,
+                                    cache_creation_input_tokens=u_cw,
+                                    cache_read_input_tokens=u_cr,
+                                    cache_creation_1h_input_tokens=u_cw1h,
+                                )
                     except Exception:
                         pass
                     await self.spend_guard.settle_spend(reservation_id=res_id, actual_usd=fallback_cost)
@@ -533,13 +635,14 @@ class ModelRouter:
                     output_tokens=out_tok,
                     cache_creation_input_tokens=cw_tok,
                     cache_read_input_tokens=cr_tok,
+                    cache_creation_1h_input_tokens=cw_1h,
                 )
                 await self.spend_guard.settle_spend(reservation_id=res_id, actual_usd=actual_usd)
                 return ModelCompileOutcome(
                     payload=payload,
                     provider=candidate.provider,
                     model_id=candidate.model_id,
-                    input_tokens=in_tok + cw_tok + cr_tok,
+                    input_tokens=in_tok + cw_tok + cw_1h + cr_tok,
                     output_tokens=out_tok,
                     cost_usd=actual_usd,
                     latency_ms=latency_ms,

@@ -247,15 +247,26 @@ def surface_open_questions(
     walk(rule, set())
 
     synthesized: list[OpenQuestion] = []
+    unmatched_existing = list(parsed_existing)
     auto_idx = 1
     for branch_vars, branch_desc in null_branches:
         matching_clauses = [
             c.id for c in clause_objs if (set(c.fields) & branch_vars) or (not branch_vars and not c.fields)
         ]
-        if parsed_existing and (
-            (matching_clauses and set(matching_clauses) <= covered_clauses)
-            or (not matching_clauses and len(parsed_existing) >= len(null_branches))
-        ):
+        matching_set = set(matching_clauses)
+        matched_idx = None
+        if matching_set:
+            for idx_q, q in enumerate(unmatched_existing):
+                if set(q.affected_clause_ids) & matching_set:
+                    matched_idx = idx_q
+                    break
+        elif unmatched_existing:
+            matched_idx = 0
+
+        if matched_idx is not None:
+            unmatched_existing.pop(matched_idx)
+            continue
+        if parsed_existing and matching_clauses and matching_set <= covered_clauses and len(parsed_existing) >= len(null_branches):
             continue
 
         while f"Q_AUTO_{auto_idx}" in seen_ids:

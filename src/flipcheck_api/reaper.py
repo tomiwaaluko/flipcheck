@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -11,10 +12,12 @@ from uuid import UUID
 
 from contracts.schemas import LEASE_TTL_SECONDS, MAX_ATTEMPTS, StepStatus, StepType
 from flipcheck_api.db import Database, append_run_step
+from flipcheck_api.errors import LeaseLostError
 
 logger = logging.getLogger("flipcheck.reaper")
 
 REAPER_INTERVAL_SECONDS = 30.0
+DEFAULT_MAX_RECLAIM_TASKS = 4
 
 
 @dataclass(frozen=True)
@@ -35,8 +38,9 @@ class LeaseReaper:
         *,
         instance_id: str,
         interval_seconds: float = REAPER_INTERVAL_SECONDS,
-        on_draft_reclaimed: Callable[[UUID], Awaitable[Any]] | None = None,
+        on_draft_reclaimed: Callable[..., Awaitable[Any]] | None = None,
         on_job_reclaimed: Callable[[], None] | None = None,
+        max_concurrent_draft_resumes: int = DEFAULT_MAX_RECLAIM_TASKS,
     ) -> None:
         self.db = db
         self.instance_id = instance_id
@@ -45,10 +49,44 @@ class LeaseReaper:
         self.on_job_reclaimed = on_job_reclaimed
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._resume_semaphore = asyncio.Semaphore(max(1, max_concurrent_draft_resumes))
+        self._resume_tasks: set[asyncio.Task[Any]] = set()
+
+    def _dispatch_draft_resume(self, run_id: UUID, lease_owner: str, attempt: int) -> None:
+        if self.on_draft_reclaimed is None:
+            return
+        callback = self.on_draft_reclaimed
+        sig = inspect.signature(callback)
+        accepts_lease_args = (
+            "lease_owner" in sig.parameters and "attempt" in sig.parameters
+        ) or (
+            sum(
+                1
+                for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            )
+            >= 3
+        )
+
+        async def _runner() -> None:
+            async with self._resume_semaphore:
+                try:
+                    if accepts_lease_args:
+                        await callback(run_id, lease_owner, attempt)
+                    else:
+                        await callback(run_id)
+                except LeaseLostError as exc:
+                    logger.warning("Reclaimed draft %s lost lease before resume: %s", run_id, exc)
+                except Exception:
+                    logger.exception("Failed resuming reclaimed draft run %s", run_id)
+
+        task = asyncio.create_task(_runner(), name=f"flipcheck-resume-draft-{run_id}")
+        self._resume_tasks.add(task)
+        task.add_done_callback(self._resume_tasks.discard)
 
     async def reap_once(self) -> ReapReport:
         """Run one full reclamation sweep over expired leases and reservations."""
-        reclaimed_drafts: list[UUID] = []
+        reclaimed_drafts: list[tuple[UUID, str, int]] = []
         failed_drafts: list[UUID] = []
         reclaimed_jobs: list[UUID] = []
         failed_jobs: list[UUID] = []
@@ -87,7 +125,7 @@ class LeaseReaper:
                     )
                     failed_drafts.append(run_id)
                 else:
-                    await conn.execute(
+                    upd_cur = await conn.execute(
                         """
                         UPDATE runs
                         SET lease_owner = %s,
@@ -95,10 +133,13 @@ class LeaseReaper:
                             attempt = attempt + 1,
                             updated_at = NOW()
                         WHERE id = %s
+                        RETURNING attempt
                         """,
                         (self.instance_id, LEASE_TTL_SECONDS, run_id),
                     )
-                    reclaimed_drafts.append(run_id)
+                    upd_row = await upd_cur.fetchone()
+                    new_attempt = int(upd_row["attempt"]) if upd_row else int(row["attempt"]) + 1
+                    reclaimed_drafts.append((run_id, self.instance_id, new_attempt))
 
             # 2. Expired LEASED engine_jobs (N7: attempt >= MAX_ATTEMPTS moves to FAILED)
             job_cur = await conn.execute(
@@ -178,14 +219,11 @@ class LeaseReaper:
         if reclaimed_jobs and self.on_job_reclaimed is not None:
             self.on_job_reclaimed()
         if reclaimed_drafts and self.on_draft_reclaimed is not None:
-            for run_id in reclaimed_drafts:
-                try:
-                    await self.on_draft_reclaimed(run_id)
-                except Exception:
-                    logger.exception("Failed resuming reclaimed draft run %s", run_id)
+            for run_id, owner, new_attempt in reclaimed_drafts:
+                self._dispatch_draft_resume(run_id, owner, new_attempt)
 
         return ReapReport(
-            reclaimed_draft_runs=reclaimed_drafts,
+            reclaimed_draft_runs=[rid for rid, _owner, _att in reclaimed_drafts],
             failed_draft_runs=failed_drafts,
             reclaimed_engine_jobs=reclaimed_jobs,
             failed_engine_jobs=failed_jobs,
@@ -290,3 +328,8 @@ class LeaseReaper:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+        for task in list(self._resume_tasks):
+            task.cancel()
+        if self._resume_tasks:
+            await asyncio.gather(*list(self._resume_tasks), return_exceptions=True)
+            self._resume_tasks.clear()

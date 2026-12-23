@@ -7,6 +7,8 @@ import contextlib
 import json
 import logging
 import os
+import signal
+import sys
 import threading
 import uuid
 from typing import Any, Callable
@@ -35,6 +37,7 @@ from contracts.schemas import (
     StepType,
     compute_approval_hash,
     compute_household_fingerprint,
+    normalize_json,
 )
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import LeaseLostError
@@ -83,6 +86,20 @@ def _current_rss_mb() -> float | None:
         return None
 
 
+def _normalize_engine_value(value: Any) -> Any:
+    """Convert numpy scalars or enum wrappers to plain JSON-serializable Python values."""
+    if isinstance(value, dict) and "_enum_name" in value:
+        return value["_enum_name"]
+    if hasattr(value, "item") and callable(value.item):
+        try:
+            return _normalize_engine_value(value.item())
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)) and len(value) == 1:
+        return _normalize_engine_value(value[0])
+    return normalize_json(value)
+
+
 def _group_chunks(
     rows: list[tuple[HouseholdInputRow, str]],
     chunk_size: int = ENGINE_CHUNK_SIZE,
@@ -115,6 +132,7 @@ class EngineWorker:
         poll_interval_seconds: float = 1.0,
         rss_watchdog_mb: float | None = None,
         on_rss_exceeded: Callable[[float], Any] | None = None,
+        on_engine_timeout: Callable[[], Any] | None = None,
     ) -> None:
         self.db = db
         self.core = core
@@ -126,8 +144,10 @@ class EngineWorker:
         self.poll_interval_seconds = poll_interval_seconds
         self.rss_watchdog_mb = _resolve_rss_watchdog_mb(rss_watchdog_mb)
         self.on_rss_exceeded = on_rss_exceeded
+        self.on_engine_timeout = on_engine_timeout
 
         self._engine_thread_lock = threading.Lock()
+        self._engine_poisoned = False
         self._lock_conn: psycopg.AsyncConnection[dict[str, Any]] | None = None
         self._has_advisory_lock = False
         self._wakeup = asyncio.Event()
@@ -159,8 +179,11 @@ class EngineWorker:
 
     async def warm_and_recover(self) -> None:
         """Warm the engine in-process and immediately reclaim prior process leases if lock held."""
-        with self._engine_thread_lock:
-            await asyncio.to_thread(self.engine.warm)
+        def _warm_locked() -> None:
+            with self._engine_thread_lock:
+                self.engine.warm()
+
+        await asyncio.to_thread(_warm_locked)
         if await self.acquire_advisory_lock():
             await self.reaper.reclaim_startup_leases()
 
@@ -229,14 +252,53 @@ class EngineWorker:
             if cur.rowcount != 1:
                 raise LeaseLostError(f"Lost lease on engine job {job_id} (owner={self.instance_id}, attempt={attempt})")
 
+    def _handle_engine_poisoned(self) -> None:
+        self._engine_poisoned = True
+        self._stop_event.set()
+        self._wakeup.set()
+        if self.on_engine_timeout is not None:
+            try:
+                self.on_engine_timeout()
+            except Exception:
+                logger.exception("on_engine_timeout callback failed")
+            return
+        if os.environ.get("FLIPCHECK_EXIT_ON_TIMEOUT", "").strip().lower() in {"1", "true", "yes"}:
+            if hasattr(signal, "SIGTERM") and sys.platform != "win32":
+                os.kill(os.getpid(), signal.SIGTERM)
+            else:
+                os._exit(1)
+
     async def _evaluate_chunk_locked(
         self, request: EngineJobRequest, households: list[HouseholdInputRow]
     ) -> list[Any]:
-        def _call() -> list[Any]:
-            with self._engine_thread_lock:
-                return list(self.engine.evaluate_chunk(request, households))
+        if self._engine_poisoned:
+            raise RuntimeError("Engine worker is poisoned after an earlier timeout; restart required.")
 
-        return await asyncio.wait_for(asyncio.to_thread(_call), timeout=self.chunk_timeout_seconds)
+        def _call() -> list[Any]:
+            acquired = self._engine_thread_lock.acquire(blocking=False)
+            if not acquired:
+                raise RuntimeError("Engine thread lock is held by a hung worker thread.")
+            try:
+                return list(self.engine.evaluate_chunk(request, households))
+            finally:
+                self._engine_thread_lock.release()
+
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_call), timeout=self.chunk_timeout_seconds)
+        except asyncio.TimeoutError as exc:
+            logger.critical(
+                "engine_chunk_timeout_poisoned: run_id=%s timeout_s=%.1f",
+                request.run_id,
+                self.chunk_timeout_seconds,
+            )
+            self._handle_engine_poisoned()
+            raise TimeoutError(
+                f"Engine chunk exceeded {self.chunk_timeout_seconds:.1f}s timeout; worker poisoned for restart."
+            ) from exc
+        except Exception as exc:
+            if exc.__class__.__name__ == "EngineTimeoutError":
+                self._handle_engine_poisoned()
+            raise
 
     async def _load_execution_context(
         self, run_id: UUID, approval_hash: str
@@ -299,6 +361,8 @@ class EngineWorker:
 
     async def process_one_job(self) -> bool:
         """Acquire ENGINE_LOCK_ID, claim one QUEUED job if available, and run it. Returns True if a job was processed."""
+        if self._engine_poisoned:
+            return False
         if not await self.acquire_advisory_lock():
             return False
 
@@ -407,8 +471,13 @@ class EngineWorker:
                             # H5: NEVER cache rejected or null-output households in engine_results
                             rejected.append({"household_id": hid, "error": (res.error or "null output")[:200]})
                         else:
-                            engine_values[hid] = res.value
-                            accepted_rows.append((fp_lookup[hid], res.value))
+                            try:
+                                normalized_val = _normalize_engine_value(res.value)
+                            except ValueError as norm_exc:
+                                rejected.append({"household_id": hid, "error": str(norm_exc)[:200]})
+                                continue
+                            engine_values[hid] = normalized_val
+                            accepted_rows.append((fp_lookup[hid], normalized_val))
 
                     done = min(total, done + len(chunk))
                     async with self.db.transaction() as conn:
@@ -555,6 +624,8 @@ class EngineWorker:
         except Exception as exc:
             logger.exception("worker_job_error: job_id=%s run_id=%s", job_id, run_id)
             err_msg = str(exc)[:1000]
+            if self._engine_poisoned:
+                await self.release_advisory_lock()
             async with self.db.transaction() as conn:
                 if attempt >= MAX_ATTEMPTS:
                     fence_cur = await conn.execute(

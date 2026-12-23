@@ -8,12 +8,14 @@ from typing import Any, Protocol, Sequence
 
 from contracts.schemas import (
     ApprovalTarget,
+    ClauseSpec,
     CompilationPayload,
     EngineJobRequest,
     EngineVariablesResponse,
     FindingRow,
     HouseholdInputRow,
     LIVE_ENGINE_VERSION,
+    OpenQuestion,
     PresetResponse,
     RunCreateRequest,
     Scalar,
@@ -29,13 +31,30 @@ class HouseholdResultLike(Protocol):
 
 
 class CorePort(Protocol):
-    def compile_expression(self, rule: Any) -> Any: ...
+    def compile_expression(
+        self, rule: Any, input_fields: Any = None, output_type: Any = None
+    ) -> Any: ...
 
     def build_compile_prompt(self, request: RunCreateRequest) -> tuple[str, str]: ...
 
     def check_compilation(
         self, payload: CompilationPayload, sources: list[SourceExcerpt]
     ) -> list[UnmappedSentence]: ...
+
+    def validate_compilation(
+        self,
+        payload: CompilationPayload,
+        sources: list[SourceExcerpt],
+        input_fields: Any = None,
+        output_type: Any = None,
+    ) -> dict[str, Any]: ...
+
+    def surface_open_questions(
+        self,
+        rule: Any,
+        clauses: Sequence[ClauseSpec] | None = None,
+        existing: Sequence[OpenQuestion] | None = None,
+    ) -> list[OpenQuestion]: ...
 
     def generate_households(self, target: ApprovalTarget) -> list[HouseholdInputRow]: ...
 
@@ -96,6 +115,27 @@ class LazyCoreAdapter:
         from flipcheck_core.checker import check_compilation as _check_compilation
 
         return _check_compilation(payload, sources)
+
+    def validate_compilation(
+        self,
+        payload: CompilationPayload,
+        sources: list[SourceExcerpt],
+        input_fields: Any = None,
+        output_type: Any = None,
+    ) -> dict[str, Any]:
+        from flipcheck_core.checker import validate_compilation as _validate_compilation
+
+        return _validate_compilation(payload, sources, input_fields, output_type)
+
+    def surface_open_questions(
+        self,
+        rule: Any,
+        clauses: Sequence[ClauseSpec] | None = None,
+        existing: Sequence[OpenQuestion] | None = None,
+    ) -> list[OpenQuestion]:
+        from flipcheck_core.boundary import surface_open_questions as _surface_open_questions
+
+        return _surface_open_questions(rule, clauses=clauses, existing=existing)
 
     def generate_households(self, target: ApprovalTarget, *, is_preset: bool = False) -> list[HouseholdInputRow]:
         from flipcheck_core.boundary import generate_households as _generate_households

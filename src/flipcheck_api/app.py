@@ -30,6 +30,7 @@ from flipcheck_api.ports import (
 )
 from flipcheck_api.reaper import LeaseReaper, REAPER_INTERVAL_SECONDS
 from flipcheck_api.routes import runs_router, system_router
+from flipcheck_api.routes.runs import SseConnectionTracker
 from flipcheck_api.spend_guard import SpendGuard
 from flipcheck_api.workflow import SlidingWindowRateLimiter, WorkflowService
 from flipcheck_api.worker import EngineWorker
@@ -69,20 +70,30 @@ class RequestGuardMiddleware:
         content_length_raw = headers.get(b"content-length")
         if content_length_raw is not None:
             try:
-                if int(content_length_raw.decode("ascii")) > self.max_body_bytes:
-                    resp = _error(
-                        413,
-                        "BODY_TOO_LARGE",
-                        f"Request body exceeds {self.max_body_bytes} bytes.",
-                    )
-                    await resp(scope, receive, send)
-                    return
-            except ValueError:
-                pass
+                content_length = int(content_length_raw.decode("ascii"))
+                if content_length < 0:
+                    raise ValueError("negative Content-Length")
+            except (UnicodeDecodeError, ValueError):
+                resp = _error(
+                    400,
+                    "MALFORMED_BODY",
+                    "Invalid Content-Length header.",
+                )
+                await resp(scope, receive, send)
+                return
+            if content_length > self.max_body_bytes:
+                resp = _error(
+                    413,
+                    "BODY_TOO_LARGE",
+                    f"Request body exceeds {self.max_body_bytes} bytes.",
+                )
+                await resp(scope, receive, send)
+                return
 
         method = scope.get("method", "GET").upper()
         content_type = headers.get(b"content-type", b"").decode("latin-1").lower()
-        check_json_duplicates = "application/json" in content_type
+        media_type = content_type.split(";", 1)[0].strip()
+        check_json_duplicates = media_type == "application/json" or media_type.endswith("+json") or not media_type
 
         buffered_receive = receive
         if method in {"POST", "PUT", "PATCH"}:
@@ -171,8 +182,11 @@ def create_app(
     start_background_tasks: bool = True,
     reaper_interval_seconds: float = REAPER_INTERVAL_SECONDS,
     instance_id: str | None = None,
-    sse_poll_interval: float = 0.25,
-    sse_max_polls: int = 240,
+    trusted_proxy_hops: int | None = None,
+    sse_poll_interval: float = 1.0,
+    sse_max_polls: int = 60,
+    max_sse_connections: int = 20,
+    max_sse_per_ip: int = 5,
 ) -> FastAPI:
     """Create the unified Flipcheck FastAPI application."""
     resolved_db = db
@@ -181,9 +195,19 @@ def create_app(
         if dsn:
             resolved_db = Database(dsn)
 
-    is_prod = os.environ.get("FLIPCHECK_ENV", "").strip().lower() == "production"
-    strict_https = is_prod if strict_https_citations is None else strict_https_citations
-    rate_limits_on = is_prod if enable_rate_limits is None else enable_rate_limits
+    env_name = os.environ.get("FLIPCHECK_ENV", "").strip().lower()
+    is_non_prod = env_name in {"development", "dev", "test", "local"}
+    strict_https = (not is_non_prod) if strict_https_citations is None else strict_https_citations
+    rate_limits_on = (not is_non_prod) if enable_rate_limits is None else enable_rate_limits
+
+    if trusted_proxy_hops is None:
+        raw_hops = os.environ.get("TRUSTED_PROXY_HOPS", "0").strip()
+        try:
+            resolved_trusted_hops = max(0, int(raw_hops))
+        except ValueError:
+            resolved_trusted_hops = 0
+    else:
+        resolved_trusted_hops = max(0, int(trusted_proxy_hops))
 
     resolved_core: CorePort = core or LazyCoreAdapter()
     resolved_engine: EnginePort = engine or LazyEngineAdapter()
@@ -306,8 +330,13 @@ def create_app(
     app.state.workflow = workflow_holder["workflow"]
     app.state.reaper = reaper_holder["reaper"]
     app.state.worker = worker_holder["worker"]
+    app.state.trusted_proxy_hops = resolved_trusted_hops
     app.state.sse_poll_interval = sse_poll_interval
     app.state.sse_max_polls = sse_max_polls
+    app.state.sse_tracker = SseConnectionTracker(
+        max_global=max_sse_connections,
+        max_per_ip=max_sse_per_ip,
+    )
 
     app.include_router(system_router)
     app.include_router(runs_router)

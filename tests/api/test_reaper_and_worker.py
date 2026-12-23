@@ -347,3 +347,230 @@ async def test_real_flipcheck_core_interface_integration(db):
         assert len(findings) >= 1
         export_data = (await client.get(f"/runs/{run_id}/export")).json()
         assert export_data["run_id"] == run_id
+
+
+@pytest.mark.asyncio
+async def test_h3_resume_drafting_run_fenced_and_reaper_non_blocking(db):
+    """H3: resume_drafting_run enforces DRAFTING + (lease_owner, attempt) fence and reaper dispatches asynchronously."""
+    import asyncio
+    from flipcheck_api.errors import LeaseLostError
+    from flipcheck_api.workflow import WorkflowService
+
+    llm_calls = 0
+
+    def counting_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal llm_calls
+        llm_calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "stop_reason": "end_turn",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "abstain": False,
+                                "abstain_reason": "",
+                                "clauses": CLAUSES,
+                                "rule": json.dumps(RULE),
+                                "unmapped_sentences": [],
+                                "open_questions": [],
+                                "notes": "",
+                            }
+                        ),
+                    }
+                ],
+                "usage": {"input_tokens": 100, "output_tokens": 50},
+            },
+        )
+
+    import json
+    from tests.api.conftest import FakeEngineVariables, make_fake_router
+
+    app = build_test_app(db, transport=httpx.MockTransport(counting_handler))
+    wf: WorkflowService = app.state.workflow
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        r = await client.post("/runs", json=make_run_request_dict(), headers={"Idempotency-Key": "h3-done"})
+        assert r.status_code == 201
+        done_run_id = uuid.UUID(r.json()["id"])
+    assert llm_calls == 1
+
+    # Calling resume_drafting_run on AWAITING_APPROVAL run must NOT hit LLM or overwrite status
+    with pytest.raises(LeaseLostError):
+        await wf.resume_drafting_run(done_run_id)
+    assert llm_calls == 1
+    assert (await wf.get_run(done_run_id)).status.value == "AWAITING_APPROVAL"
+
+    # Reaper must dispatch reclaimed drafts without awaiting LLM I/O inside reap_once()
+    expired_draft = uuid.uuid4()
+    async with db.transaction() as conn:
+        await conn.execute(
+            """
+            INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json,
+                              output_var_json, input_fields_json, jurisdiction, period,
+                              lease_owner, lease_expires_at, attempt)
+            VALUES (%s, %s, %s, 'DRAFTING', 't', '[]', '{}', '[]', 'MS', '2026-10',
+                    'dead-owner', NOW() - interval '10 seconds', 1)
+            """,
+            (expired_draft, str(expired_draft), "d" * 64),
+        )
+
+    started = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def slow_resume(rid: UUID, _owner: str, _attempt: int) -> None:
+        started.set()
+        await gate.wait()
+
+    reaper = LeaseReaper(db, instance_id="reaper-async", on_draft_reclaimed=slow_resume)
+    try:
+        report = await asyncio.wait_for(reaper.reap_once(), timeout=2.0)
+        assert expired_draft in report.reclaimed_draft_runs
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+    finally:
+        gate.set()
+        await reaper.stop()
+
+
+@pytest.mark.asyncio
+async def test_h9_warm_lock_and_chunk_timeout_poisons_worker(db):
+    """H9: warm_and_recover does not hold _engine_thread_lock on event loop, and chunk timeout poisons worker."""
+    import threading
+    from tests.api.conftest import FakeEngineVariables
+
+    hung_release = threading.Event()
+    entered_eval = threading.Event()
+    warm_on_main_thread: list[bool] = []
+
+    class _SlowEngine(FakeEngine):
+        def warm(self) -> None:
+            warm_on_main_thread.append(threading.current_thread() is threading.main_thread())
+            super().warm()
+
+        def evaluate_chunk(self, request, households):
+            entered_eval.set()
+            hung_release.wait(timeout=5.0)
+            return super().evaluate_chunk(request, households)
+
+    core = FakeCore(household_count=2)
+    engine = _SlowEngine()
+    app = build_test_app(db, core=core, engine=engine)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        _r_id, _h, job_id = await _create_approved_and_queued(client, "h9-1")
+
+    timed_out_flag: list[bool] = []
+    reaper = LeaseReaper(db, instance_id="r-h9")
+    worker = EngineWorker(
+        db,
+        core=core,
+        engine=engine,
+        presets=FakePresets(),
+        reaper=reaper,
+        instance_id="w-h9",
+        chunk_timeout_seconds=0.1,
+        on_engine_timeout=lambda: timed_out_flag.append(True),
+    )
+    try:
+        await worker.warm_and_recover()
+        assert warm_on_main_thread == [False]
+        await worker.process_one_job()
+        assert worker._engine_poisoned is True
+        assert timed_out_flag == [True]
+        # Poisoned worker must refuse to claim any further jobs
+        assert await worker.process_one_job() is False
+    finally:
+        hung_release.set()
+        await worker.release_advisory_lock()
+
+
+@pytest.mark.asyncio
+async def test_m4_concurrent_append_run_step_serialized(db):
+    """M4: concurrent append_run_step transactions for the same run_id must serialize cleanly."""
+    import asyncio
+    from flipcheck_api.db import append_run_step
+
+    run_id = uuid.uuid4()
+    async with db.transaction() as conn:
+        await conn.execute(
+            """
+            INSERT INTO runs (id, idempotency_key, request_hash, status, rule_text, sources_json,
+                              output_var_json, input_fields_json, jurisdiction, period)
+            VALUES (%s, %s, %s, 'AWAITING_APPROVAL', 't', '[]', '{}', '[]', 'MS', '2026-10')
+            """,
+            (run_id, str(run_id), "a" * 64),
+        )
+
+    entered = asyncio.Barrier(2)
+
+    async def writer(tag: str) -> int:
+        async with db.transaction() as conn:
+            await entered.wait()
+            row = await append_run_step(conn, run_id=run_id, step_type="ERROR", status="FAILED", error_text=tag)
+            return int(row["step_index"])
+
+    indices = await asyncio.gather(writer("a"), writer("b"))
+    assert sorted(indices) == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_m12_fake_core_mirrors_real_and_worker_handles_numpy_enum(db):
+    """M12: FakeCore mirrors real scorer.build_findings and EngineWorker handles numpy-like/enum outputs."""
+    from contracts.schemas import HouseholdInputRow, ReviewLabel
+    from flipcheck_core.scorer import build_findings as real_build_findings
+    from tests.api.conftest import OUTPUT, SOURCE, make_run_request_dict
+    from contracts.schemas import ApprovalTarget
+
+    core = FakeCore(household_count=2)
+    target = ApprovalTarget(
+        compilation_id=uuid.uuid4(),
+        clauses=CLAUSES,
+        rule=RULE,
+        open_questions=[],
+        context_defaults={"state_code": "MS"},
+        output_variable=OUTPUT,
+        input_fields=FIELDS,
+        rule_text=SOURCE["text"],
+        sources=[SOURCE],
+        period="2026-10",
+        jurisdiction="MS",
+    )
+    hhs = core.generate_households(target)
+    live_vals = {hh.id: True for hh in hhs}
+    fake_findings = core.build_findings(target, hhs, live_vals)
+    real_findings = real_build_findings(target, hhs, live_vals)
+    assert [(f.review_label, f.expected_left, f.expected_right) for f in fake_findings] == [
+        (f.review_label, f.expected_left, f.expected_right) for f in real_findings
+    ]
+    assert all(f.review_label is ReviewLabel.MATCH for f in fake_findings)
+
+    # Numpy-like scalar returned from EnginePort must serialize safely into engine_results
+    class _NpBool:
+        def __init__(self, val: bool) -> None:
+            self._v = val
+
+        def item(self) -> bool:
+            return self._v
+
+    class _NpEngine(FakeEngine):
+        def evaluate_chunk(self, request, households):
+            return [
+                type("Res", (), {"household_id": hh.id, "value": _NpBool(True), "error": None})()
+                for hh in households
+            ]
+
+    np_engine = _NpEngine()
+    app = build_test_app(db, core=core, engine=np_engine)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        run_id, _h, _job = await _create_approved_and_queued(client, "m12-np")
+    worker = EngineWorker(
+        db, core=core, engine=np_engine, presets=FakePresets(), reaper=LeaseReaper(db, instance_id="r-np"), instance_id="w-np"
+    )
+    try:
+        assert await worker.process_one_job() is True
+    finally:
+        await worker.release_advisory_lock()
+
+    async with db.connection() as conn:
+        rows = await (await conn.execute("SELECT output_json FROM engine_results")).fetchall()
+        assert rows and all(r["output_json"] is True for r in rows)
