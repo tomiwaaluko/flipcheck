@@ -132,6 +132,9 @@ describe("HonestyBanner and AGPL Source Offer", () => {
       "href",
       offer.repo_archive_url
     );
+    const upstreamArchiveLink = screen.getByRole("link", { name: /^Source Archive$/i });
+    expect(upstreamArchiveLink).toHaveClass("shrink-0", "whitespace-nowrap");
+    expect(upstreamArchiveLink).not.toHaveClass("break-all");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /Close source offer dialog/i }));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -182,6 +185,30 @@ describe("RuleSetupPanel honest empty presets state", () => {
       />
     );
     expect(screen.getByText(/No example rules are available yet/i)).toBeInTheDocument();
+  });
+
+  it("disables native HTML validation on the custom rule form so inline alert renders with default https:// URL (R3-1)", () => {
+    const { container } = render(
+      <RuleSetupPanel
+        presets={[]}
+        presetsLoading={false}
+        presetsError={null}
+        engineVars={null}
+        engineVarsLoading={false}
+        engineVarsError={null}
+        submitting={false}
+        submitError={null}
+        onRetryBootstrap={() => {}}
+        onStartRun={async () => {}}
+      />
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Paste a rule" }));
+    const form = container.querySelector("form");
+    expect(form).not.toBeNull();
+    expect(form).toHaveAttribute("novalidate");
+
+    fireEvent.click(screen.getByRole("button", { name: /Draft rule clauses/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Paste the exact official rule text first.");
   });
 });
 

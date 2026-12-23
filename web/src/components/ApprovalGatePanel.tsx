@@ -73,7 +73,7 @@ interface ApprovalGatePanelProps {
     approvalHash: string,
     stateCode: string,
     reviewerLabel: string
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onTestStaleExecute?: (staleHash: string) => Promise<void>;
   /**
    * A correction for this example that a person wrote after seeing the engine's answers
@@ -146,6 +146,7 @@ export function ApprovalGatePanel({
   const syncedCompilationIdRef = useRef<string>(compilation.id);
   const syncedInitialStateRef = useRef<string | null>(initialStateCode);
   const userEditedStateRef = useRef<boolean>(false);
+  const hasUnsavedEditsRef = useRef<boolean>(false);
 
   // Only reset draft editor state when the server switches to a different compilation id.
   // Never wipe unsaved edits on initial mount or when a re-fetch returns a copy of the same id.
@@ -158,17 +159,19 @@ export function ApprovalGatePanel({
     setRuleParseError(null);
     setEditingClauseIdx(null);
     setHasUnsavedEdits(false);
+    hasUnsavedEditsRef.current = false;
     setAcceptOpenItems(false);
     setSuggestionLoaded(false);
     onUnsavedEditsChange?.(false);
   }, [compilation, onUnsavedEditsChange]);
 
-  // Only sync a newly confirmed server state_code when the user has not edited the field.
+  // Only sync a newly confirmed server state_code when the user has not edited the field
+  // and there are no unsaved rule/clause edits (matching FlipcheckWorkspace's guard).
   // Never call onStateCodeChange from an effect, so a delayed effect cannot overwrite a user edit.
   useEffect(() => {
     if (initialStateCode === syncedInitialStateRef.current) return;
     syncedInitialStateRef.current = initialStateCode;
-    if (initialStateCode && !userEditedStateRef.current) {
+    if (initialStateCode && !userEditedStateRef.current && !hasUnsavedEditsRef.current) {
       setStateCode(initialStateCode);
     }
   }, [initialStateCode]);
@@ -209,6 +212,7 @@ export function ApprovalGatePanel({
     run.status === "QUEUED_ENGINE" || run.status === "RUNNING_ENGINE" || run.status === "COMPLETE";
 
   function markUnsavedEdits(dirty: boolean) {
+    hasUnsavedEditsRef.current = dirty;
     setHasUnsavedEdits(dirty);
     onUnsavedEditsChange?.(dirty);
   }
@@ -969,12 +973,22 @@ export function ApprovalGatePanel({
                   }
                   onClick={() => {
                     if (!approvalPreview) return;
-                    userEditedStateRef.current = false;
-                    void onApprove(
-                      compilation.id,
-                      approvalPreview.approval_hash,
-                      normalizedState,
-                      reviewerLabel.trim() || "human_reviewer"
+                    void Promise.resolve(
+                      onApprove(
+                        compilation.id,
+                        approvalPreview.approval_hash,
+                        normalizedState,
+                        reviewerLabel.trim() || "human_reviewer"
+                      )
+                    ).then(
+                      (approved) => {
+                        if (approved === true) {
+                          userEditedStateRef.current = false;
+                        }
+                      },
+                      () => {
+                        // Keep userEditedStateRef set if approval fails so later syncs cannot overwrite the edit.
+                      }
                     );
                   }}
                   className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"

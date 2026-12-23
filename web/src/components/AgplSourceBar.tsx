@@ -29,7 +29,7 @@ function SafeLinkOrText({ url, label }: { url: string; label: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900 break-all"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
     >
       {label}
       <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -159,7 +159,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                         key={`${pkg.name}-${pkg.version}`}
                         className="flex flex-col justify-between gap-1 p-2.5 sm:flex-row sm:items-center"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-mono font-semibold text-slate-900">
                             {pkg.name}=={pkg.version}
                           </span>

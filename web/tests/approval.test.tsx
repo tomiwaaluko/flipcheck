@@ -317,4 +317,132 @@ describe("approval state after a page reload (D1, R2-1)", () => {
     expect(onUnsavedEditsChange).not.toHaveBeenCalledWith(false);
     expect(screen.getByText(/Unsaved edits: save your revision/)).toBeInTheDocument();
   });
+
+  it("does not overwrite state_code when initialStateCode arrives while edits are unsaved (R3-3)", () => {
+    const comp = makeCompilation();
+    const hash = "c".repeat(64);
+    const target = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: comp.open_questions,
+      context_defaults: { state_code: "NY" },
+      output_variable: { name: "ms_ccpp_income_eligible", entity: "spm_unit", type: "bool" as const, definition: "Eligible" },
+      input_fields: INPUT_FIELDS,
+      rule_text: "Rule text",
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "NJ",
+    };
+    const { props, rerender } = renderPanel({
+      run: makeRun({ approved_hash: hash, jurisdiction: "NJ" }),
+      compilation: comp,
+      initialStateCode: null,
+      approvalPreview: null,
+    });
+
+    // User edits the rule logic (unsaved edits) without touching the state_code input.
+    fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+    fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), {
+      target: { value: '["le", ["var", "income"], 777]' },
+    });
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NJ");
+
+    // Delayed server sync supplies NY while rule edits are unsaved.
+    rerender(
+      <ApprovalGatePanel
+        {...props}
+        initialStateCode="NY"
+        approvalPreview={{ approval_hash: hash, target }}
+      />
+    );
+
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NJ");
+  });
+
+  it("keeps userEditedStateRef set when onApprove fails so later syncs cannot overwrite the edit (R3-4)", async () => {
+    const comp = makeCompilation({
+      rule: ["le", ["var", "ms_ccpp_countable_income"], 4336.2],
+      open_questions: [],
+      checker_warnings: [],
+    });
+    const caHash = "f".repeat(64);
+    const onApprove = vi.fn(async () => false);
+    const caTarget = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: [],
+      context_defaults: { state_code: "CA" },
+      output_variable: { name: "ms_ccpp_income_eligible", entity: "spm_unit", type: "bool" as const, definition: "Eligible" },
+      input_fields: INPUT_FIELDS,
+      rule_text: "Rule text",
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "NJ",
+    };
+    const { props, rerender } = renderPanel({
+      run: makeRun({ approved_hash: null, jurisdiction: "NJ" }),
+      compilation: comp,
+      initialStateCode: null,
+      approvalPreview: { approval_hash: caHash, target: caTarget },
+      onApprove,
+    });
+
+    const stateInput = screen.getByLabelText(/State used in every test/i);
+    fireEvent.change(stateInput, { target: { value: "CA" } });
+    expect(stateInput).toHaveValue("CA");
+
+    const approveBtn = screen.getByRole("button", { name: /Approve and lock this rule/i });
+    expect(approveBtn).toBeEnabled();
+    fireEvent.click(approveBtn);
+    expect(onApprove).toHaveBeenCalledWith(comp.id, caHash, "CA", "human_reviewer");
+    await Promise.resolve();
+
+    // A later initialStateCode sync must NOT overwrite the user's CA edit because approve failed.
+    rerender(<ApprovalGatePanel {...props} initialStateCode="NY" />);
+    expect(stateInput).toHaveValue("CA");
+  });
+
+  it("clears userEditedStateRef after onApprove resolves true (R3-4)", async () => {
+    const comp = makeCompilation({
+      rule: ["le", ["var", "ms_ccpp_countable_income"], 4336.2],
+      open_questions: [],
+      checker_warnings: [],
+    });
+    const caHash = "f".repeat(64);
+    const onApprove = vi.fn(async () => true);
+    const caTarget = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: [],
+      context_defaults: { state_code: "CA" },
+      output_variable: { name: "ms_ccpp_income_eligible", entity: "spm_unit", type: "bool" as const, definition: "Eligible" },
+      input_fields: INPUT_FIELDS,
+      rule_text: "Rule text",
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "NJ",
+    };
+    const { props, rerender } = renderPanel({
+      run: makeRun({ approved_hash: null, jurisdiction: "NJ" }),
+      compilation: comp,
+      initialStateCode: null,
+      approvalPreview: { approval_hash: caHash, target: caTarget },
+      onApprove,
+    });
+
+    const stateInput = screen.getByLabelText(/State used in every test/i);
+    fireEvent.change(stateInput, { target: { value: "CA" } });
+    fireEvent.click(screen.getByRole("button", { name: /Approve and lock this rule/i }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    rerender(<ApprovalGatePanel {...props} initialStateCode="NY" />);
+    expect(stateInput).toHaveValue("NY");
+  });
 });

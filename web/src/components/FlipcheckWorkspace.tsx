@@ -49,6 +49,8 @@ const ENGINE_RETRY_DEFAULT_SECONDS = 5;
 const ENGINE_RETRY_MAX_SECONDS = 30;
 /** Stop retrying by ourselves after about three minutes and show a manual retry instead. */
 const ENGINE_RETRY_MAX_ATTEMPTS = 36;
+/** Bounded retries (1s, 2s, 4s, 8s, 16s) for brief network drops while the server restarts. */
+const ENGINE_NETWORK_RETRY_MAX_ATTEMPTS = 5;
 
 type RestorePhase = "checking" | "restoring" | "ready";
 
@@ -63,6 +65,17 @@ interface RecoveredDetails {
   request: RunCreateRequest | null;
   preview: ApprovalPreviewResponse | null;
   stateCode: string | null;
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (err instanceof ApiClientError) return false;
+  return (
+    err instanceof TypeError ||
+    (err instanceof Error &&
+      (err.message === "Failed to fetch" ||
+        err.message.includes("NetworkError") ||
+        err.message.includes("Load failed")))
+  );
 }
 
 function formatError(err: unknown): string {
@@ -221,6 +234,7 @@ export function FlipcheckWorkspace() {
   const requestedOriginsRef = useRef<Set<string>>(new Set());
   const engineRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const engineRetryAttemptsRef = useRef(0);
+  const engineNetworkRetryAttemptsRef = useRef(0);
 
   const recordCompilation = useCallback((comp: CompilationResponse) => {
     requestedOriginsRef.current.add(comp.id);
@@ -265,6 +279,7 @@ export function FlipcheckWorkspace() {
     try {
       const data = await flipcheckApi.getEngineVariables();
       engineRetryAttemptsRef.current = 0;
+      engineNetworkRetryAttemptsRef.current = 0;
       setEngineVars(data);
       setEngineStarting(false);
       setEngineVarsLoading(false);
@@ -283,6 +298,22 @@ export function FlipcheckWorkspace() {
         }, waitSeconds * 1000);
         return;
       }
+      if (
+        isTransientNetworkError(err) &&
+        engineNetworkRetryAttemptsRef.current < ENGINE_NETWORK_RETRY_MAX_ATTEMPTS
+      ) {
+        engineNetworkRetryAttemptsRef.current += 1;
+        const waitSeconds = Math.min(
+          ENGINE_RETRY_MAX_SECONDS,
+          2 ** (engineNetworkRetryAttemptsRef.current - 1)
+        );
+        setEngineStarting(true);
+        engineRetryTimerRef.current = setTimeout(() => {
+          engineRetryTimerRef.current = null;
+          void loadEngineVars();
+        }, waitSeconds * 1000);
+        return;
+      }
       setEngineStarting(false);
       setEngineVarsError(formatError(err));
       setEngineVarsLoading(false);
@@ -291,6 +322,7 @@ export function FlipcheckWorkspace() {
 
   const retryBootstrap = useCallback(() => {
     engineRetryAttemptsRef.current = 0;
+    engineNetworkRetryAttemptsRef.current = 0;
     void loadPresets();
     void loadEngineVars();
   }, [loadPresets, loadEngineVars]);
@@ -443,11 +475,13 @@ export function FlipcheckWorkspace() {
       setRun(latestRun);
 
       let comp: CompilationResponse | null = null;
+      let compilationChanged = false;
       if (latestRun.active_compilation_id) {
         comp = await flipcheckApi.getCompilation(runId, latestRun.active_compilation_id);
         if (isStale()) return;
         recordCompilation(comp);
         if (comp.id !== compilationRef.current?.id || comp.revision !== compilationRef.current?.revision) {
+          compilationChanged = true;
           setCompilation(comp);
         }
       }
@@ -466,9 +500,11 @@ export function FlipcheckWorkspace() {
         setFindings(f);
       }
       if (!latestRun.approved_hash) {
-        lastSyncedServerApprovalHashRef.current = null;
-        setApprovalPreview(null);
-        setApprovedStateCode(null);
+        if (lastSyncedServerApprovalHashRef.current !== null || compilationChanged) {
+          lastSyncedServerApprovalHashRef.current = null;
+          setApprovalPreview(null);
+          setApprovedStateCode(null);
+        }
       } else if (lastSyncedServerApprovalHashRef.current !== latestRun.approved_hash) {
         const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
         if (isStale()) return;
@@ -759,8 +795,8 @@ export function FlipcheckWorkspace() {
     approvalHash: string,
     stateCode: string,
     reviewerLabel: string
-  ) {
-    if (!run) return;
+  ): Promise<boolean> {
+    if (!run) return false;
     const targetRunId = run.id;
     const seq = restoreSeqRef.current;
     setGateBusy(true);
@@ -772,17 +808,19 @@ export function FlipcheckWorkspace() {
         context_defaults: { state_code: stateCode },
         reviewer_label: reviewerLabel,
       });
-      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return false;
       setRun(approvedRun);
       setLastLockedHash(approvedRun.approved_hash);
       lastSyncedServerApprovalHashRef.current = approvedRun.approved_hash;
       screenStateEditedRef.current = false;
       setApprovedStateCode(stateCode);
       setScreenStateCode(stateCode);
+      return true;
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
         setGateError(formatError(err));
       }
+      return false;
     } finally {
       setGateBusy(false);
     }

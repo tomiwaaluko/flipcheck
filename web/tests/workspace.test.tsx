@@ -354,6 +354,47 @@ describe("engine warm-up on the custom-rule tab (F11)", () => {
     expect(screen.queryByText("The rules engine is starting")).not.toBeInTheDocument();
     expect(api.getEngineVariables).toHaveBeenCalledTimes(1);
   });
+
+  it("retries transient network errors during server restart with bounded backoff (R3-5)", async () => {
+    api.getEngineVariables
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({
+        engine_version: "2.239.23",
+        output_variables: [OUTPUT_VARIABLE],
+        input_fields: INPUT_FIELDS,
+      });
+
+    render(<FlipcheckWorkspace />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Paste a rule" }));
+    expect(await screen.findByText("The rules engine is starting")).toBeInTheDocument();
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByText("1 choices")).toBeInTheDocument(), { timeout: 4000 });
+    expect(api.getEngineVariables).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("The rules engine is starting")).not.toBeInTheDocument();
+  });
+
+  it("stops retrying network errors after the bounded attempt cap and shows a manual retry (R3-5)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.getEngineVariables.mockRejectedValue(new TypeError("Failed to fetch"));
+
+      render(<FlipcheckWorkspace />);
+      fireEvent.click(await screen.findByRole("tab", { name: "Paste a rule" }));
+      expect(await screen.findByText("The rules engine is starting")).toBeInTheDocument();
+
+      // Advance past 1s + 2s + 4s + 8s + 16s = 31s bounded backoff
+      await vi.advanceTimersByTimeAsync(35_000);
+
+      expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+      expect(screen.queryByText("The rules engine is starting")).not.toBeInTheDocument();
+      expect(api.getEngineVariables.mock.calls.length).toBeGreaterThan(1);
+      expect(api.getEngineVariables.mock.calls.length).toBeLessThanOrEqual(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("reload and on-screen approval safety (R2-1)", () => {
@@ -607,5 +648,67 @@ describe("stale run sync and polling guards (R2-4)", () => {
     expect(editor).toHaveValue('["le", ["var", "income"], 123]');
     expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
     expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a local unapproved approvalPreview when SSE replays CHECK_AST for the same compilation (R3-2)", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", approved_hash: null }));
+    api.getCompilation.mockResolvedValue(DECIDED_COMPILATION);
+    api.previewApproval.mockResolvedValue({ approval_hash: APPROVED_HASH, target: TARGET });
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview approval fingerprint/i }));
+    expect(await screen.findByText(APPROVED_HASH)).toBeInTheDocument();
+    const approveBtn = screen.getByRole("button", { name: /Approve and lock this rule/i });
+    expect(approveBtn).toBeEnabled();
+
+    // SSE replays CHECK_AST for the same unapproved compilation -> preview must survive.
+    act(() => {
+      capturedOnEvent!(makeStep({ step_type: "CHECK_AST", step_index: 2 }));
+    });
+    await waitFor(() => expect(api.getCompilation).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByText(APPROVED_HASH)).toBeInTheDocument();
+    expect(approveBtn).toBeEnabled();
+  });
+
+  it("clears a local unapproved approvalPreview when SSE sync receives a new compilation revision (R3-2)", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    const rev2Id = "44444444-4444-4444-4444-444444444444";
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun
+      .mockResolvedValueOnce(makeRun({ status: "AWAITING_APPROVAL", approved_hash: null }))
+      .mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", approved_hash: null, active_compilation_id: rev2Id }));
+    api.getCompilation
+      .mockResolvedValueOnce(DECIDED_COMPILATION)
+      .mockResolvedValue(makeCompilation({ id: rev2Id, revision: 2, rule: TARGET.rule, open_questions: [], checker_warnings: [] }));
+    api.previewApproval.mockResolvedValue({ approval_hash: APPROVED_HASH, target: TARGET });
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview approval fingerprint/i }));
+    expect(await screen.findByText(APPROVED_HASH)).toBeInTheDocument();
+
+    act(() => {
+      capturedOnEvent!(makeStep({ step_type: "REVISION", step_index: 3 }));
+    });
+    await waitFor(() => expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Approve and lock this rule/i })).toBeDisabled();
   });
 });

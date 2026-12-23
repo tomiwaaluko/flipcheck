@@ -394,7 +394,7 @@ export function RuleSetupPanel({
           )}
         </div>
       ) : (
-        <form onSubmit={handleCustomSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <form noValidate onSubmit={handleCustomSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Left Pane: Official Text, Sources, Jurisdiction & Period */}
           <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
             <div>
