@@ -286,6 +286,27 @@ def test_r2_2_null_expected_household_passes_offline_bundle_and_catches_tamperin
     r_tamper_null = run_exported_pytest(tamper_to_null)
     assert r_tamper_null.returncode != 0
 
+    # Tampering second version's expected_answer from bool True to int 1 must fail (no bool==int coercion)
+    tamper_bool_int = tmp_path / "tamper_bool_int"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_bool_int)
+    hh_path4 = tamper_bool_int / HOUSEHOLDS_JSON_NAME
+    hh_data4 = json.loads(hh_path4.read_text(encoding="utf-8"))
+    hh_data4["households"][0]["results"][1]["expected_answer"] = 1
+    hh_path4.write_text(json.dumps(hh_data4), encoding="utf-8")
+    r_tamper_bool_int = run_exported_pytest(tamper_bool_int)
+    assert r_tamper_bool_int.returncode != 0
+
+    # Duplicating an engine_version result row in a household must fail (no double-counting)
+    tamper_dup = tmp_path / "tamper_dup"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_dup)
+    hh_path5 = tamper_dup / HOUSEHOLDS_JSON_NAME
+    hh_data5 = json.loads(hh_path5.read_text(encoding="utf-8"))
+    hh_data5["households"][0]["results"].append(dict(hh_data5["households"][0]["results"][0]))
+    hh_data5["versions"][0]["households_compared"] += 1
+    hh_path5.write_text(json.dumps(hh_data5), encoding="utf-8")
+    r_tamper_dup = run_exported_pytest(tamper_dup)
+    assert r_tamper_dup.returncode != 0
+
 
 def test_r2_3_non_jurisdiction_state_code_passes_offline_bundle_and_catches_tampering(tmp_path: Path) -> None:
     bundle, households_payload = _make_null_branch_bundle_and_households(state_code="NY", jurisdiction="NJ")

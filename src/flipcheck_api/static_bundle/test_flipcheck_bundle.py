@@ -370,9 +370,12 @@ def test_households_file_shape_and_cross_file_identity(bundle, households):
     assert isinstance(households["households"], list)
     assert households["households_tested"] == len(households["households"])
     assert isinstance(households["versions"], list)
+    seen_version_keys = set()
     for version in households["versions"]:
         assert set(version) == {"engine_version", "role", "households_compared", "households_differing"}
         assert version["engine_version"] in ALLOWED_ENGINE_VERSIONS
+        assert version["engine_version"] not in seen_version_keys, "duplicate engine version summary"
+        seen_version_keys.add(version["engine_version"])
         assert version["role"] in {"current", "saved_older"}
         assert type(version["households_compared"]) is int and version["households_compared"] >= 0
         assert type(version["households_differing"]) is int and version["households_differing"] >= 0
@@ -393,16 +396,24 @@ def test_household_expected_answers_and_advertised_counts_are_reproducible(bundl
         assert set(household["inputs"]) <= declared
         assert isinstance(household["results"], list) and household["results"]
         expected_seen = _MISSING
+        seen_versions = set()
         for result in household["results"]:
             assert set(result) == {"engine_version", "role", "engine_answer", "expected_answer", "differs"}
             assert result["engine_version"] in actual_counts
+            assert result["engine_version"] not in seen_versions, (
+                f"household {household['id']}: duplicate result for engine version {result['engine_version']}"
+            )
+            seen_versions.add(result["engine_version"])
             assert result["role"] in {"current", "saved_older"}
             assert _is_scalar(result["engine_answer"])
             assert _is_scalar(result["expected_answer"])
             if expected_seen is _MISSING:
                 expected_seen = result["expected_answer"]
             else:
-                assert result["expected_answer"] == expected_seen
+                assert (
+                    type(result["expected_answer"]) is type(expected_seen)
+                    and result["expected_answer"] == expected_seen
+                )
             compared = result["expected_answer"] is not None and result["engine_answer"] is not None
             differs = bool(
                 compared and not _values_match(result["expected_answer"], result["engine_answer"], output_type)
