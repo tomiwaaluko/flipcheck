@@ -105,7 +105,7 @@ RETURN SHAPE (one JSON object only):
   "clauses": [
     {{"id": "C1", "type": "condition", "quote": "exact substring from one source text", "fields": ["field_name"]}}
   ],
-  "rule": ["var", "some_boolean_field"],
+  "rule": "[\\"var\\", \\"some_boolean_field\\"]",
   "unmapped_sentences": [
     {{"index": 0, "reason": "why this sentence is non-operative or outside the scoped variable"}}
   ],
@@ -120,6 +120,8 @@ RETURN SHAPE (one JSON object only):
   ],
   "notes": ""
 }}
+
+`rule` must be null or a JSON-encoded string containing the serialized EXPR array/scalar, not a nested JSON array.
 
 REQUIREMENTS:
 1. Compile `rule` for `{req.output_variable.name}` (entity `{req.output_variable.entity}`, type `{req.output_variable.type.value}`).

@@ -14,6 +14,7 @@ from uuid import UUID
 import httpx
 
 from contracts.schemas import (
+    ClauseType,
     CompilationPayload,
     DEFAULT_REASONING_EFFORT,
     MAX_OUTPUT_TOKENS,
@@ -27,7 +28,7 @@ logger = logging.getLogger("flipcheck.model_router")
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
-ANTHROPIC_VERSION = "2023-06-01"
+ANTHROPIC_VERSION = "2026-10-21"
 ONE_MILLION = Decimal("1000000")
 QUANT_6 = Decimal("0.000001")
 
@@ -299,6 +300,11 @@ def _decode_compilation_payload(raw_text: str) -> CompilationPayload:
             lines = lines[:-1]
         text = "\n".join(lines).strip()
     data = json.loads(text)
+    if isinstance(data, dict) and isinstance(data.get("clauses"), list):
+        clause_types = {item.value.casefold(): item.value for item in ClauseType}
+        for clause in data["clauses"]:
+            if isinstance(clause, dict) and isinstance(clause.get("type"), str):
+                clause["type"] = clause_types.get(clause["type"].casefold(), clause["type"])
     if isinstance(data, dict) and isinstance(data.get("rule"), str):
         rule_str = data["rule"].strip()
         if rule_str in {"true", "false", "null"} or rule_str.startswith(("[", "{", '"')):
@@ -489,7 +495,9 @@ class ModelRouter:
                 raise ValueError(f"Anthropic response stopped with stop_reason={stop_reason!r}")
             blocks = data.get("content") or []
             text_parts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
-            raw_text = "".join(text_parts)
+            if not text_parts:
+                raise ValueError("Anthropic response missing text content")
+            raw_text = text_parts[-1]
             in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._extract_usage_tokens("anthropic", data) or (0, 0, 0, 0, 0)
             return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok, cw_1h
 
