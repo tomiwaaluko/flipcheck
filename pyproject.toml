@@ -19,6 +19,8 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "pytest",
+    "pytest-asyncio",
+    "asyncpg",
 ]
 
 [tool.setuptools.packages.find]

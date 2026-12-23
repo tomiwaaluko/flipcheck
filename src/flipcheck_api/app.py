@@ -283,7 +283,7 @@ def create_app(
     async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
         return _error(exc.status_code, exc.code, exc.message, exc.details, headers=exc.headers)
 
-    cors_origins_raw = os.environ.get("CORS_ORIGINS", "").strip()
+    cors_origins_raw = (os.environ.get("CORS_ORIGINS") or os.environ.get("CORS_ALLOW_ORIGINS") or "").strip()
     if cors_origins_raw:
         origins = [o.strip() for o in cors_origins_raw.split(",") if o.strip()]
         app.add_middleware(
@@ -312,3 +312,6 @@ def create_app(
     app.include_router(system_router)
     app.include_router(runs_router)
     return app
+
+
+app = create_app()

@@ -408,3 +408,22 @@ async def test_max_queued_jobs_limit(db):
         ex_over = await client.post(f"/runs/{last_id}/execute", json={"approval_hash": last_h})
         assert ex_over.status_code == 429
         assert ex_over.json()["code"] == "MAX_QUEUED_JOBS_EXCEEDED"
+
+
+def test_lazy_core_adapter_forwards_fields_and_output_type():
+    from flipcheck_api.ports import LazyCoreAdapter, invoke_compile_expression, is_compile_error
+
+    core = LazyCoreAdapter()
+    req = RunCreateRequest.model_validate(make_run_request_dict())
+    # Valid rule succeeds with 3-arg compile_expression
+    invoke_compile_expression(core, RULE, req)
+
+    # Hallucinated variable not in input_fields is rejected via CompileError
+    with pytest.raises(Exception) as exc_info:
+        invoke_compile_expression(core, ["eq", ["var", "hallucinated_field"], 1], req)
+    assert is_compile_error(exc_info.value, core)
+
+    # Output type mismatch (returning float for bool output) is rejected
+    with pytest.raises(Exception) as exc_info_type:
+        invoke_compile_expression(core, ["add", 1.0, 2.0], req)
+    assert is_compile_error(exc_info_type.value, core)

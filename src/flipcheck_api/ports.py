@@ -70,10 +70,15 @@ class EngineVariablesPort(Protocol):
 class LazyCoreAdapter:
     """Default production adapter importing WP15's flipcheck_core lazily."""
 
-    def compile_expression(self, rule: Any) -> Any:
+    def compile_expression(
+        self,
+        rule: Any,
+        input_fields: Any = None,
+        output_type: Any = None,
+    ) -> Any:
         from flipcheck_core.expr import compile_expression as _compile_expression
 
-        return _compile_expression(rule)
+        return _compile_expression(rule, input_fields, output_type)
 
     def get_compile_error_type(self) -> type[Exception]:
         from flipcheck_core.expr import CompileError
@@ -172,16 +177,19 @@ class OptionalPresetAdapter:
 
 
 class DefaultEngineVariablesAdapter:
-    """Loads supported variables from flipcheck_engine or presets if available."""
+    """Loads supported variables from the warm flipcheck_engine runner."""
 
     def get_engine_variables(self) -> EngineVariablesResponse:
         try:
             from flipcheck_engine import runner as _runner
-
-            if hasattr(_runner, "get_engine_variables"):
-                return _runner.get_engine_variables()
         except ImportError:
-            pass
+            return EngineVariablesResponse(
+                engine_version=LIVE_ENGINE_VERSION,
+                output_variables=[],
+                input_fields=[],
+            )
+        if hasattr(_runner, "get_engine_variables"):
+            return _runner.get_engine_variables()
         return EngineVariablesResponse(
             engine_version=LIVE_ENGINE_VERSION,
             output_variables=[],

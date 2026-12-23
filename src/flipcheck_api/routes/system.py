@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 from fastapi import APIRouter, HTTPException, Request
@@ -51,7 +52,11 @@ async def health(request: Request) -> dict[str, str]:
 @router.get("/api/source", responses=_responses(200))
 async def get_source() -> SourceOfferResponse:
     git_sha = os.environ.get("GIT_SHA", "HEAD")
-    repo_base = os.environ.get("REPO_SOURCE_URL", "https://source.example/flipcheck").rstrip("/")
+    repo_base = (
+        os.environ.get("REPO_SOURCE_URL")
+        or os.environ.get("REPO_ARCHIVE_BASE_URL")
+        or "https://source.example/flipcheck"
+    ).rstrip("/")
     return SourceOfferResponse(
         license="AGPL-3.0-only",
         git_sha=git_sha,
@@ -72,4 +77,4 @@ async def list_presets(request: Request) -> list[PresetResponse]:
 @router.get("/engine/variables", responses=_responses(200))
 async def list_engine_variables(request: Request) -> EngineVariablesResponse:
     engine_variables = request.app.state.engine_variables
-    return engine_variables.get_engine_variables()
+    return await asyncio.to_thread(engine_variables.get_engine_variables)

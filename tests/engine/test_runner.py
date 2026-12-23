@@ -385,3 +385,106 @@ def test_live_policyengine_r12_boundary():
         HouseholdResult(household_id="r12-below", value=True, error=None),
         HouseholdResult(household_id="r12-above", value=False, error=None),
     ]
+
+
+def test_get_engine_variables_maps_metadata_and_wires_adapter(monkeypatch):
+    import datetime
+    import enum
+    import json
+
+    from contracts.schemas import RunCreateRequest, check_declared_fields
+    from flipcheck_api.ports import DefaultEngineVariablesAdapter
+    from flipcheck_engine.runner import get_engine_variables
+
+    class StateCode(enum.Enum):
+        MS = "MS"
+        NJ = "NJ"
+
+    class DummySim:
+        default_tax_benefit_system_instance = None
+
+    variables = {
+        "ms_ccpp_income_eligible": SimpleNamespace(
+            entity=SimpleNamespace(key="spm_unit"),
+            value_type=bool,
+            unit=None,
+            definition_period="month",
+            label="Eligible for Mississippi CCPP based on income",
+        ),
+        "ms_ccpp_countable_income": SimpleNamespace(
+            entity=SimpleNamespace(key="spm_unit"),
+            value_type=float,
+            unit="currency-USD",
+            definition_period="month",
+            label="Mississippi CCPP countable income",
+        ),
+        "employment_income": SimpleNamespace(
+            entity=SimpleNamespace(key="person"),
+            value_type=float,
+            unit="currency-USD",
+            definition_period="year",
+            label="employment income",
+        ),
+        "age": SimpleNamespace(
+            entity=SimpleNamespace(key="person"),
+            value_type=float,
+            unit=None,
+            definition_period="year",
+            label="age",
+        ),
+        "spm_unit_size": SimpleNamespace(
+            entity=SimpleNamespace(key="spm_unit"),
+            value_type=int,
+            unit=None,
+            definition_period="year",
+            label="SPM unit size",
+        ),
+        "state_code": SimpleNamespace(
+            entity=SimpleNamespace(key="household"),
+            value_type=StateCode,
+            possible_values=StateCode,
+            unit=None,
+            definition_period="year",
+            label="State code",
+        ),
+        "birth_date": SimpleNamespace(
+            entity=SimpleNamespace(key="person"),
+            value_type=datetime.date,
+            unit=None,
+            definition_period="eternity",
+            label="Birth date",
+        ),
+    }
+    _install_fake_policyengine(monkeypatch, DummySim, variables=variables)
+
+    resp = DefaultEngineVariablesAdapter().get_engine_variables()
+    assert resp.engine_version == LIVE_ENGINE_VERSION
+    assert get_engine_variables() is resp  # cached after warm
+
+    in_by_name = {f.name: f for f in resp.input_fields}
+    out_by_name = {v.name: v for v in resp.output_variables}
+
+    assert in_by_name["ms_ccpp_countable_income"].unit == "USD/month"
+    assert in_by_name["employment_income"].unit == "USD/year"
+    assert in_by_name["age"].unit == "years"
+    assert in_by_name["spm_unit_size"].unit == "count"
+    assert in_by_name["state_code"].type == "enum"
+    assert in_by_name["state_code"].unit == "none"
+    assert "birth_date" in in_by_name
+    assert "birth_date" not in out_by_name  # date is not an OutputVarType
+
+    r12_raw = json.loads((REPO_ROOT / "experiments" / "flipcheck-heldout" / "corpus" / "public" / "R12.json").read_text())
+    subset_fields = [f for f in r12_raw["input_fields"] if f["name"] in in_by_name]
+    req = RunCreateRequest.model_validate(
+        {
+            "case_id": "R12",
+            "rule_text": r12_raw["sources"][0]["text"],
+            "sources": r12_raw["sources"],
+            "output_variable": r12_raw["output_variable"],
+            "input_fields": subset_fields,
+            "jurisdiction": "MS",
+            "period": "2026-10",
+        }
+    )
+    check_declared_fields(req, resp)
+    runner._reset_for_tests()

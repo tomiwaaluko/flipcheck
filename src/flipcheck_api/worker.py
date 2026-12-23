@@ -50,7 +50,16 @@ from flipcheck_api.workflow import build_approval_target_from_rows
 
 logger = logging.getLogger("flipcheck.worker")
 
-DEFAULT_RSS_WATCHDOG_MB = 1400.0
+DEFAULT_RSS_WATCHDOG_MB = 1_400_000_000 / (1024 * 1024)
+
+
+def _resolve_rss_watchdog_mb(explicit: float | None) -> float:
+    if explicit is not None:
+        return explicit
+    raw = os.environ.get("FLIPCHECK_MAX_RSS_BYTES")
+    if raw:
+        return int(raw) / (1024 * 1024)
+    return DEFAULT_RSS_WATCHDOG_MB
 
 
 def _loads_if_str(value: Any) -> Any:
@@ -104,7 +113,7 @@ class EngineWorker:
         instance_id: str | None = None,
         chunk_timeout_seconds: float = float(ENGINE_CHUNK_TIMEOUT_SECONDS),
         poll_interval_seconds: float = 1.0,
-        rss_watchdog_mb: float = DEFAULT_RSS_WATCHDOG_MB,
+        rss_watchdog_mb: float | None = None,
         on_rss_exceeded: Callable[[float], Any] | None = None,
     ) -> None:
         self.db = db
@@ -115,7 +124,7 @@ class EngineWorker:
         self.instance_id = instance_id or f"worker-{uuid.uuid4().hex[:12]}"
         self.chunk_timeout_seconds = chunk_timeout_seconds
         self.poll_interval_seconds = poll_interval_seconds
-        self.rss_watchdog_mb = rss_watchdog_mb
+        self.rss_watchdog_mb = _resolve_rss_watchdog_mb(rss_watchdog_mb)
         self.on_rss_exceeded = on_rss_exceeded
 
         self._engine_thread_lock = threading.Lock()

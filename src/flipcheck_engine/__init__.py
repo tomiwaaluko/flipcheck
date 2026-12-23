@@ -15,6 +15,7 @@ from flipcheck_engine.runner import (
     HouseholdResult,
     check_rss_watchdog,
     evaluate_chunk,
+    get_engine_variables,
     get_rss_bytes,
     warm,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "build_situation",
     "check_rss_watchdog",
     "evaluate_chunk",
+    "get_engine_variables",
     "get_rss_bytes",
     "group_by_same_fields",
     "jsonable",

@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import datetime as _datetime
+import enum
 import gc
 import importlib.metadata
 import io
@@ -49,7 +51,11 @@ from contracts.schemas import (
     ENGINE_CHUNK_TIMEOUT_SECONDS,
     LIVE_ENGINE_VERSION,
     EngineJobRequest,
+    EngineVariablesResponse,
     HouseholdInputRow,
+    InputFieldSpec,
+    OutputVariableSpec,
+    OutputVarType,
     Scalar,
 )
 from flipcheck_engine.batching import (
@@ -72,6 +78,7 @@ _ENGINE_LOCK = threading.Lock()
 _SIMULATION_CLS: Any = None
 _WARM_SYSTEM: Any = None
 _VARIABLE_DEFINITIONS: dict[str, Any] = {}
+_ENGINE_VARIABLES_CACHE: EngineVariablesResponse | None = None
 _ENGINE_TAINTED = False
 
 
@@ -356,6 +363,131 @@ def _evaluate_subchunk_vectorized(
         gc.collect()
 
 
+def _map_variable_type(value_type: Any) -> str | None:
+    if value_type is bool:
+        return "bool"
+    if value_type is int:
+        return "int"
+    if value_type is float:
+        return "float"
+    if isinstance(value_type, type) and issubclass(value_type, enum.Enum):
+        return "enum"
+    if value_type is _datetime.date:
+        return "date"
+    if value_type is str:
+        return "string"
+    return None
+
+
+def _map_variable_unit(name: str, var_type: str, raw_unit: Any, definition_period: Any) -> str:
+    unit_text = str(raw_unit).strip() if raw_unit is not None else ""
+    period_text = str(definition_period or "").strip().lower()
+    if unit_text == "currency-USD":
+        if period_text == "month":
+            return "USD/month"
+        if period_text == "year":
+            return "USD/year"
+        if period_text == "eternity" or not period_text:
+            return "USD"
+        return f"USD/{period_text}"
+    if unit_text == "hour":
+        return "hours/week" if "week" in name else "hours"
+    if not unit_text or unit_text in {"None", "/1", "\x01"}:
+        if name == "age":
+            return "years"
+        if var_type == "int":
+            return "count"
+        if var_type == "float" and any(tok in name for tok in ("rate", "ratio", "fraction", "share")):
+            return "fraction"
+        return "none"
+    return unit_text[:64]
+
+
+def _build_engine_variables(variable_definitions: dict[str, Any]) -> EngineVariablesResponse:
+    """Build EngineVariablesResponse from warm PolicyEngine variable metadata."""
+
+    allowed_entities = {"person", "household", "spm_unit", "family", "tax_unit", "marital_unit"}
+    output_types = {"bool": OutputVarType.BOOL, "float": OutputVarType.FLOAT, "int": OutputVarType.INT, "enum": OutputVarType.ENUM}
+    output_variables: list[OutputVariableSpec] = []
+    input_fields: list[InputFieldSpec] = []
+
+    for name in sorted(variable_definitions):
+        if not name or len(name) > 128:
+            continue
+        variable = variable_definitions[name]
+        entity_obj = getattr(variable, "entity", None)
+        entity_key = str(getattr(entity_obj, "key", "") or "").strip().lower()
+        if entity_key not in allowed_entities:
+            continue
+        var_type = _map_variable_type(getattr(variable, "value_type", None))
+        if var_type is None:
+            continue
+
+        raw_def = getattr(variable, "label", None) or getattr(variable, "documentation", None) or name
+        definition = str(raw_def).replace("\x00", " ").strip() or name
+        possible_values = getattr(variable, "possible_values", None)
+        if var_type == "enum" and possible_values is not None:
+            try:
+                enum_names = [str(member.name) for member in possible_values]
+            except Exception:
+                enum_names = []
+            if 1 <= len(enum_names) <= 10 and "values:" not in definition.lower():
+                definition = f"{definition}; values: {', '.join(enum_names)}"
+        definition = definition[:1000]
+
+        unit = _map_variable_unit(
+            name,
+            var_type,
+            getattr(variable, "unit", None),
+            getattr(variable, "definition_period", None),
+        )
+
+        try:
+            input_fields.append(
+                InputFieldSpec(
+                    name=name,
+                    entity=entity_key,
+                    type=var_type,
+                    unit=unit,
+                    definition=definition,
+                )
+            )
+            if var_type in output_types:
+                output_variables.append(
+                    OutputVariableSpec(
+                        name=name,
+                        entity=entity_key,
+                        type=output_types[var_type],
+                        definition=definition,
+                    )
+                )
+        except Exception:
+            continue
+
+    return EngineVariablesResponse(
+        engine_version=LIVE_ENGINE_VERSION,
+        output_variables=output_variables,
+        input_fields=input_fields,
+    )
+
+
+def get_engine_variables() -> EngineVariablesResponse:
+    """Return supported output variables and input fields from the warm engine."""
+
+    global _ENGINE_VARIABLES_CACHE
+
+    if _ENGINE_VARIABLES_CACHE is not None:
+        return _ENGINE_VARIABLES_CACHE
+    if _ENGINE_TAINTED:
+        raise EngineTimeoutError("engine worker thread is tainted after an earlier timeout; restart required")
+    with _ENGINE_LOCK:
+        if _ENGINE_VARIABLES_CACHE is not None:
+            return _ENGINE_VARIABLES_CACHE
+        _, variable_definitions = _ensure_warm_locked()
+        _ENGINE_VARIABLES_CACHE = _build_engine_variables(variable_definitions)
+        return _ENGINE_VARIABLES_CACHE
+
+
 def warm(
     *,
     max_rss_bytes: int | None = None,
@@ -547,10 +679,11 @@ def evaluate_chunk(
 def _reset_for_tests() -> None:
     """Reset module-level warm state for isolated unit tests."""
 
-    global _SIMULATION_CLS, _WARM_SYSTEM, _VARIABLE_DEFINITIONS, _ENGINE_TAINTED
+    global _SIMULATION_CLS, _WARM_SYSTEM, _VARIABLE_DEFINITIONS, _ENGINE_VARIABLES_CACHE, _ENGINE_TAINTED
     if _ENGINE_LOCK.locked():
         raise RuntimeError("cannot reset engine state while lock is held")
     _SIMULATION_CLS = None
     _WARM_SYSTEM = None
     _VARIABLE_DEFINITIONS = {}
+    _ENGINE_VARIABLES_CACHE = None
     _ENGINE_TAINTED = False

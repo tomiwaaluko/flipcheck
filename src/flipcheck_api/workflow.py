@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
@@ -293,9 +294,9 @@ class WorkflowService:
 
         return unmapped, checker_valid, warnings[:100]
 
-    def _validate_run_target(self, request: RunCreateRequest) -> None:
+    async def _validate_run_target(self, request: RunCreateRequest) -> None:
         validate_citation_urls(request.sources, strict_https=self.strict_https_citations)
-        engine_vars = self.engine_variables.get_engine_variables()
+        engine_vars = await asyncio.to_thread(self.engine_variables.get_engine_variables)
         if engine_vars.output_variables or engine_vars.input_fields:
             try:
                 check_declared_fields(request, engine_vars)
@@ -309,7 +310,7 @@ class WorkflowService:
         idempotency_key: str,
         client_ip: str = "unknown",
     ) -> RunResponse:
-        self._validate_run_target(request)
+        await self._validate_run_target(request)
         req_hash = compute_request_hash(request)
 
         # Fast idempotency check
