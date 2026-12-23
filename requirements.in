@@ -1,0 +1,6 @@
+pydantic==2.12.5
+fastapi==0.135.1
+uvicorn
+psycopg[binary]
+httpx
+policyengine-us==2.239.23
