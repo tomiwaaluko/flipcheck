@@ -97,6 +97,30 @@ describe("a person is never left unable to approve (F1)", () => {
     expect(previewButton()).toBeEnabled();
   });
 
+  it("points to unmatched official text beside the approve button without repeating each sentence", () => {
+    renderPanel({
+      compilation: makeCompilation({
+        rule: ["le", ["var", "ms_ccpp_countable_income"], 4336.2],
+        open_questions: [],
+        unmapped_sentences: [
+          { index: 1, reason: "Not covered by a quoted clause" },
+          { index: 3, reason: "Table heading" },
+        ],
+        checker_warnings: [
+          "unmapped operative sentence 1: Be under the age of 13",
+          "unmapped operative sentence 3: Income limits",
+          "2 unmapped sentence(s) flagged for human review",
+        ],
+      }),
+    });
+    const warning = screen.getByRole("note", { name: "Warnings to read before approving" });
+    expect(warning).toHaveTextContent("2 parts of the official text are not matched to any clause of this rule.");
+    expect(warning).not.toHaveTextContent(/unmapped operative sentence/);
+    // Unmatched text is information, not something to acknowledge: approval is not held back.
+    expect(screen.queryByRole("checkbox", { name: /approve the rule with these parts left open/ })).not.toBeInTheDocument();
+    expect(previewButton()).toBeEnabled();
+  });
+
   it("still refuses approval while the automatic checks fail, and says why", () => {
     renderPanel({
       compilation: makeCompilation({
@@ -105,6 +129,7 @@ describe("a person is never left unable to approve (F1)", () => {
       }),
     });
     expect(screen.getByText("This rule cannot be approved yet")).toBeInTheDocument();
+    expect(screen.queryByRole("note", { name: "Warnings to read before approving" })).not.toBeInTheDocument();
     expect(screen.getByText("compile error: unknown field foo")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /approve the rule with these parts left open/ })).not.toBeInTheDocument();
     expect(previewButton()).toBeDisabled();

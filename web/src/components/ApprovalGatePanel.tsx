@@ -47,7 +47,8 @@ function isRestatedCheckerWarning(warning: string): boolean {
   return (
     /^\d+ undecided null branch/i.test(warning) ||
     /^\d+ open question\(s\) await/i.test(warning) ||
-    /^\d+ unmapped sentence/i.test(warning)
+    /^\d+ unmapped sentence/i.test(warning) ||
+    /^unmapped operative sentence/i.test(warning)
   );
 }
 
@@ -853,7 +854,8 @@ export function ApprovalGatePanel({
                   </div>
                 ) : null}
 
-                {compilation.checker_valid && (hasOpenItems || otherCheckerWarnings.length > 0) ? (
+                {compilation.checker_valid &&
+                (hasOpenItems || otherCheckerWarnings.length > 0 || compilation.unmapped_sentences.length > 0) ? (
                   <div
                     role="note"
                     aria-label="Warnings to read before approving"
@@ -881,6 +883,15 @@ export function ApprovalGatePanel({
                             {unresolvedQuestions.length === 1 ? "is" : "are"} still unanswered.
                           </strong>{" "}
                           The approval will record {unresolvedQuestions.length === 1 ? "it" : "them"} as unanswered.
+                        </li>
+                      ) : null}
+                      {compilation.unmapped_sentences.length > 0 ? (
+                        <li>
+                          {compilation.unmapped_sentences.length} part
+                          {compilation.unmapped_sentences.length === 1 ? "" : "s"} of the official text{" "}
+                          {compilation.unmapped_sentences.length === 1 ? "is" : "are"} not matched to any clause of
+                          this rule. {compilation.unmapped_sentences.length === 1 ? "It is" : "They are"} listed under
+                          “Parts of the official text not yet matched”.
                         </li>
                       ) : null}
                       {otherCheckerWarnings.map((w, idx) => (

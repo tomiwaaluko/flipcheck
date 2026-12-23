@@ -265,7 +265,11 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
       />
     );
 
-    expect(screen.queryByRole("note", { name: "Warnings to read before approving" })).not.toBeInTheDocument();
+    // Nothing is left open, so no acknowledgement is asked for; the unmatched sentence is still pointed out.
+    expect(screen.queryByRole("checkbox", { name: /approve the rule with these parts left open/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "Warnings to read before approving" })).toHaveTextContent(
+      "1 part of the official text is not matched to any clause of this rule."
+    );
     expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeEnabled();
   });
 
