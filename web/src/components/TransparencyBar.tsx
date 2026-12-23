@@ -5,17 +5,66 @@ import { Cpu, DollarSign, RefreshCw, ShieldCheck } from "lucide-react";
 import { DAILY_SPEND_CAP_USD, GLOBAL_SPEND_CAP_USD, MAX_OUTPUT_TOKENS, RUN_SPEND_CAP_USD } from "@/lib/config";
 import { friendlyRunStatus } from "@/lib/copy";
 import { formatUsd } from "@/lib/safety";
-import type { RunResponse, RunStepEvent } from "@/lib/types";
+import type { RunResponse, RunStepEvent, SourceOrigin } from "@/lib/types";
 
 interface TransparencyBarProps {
   run: RunResponse | null;
   steps: RunStepEvent[];
   onRerunLive?: () => void;
   rerunDisabled?: boolean;
+  /** Who wrote each saved revision, keyed by revision id, as recorded by the server. */
+  compilationOrigins?: Record<string, SourceOrigin>;
 }
 
-export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: TransparencyBarProps) {
+/**
+ * Says where this run's engine answers came from, using the server's own count of
+ * answers it reused from saved results. Returns null until the tests have started.
+ */
+export function describeEngineAnswerSource(steps: RunStepEvent[]): string | null {
+  const genStep = [...steps].reverse().find((s) => s.step_type === "GENERATE_BOUNDARIES");
+  if (!genStep) return null;
+  const total = Number(genStep.payload?.total_households ?? 0);
+  const reused = Math.min(total, Number(genStep.payload?.cached_hits ?? 0));
+  if (total <= 0) return null;
+  if (reused <= 0) return "engine answers computed live in this run";
+  if (reused >= total) return "every engine answer reused from saved results, none recomputed";
+  return `${reused} of ${total} engine answers reused from saved results, the rest computed live`;
+}
+
+export function TransparencyBar({
+  run,
+  steps,
+  onRerunLive,
+  rerunDisabled,
+  compilationOrigins = {},
+}: TransparencyBarProps) {
   const llmStep = [...steps].reverse().find((s) => s.step_type === "DRAFT_LLM");
+  const draftCompilationId =
+    typeof llmStep?.payload?.compilation_id === "string" ? llmStep.payload.compilation_id : null;
+  const draftOrigin = draftCompilationId ? compilationOrigins[draftCompilationId] ?? null : null;
+  const fromSavedWalkthrough = run?.data_origin === "RECORDED_TRACE";
+  const answerSource = describeEngineAnswerSource(steps);
+  const testsNotStarted = run?.status === "DRAFTING" || run?.status === "AWAITING_APPROVAL";
+  const testingText = answerSource ?? (testsNotStarted ? "tests not run yet" : null);
+  const draftText = fromSavedWalkthrough
+    ? draftOrigin === "HUMAN_REVISION"
+      ? "Saved walkthrough · rule written by a person"
+      : draftOrigin === "LLM_DRAFT"
+        ? "Saved walkthrough · saved model draft"
+        : "Saved walkthrough"
+    : llmStep?.model_id
+      ? "Drafted live by the model"
+      : "Live mode";
+  const modelText = llmStep?.model_id
+    ? llmStep.model_id
+    : fromSavedWalkthrough
+      ? draftOrigin === "HUMAN_REVISION"
+        ? "none — this rule was written by a person"
+        : draftOrigin === "LLM_DRAFT"
+          ? "none called now — saved model draft"
+          : "none called for this saved walkthrough"
+      : "not used yet";
+  const approved = Boolean(run?.approved_hash);
   const spendNum = run ? Number(run.total_cost_usd) : 0;
   const spendPct = Math.min(100, Math.round(((Number.isFinite(spendNum) ? spendNum : 0) / RUN_SPEND_CAP_USD) * 100));
 
@@ -41,10 +90,12 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
               <span
                 title={`Technical status: ${run.status}`}
                 className={`inline-flex items-center rounded border px-2 py-0.5 font-semibold ${
-                  statusTone[run.status] ?? "bg-slate-100 text-slate-800 border-slate-200"
+                  run.status === "AWAITING_APPROVAL" && approved
+                    ? "bg-emerald-100 text-emerald-900 border-emerald-200"
+                    : statusTone[run.status] ?? "bg-slate-100 text-slate-800 border-slate-200"
                 }`}
               >
-                {friendlyRunStatus(run.status)}
+                {friendlyRunStatus(run.status, approved)}
               </span>
               <span className="text-slate-600" title={`Check ID: ${run.id}`}>
                 Current check <span className="font-mono text-[11px] text-slate-500">{run.id.slice(0, 8)}</span>
@@ -52,14 +103,16 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
               <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
                 {run.jurisdiction} · {run.period}
               </span>
-              {run.data_origin === "RECORDED_TRACE" ? (
+              {fromSavedWalkthrough ? (
                 <span className="inline-flex items-center gap-1.5 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-medium text-sky-900">
-                  Saved walkthrough · testing still runs live
+                  {draftText}
+                  {testingText ? ` · ${testingText}` : ""}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-900">
-                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Live mode — drafted and tested live
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {draftText}
+                  {testingText ? ` · ${testingText}` : ""}
                 </span>
               )}
             </>
@@ -75,12 +128,10 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
             <Cpu className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
             <span>
               Model:{" "}
-              <strong className="font-mono text-slate-900">
-                {llmStep?.model_id ?? (run?.data_origin === "RECORDED_TRACE" ? "saved walkthrough" : "not used yet")}
-              </strong>
+              <strong className={llmStep?.model_id ? "font-mono text-slate-900" : "text-slate-900"}>{modelText}</strong>
               {llmStep?.provider ? <span className="text-slate-500"> ({llmStep.provider})</span> : null}
             </span>
-            {llmStep ? (
+            {llmStep?.model_id ? (
               <span className="text-slate-500">
                 · {llmStep.input_tokens} in / {llmStep.output_tokens} out (max {MAX_OUTPUT_TOKENS}) ·{" "}
                 {llmStep.latency_ms}ms

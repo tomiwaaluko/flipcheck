@@ -2,15 +2,17 @@
 
 import React from "react";
 import { Activity, AlertCircle, CheckCircle2, Clock, RefreshCw } from "lucide-react";
-import { friendlyStepStatus } from "@/lib/copy";
+import { describeDraftStep, friendlyStepStatus } from "@/lib/copy";
 import { formatUsd } from "@/lib/safety";
-import type { RunStepEvent, StepType } from "@/lib/types";
+import type { RunStepEvent, SourceOrigin, StepType } from "@/lib/types";
 
 interface TracePanelProps {
   steps: RunStepEvent[];
   sseState: "idle" | "connecting" | "connected" | "reconnecting" | "closed";
   lastEventId: number | null;
   onReconnect: () => void;
+  /** Who wrote each saved revision, keyed by revision id, as recorded by the server. */
+  compilationOrigins?: Record<string, SourceOrigin>;
 }
 
 const STEP_LABELS: Record<StepType, string> = {
@@ -29,17 +31,34 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
-function summarizePayload(step: RunStepEvent): string {
+function draftStepText(step: RunStepEvent, origins: Record<string, SourceOrigin>) {
+  const p = step.payload ?? {};
+  const compilationId = typeof p.compilation_id === "string" ? p.compilation_id : null;
+  return describeDraftStep({
+    clauseCount: Number(p.clause_count ?? 0),
+    abstain: Boolean(p.abstain),
+    fromSavedWalkthrough: Boolean(p.cached_preset),
+    modelId: step.model_id,
+    origin: compilationId ? origins[compilationId] ?? null : null,
+  });
+}
+
+function stepLabel(step: RunStepEvent, origins: Record<string, SourceOrigin>): string {
+  if (step.step_type === "DRAFT_LLM") return draftStepText(step, origins).label;
+  if (step.step_type === "APPROVAL_GATE" && step.payload?.action === "execute_queued") {
+    return "Put the tests in the queue";
+  }
+  return STEP_LABELS[step.step_type] ?? step.step_type;
+}
+
+function summarizePayload(step: RunStepEvent, origins: Record<string, SourceOrigin>): string {
   const p = step.payload ?? {};
   if (step.step_type === "INDEX_SENTENCES") {
     const count = Number(p.source_count ?? 0);
     return count > 0 ? `${plural(count, "official source")} indexed` : "Official text indexed";
   }
   if (step.step_type === "DRAFT_LLM") {
-    const count = Number(p.clause_count ?? 0);
-    const abstain = Boolean(p.abstain) ? "the model declined to draft" : "the model produced a draft";
-    const cached = p.cached_preset ? " · saved walkthrough data" : "";
-    return `${plural(count, "quoted clause")} drafted · ${abstain}${cached}`;
+    return draftStepText(step, origins).summary;
   }
   if (step.step_type === "CHECK_AST") {
     const valid = Boolean(p.checker_valid);
@@ -54,17 +73,21 @@ function summarizePayload(step: RunStepEvent): string {
   if (step.step_type === "APPROVAL_GATE") {
     if (p.action === "execute_queued") {
       return Boolean(p.include_seeded_historical)
-        ? "Testing queued with saved historical comparison"
-        : "Testing queued";
+        ? "Tests queued for the approved rule · will also compare with saved results from the older engine version"
+        : "Tests queued for the approved rule";
     }
     const hash = String(p.approval_hash ?? "");
     return hash ? `Approval fingerprint locked (${hash.slice(0, 12)}…)` : "Approval fingerprint locked";
   }
   if (step.step_type === "GENERATE_BOUNDARIES") {
-    const count = Number(p.households_count ?? 0);
-    const cached = Number(p.cached_hits ?? 0);
-    const reused = cached > 0 ? ` · ${plural(cached, "saved result")} reused` : "";
-    return `${plural(count, "cutoff test household")} created${reused}`;
+    const count = Number(p.total_households ?? p.households_count ?? 0);
+    const cached = Math.min(count, Number(p.cached_hits ?? 0));
+    const created = `${plural(count, "cutoff test household")} created`;
+    if (cached <= 0) return `${created} · the engine computes an answer for each one now`;
+    if (cached >= count) {
+      return `${created} · the engine already had a saved answer for every one, so none is recomputed`;
+    }
+    return `${created} · saved engine answers reused for ${cached}, the other ${count - cached} computed now`;
   }
   if (step.step_type === "ENGINE_CHUNK") {
     const evaluated = Number(p.evaluated ?? 0);
@@ -80,7 +103,7 @@ function summarizePayload(step: RunStepEvent): string {
   return "";
 }
 
-export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TracePanelProps) {
+export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilationOrigins = {} }: TracePanelProps) {
   const sseLabel =
     sseState === "connected"
       ? "connected"
@@ -101,7 +124,8 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
         <div>
           <h2 className="text-base font-semibold text-slate-900">2. Watch the check run</h2>
           <p className="text-xs text-slate-600">
-            Each step is saved as it happens, so progress can resume after a refresh, reconnect, or worker crash.
+            Each step is saved on the server as it happens. If you refresh or reopen this page, the check comes back
+            from where it was.
           </p>
         </div>
 
@@ -142,7 +166,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
           {steps.map((step) => {
             const isFailed = step.status === "FAILED";
             const isComplete = step.status === "COMPLETE";
-            const summary = summarizePayload(step);
+            const summary = summarizePayload(step, compilationOrigins);
             return (
               <li
                 key={step.step_index}
@@ -155,7 +179,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
                 }`}
               >
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {isFailed ? (
                       <AlertCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                     ) : isComplete ? (
@@ -167,7 +191,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
                       #{step.step_index}
                     </span>
                     <span className="font-semibold text-slate-900">
-                      {STEP_LABELS[step.step_type] ?? step.step_type}
+                      {stepLabel(step, compilationOrigins)}
                     </span>
                     <span
                       title={`Technical status: ${step.status}`}
