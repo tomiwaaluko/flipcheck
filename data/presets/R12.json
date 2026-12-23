@@ -1,0 +1,3004 @@
+{
+  "case_id": "R12",
+  "disclosure": "Known, already-fixed defect \u00b7 1 hand-written post-hoc approval \u00b7 not an accuracy result. The initial compilation is a real recorded held-out experiment model output, not a fresh API model call. The approved rule was written by the project analyst after seeing engine behavior and must be entered through the human revision/approval flow. Seeded policyengine-us 2.239.12 rows are real outputs produced in a pinned local Docker container for this exact deterministic boundary sweep; they are not accuracy evidence.",
+  "provenance": {
+    "approved_rule": {
+      "approval_text": "Household is not in a Chapter 3 priority population, so income above the limit means not eligible.",
+      "author": "project analyst hand-written post-hoc approval",
+      "mismatch_after_fix_count": 0,
+      "mismatch_before_fix_count": 39,
+      "note": "This approval is a post-hoc review artifact. It is not independent accuracy evidence and is not presented as a model output.",
+      "rule": [
+        "if",
+        [
+          "le",
+          [
+            "var",
+            "ms_ccpp_countable_income"
+          ],
+          [
+            "div",
+            [
+              "coalesce",
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  2
+                ],
+                52034.45,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  3
+                ],
+                64277.85,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  4
+                ],
+                76521.25,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  5
+                ],
+                88764.65,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  6
+                ],
+                101008.05,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  7
+                ],
+                103303.69,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  8
+                ],
+                105599.33,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  9
+                ],
+                107894.96,
+                null
+              ],
+              [
+                "if",
+                [
+                  "eq",
+                  [
+                    "var",
+                    "spm_unit_size"
+                  ],
+                  10
+                ],
+                110190.6,
+                null
+              ]
+            ],
+            12
+          ]
+        ],
+        true,
+        false
+      ],
+      "source_file": "experiments/flipcheck-heldout/analysis/approved_rule_check.json",
+      "written_after_seeing_engine_behavior": true
+    },
+    "historical_engine_results": {
+      "engine_version": "2.239.12",
+      "hand_typed": false,
+      "input_file": ".tmp/wp19-seed/R12_input.json",
+      "method": "executed with experiments/flipcheck-heldout/repair/engine_worker.py inside local Docker image zyx-wp19-engine:2.239.12 (python:3.12-slim plus pip install policyengine-us==2.239.12)",
+      "output_file": ".tmp/wp19-seed/R12_output.json",
+      "rejected_rows": 0,
+      "rows": 252
+    },
+    "known_defect": {
+      "buggy_version": "2.239.12",
+      "fixed_version": "2.239.23",
+      "kind": "defect",
+      "pull_request": "https://github.com/PolicyEngine/policyengine-us/pull/11539",
+      "pull_request_merged_at": "2026-12-20T13:14:18Z",
+      "source_file": "experiments/flipcheck-heldout/corpus/sealed/key.json",
+      "witness_buggy_output": false,
+      "witness_fixed_output": true,
+      "witness_inputs": {
+        "households": {
+          "home": {
+            "members": [
+              "parent",
+              "child1",
+              "child2",
+              "child3",
+              "child4"
+            ],
+            "state_code": {
+              "2026": "MS"
+            }
+          }
+        },
+        "people": {
+          "child1": {
+            "age": {
+              "2026": 4
+            },
+            "takes_up_early_head_start_if_eligible": {
+              "2026": true
+            },
+            "takes_up_medicaid_if_eligible": {
+              "2026": true
+            },
+            "takes_up_wic_if_eligible": {
+              "2026-10": true
+            }
+          },
+          "child2": {
+            "age": {
+              "2026": 7
+            },
+            "takes_up_early_head_start_if_eligible": {
+              "2026": true
+            },
+            "takes_up_medicaid_if_eligible": {
+              "2026": true
+            },
+            "takes_up_wic_if_eligible": {
+              "2026-10": true
+            }
+          },
+          "child3": {
+            "age": {
+              "2026": 10
+            },
+            "takes_up_early_head_start_if_eligible": {
+              "2026": true
+            },
+            "takes_up_medicaid_if_eligible": {
+              "2026": true
+            },
+            "takes_up_wic_if_eligible": {
+              "2026-10": true
+            }
+          },
+          "child4": {
+            "age": {
+              "2026": 15
+            },
+            "takes_up_early_head_start_if_eligible": {
+              "2026": true
+            },
+            "takes_up_medicaid_if_eligible": {
+              "2026": true
+            },
+            "takes_up_wic_if_eligible": {
+              "2026-10": true
+            }
+          },
+          "parent": {
+            "age": {
+              "2026": 30
+            },
+            "employment_income": {
+              "2026": 88764.65
+            },
+            "takes_up_early_head_start_if_eligible": {
+              "2026": true
+            },
+            "takes_up_medicaid_if_eligible": {
+              "2026": true
+            },
+            "takes_up_wic_if_eligible": {
+              "2026-10": true
+            }
+          }
+        },
+        "spm_units": {
+          "family": {
+            "members": [
+              "parent",
+              "child1",
+              "child2",
+              "child3",
+              "child4"
+            ]
+          }
+        },
+        "tax_units": {
+          "unit": {
+            "energy_efficient_central_air_conditioner_expenditures": {
+              "2026": 1.0
+            },
+            "energy_efficient_door_expenditures": {
+              "2026": 1.0
+            },
+            "energy_efficient_window_expenditures": {
+              "2026": 1.0
+            },
+            "heat_pump_expenditures": {
+              "2026": 1.0
+            },
+            "heat_pump_water_heater_expenditures": {
+              "2026": 1.0
+            },
+            "home_energy_audit_expenditures": {
+              "2026": 1.0
+            },
+            "members": [
+              "parent",
+              "child1",
+              "child2",
+              "child3",
+              "child4"
+            ],
+            "small_wind_energy_property_expenditures": {
+              "2026": 1.0
+            },
+            "solar_electric_property_expenditures": {
+              "2026": 1.0
+            },
+            "takes_up_aca_if_eligible": {
+              "2026": true
+            }
+          }
+        }
+      }
+    },
+    "preset_created_at": "2026-12-23T04:55:11Z",
+    "preset_created_by": "WP19 implementation agent",
+    "recorded_compilation": {
+      "arm": "F",
+      "checkpoint_file": "experiments/flipcheck-heldout/replay/checkpoints/arms/R12__F__1.json",
+      "experiment_run": 1,
+      "model": "gpt-6-2-sol-medium",
+      "note": "The checkpoint compilation payload is reused as data with its clauses, rule, unmapped sentences and notes intact. It was produced by the experiment pipeline, not by a live call from this API.",
+      "origin": "real recorded held-out experiment model output replayed without a new model call",
+      "source_origin": "LLM_DRAFT",
+      "top_level_checkpoint_abstained": true
+    }
+  },
+  "recorded_compilation": {
+    "abstain": false,
+    "abstain_reason": "",
+    "clauses": [
+      {
+        "fields": [],
+        "id": "C1",
+        "quote": "Rule 5.1 Eligibility Requirements To be eligible to participate in CCPP, a child typically must meet the following requirements to receive CCDF subsidy unless the child is a member of a household that falls within one of the priority populations as described in Chapter 3: 1.",
+        "type": "exception"
+      },
+      {
+        "fields": [
+          "ms_ccpp_countable_income",
+          "spm_unit_size"
+        ],
+        "id": "C2",
+        "quote": "Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C3",
+        "quote": "Family Size           SMI            (85% of SMI)",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C4",
+        "quote": "2           $61,217.00         $52,034.45",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C5",
+        "quote": "3           $75,621.00         $64,277.85",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C6",
+        "quote": "4           $90,025.00         $76,521.25",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C7",
+        "quote": "5          $104,429.00         $88,764.65",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C8",
+        "quote": "6          $118,833.00        $101,008.05",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C9",
+        "quote": "7          $121,533.75        $103,303.69",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C10",
+        "quote": "8          $124,234.50        $105,599.33",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C11",
+        "quote": "9          $126,935.25        $107,894.96",
+        "type": "threshold"
+      },
+      {
+        "fields": [
+          "spm_unit_size",
+          "ms_ccpp_countable_income"
+        ],
+        "id": "C12",
+        "quote": "10          $129,636.00        $110,190.60",
+        "type": "threshold"
+      }
+    ],
+    "notes": "Use the chart's published annual 85% of SMI maximums for the supplied period. Divide by 12 without rounding to compare with countable income in USD/month. Income at or below the listed maximum satisfies the standard income test. Above the maximum, return null because Chapter 3 and household priority status are not supplied. Unlisted family sizes also return null. The asset limit does not determine this scoped income output.",
+    "open_questions": [],
+    "rule": [
+      "if",
+      [
+        "le",
+        [
+          "var",
+          "ms_ccpp_countable_income"
+        ],
+        [
+          "div",
+          [
+            "coalesce",
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                2
+              ],
+              52034.45,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                3
+              ],
+              64277.85,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                4
+              ],
+              76521.25,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                5
+              ],
+              88764.65,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                6
+              ],
+              101008.05,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                7
+              ],
+              103303.69,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                8
+              ],
+              105599.33,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                9
+              ],
+              107894.96,
+              null
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "var",
+                  "spm_unit_size"
+                ],
+                10
+              ],
+              110190.6,
+              null
+            ]
+          ],
+          12
+        ]
+      ],
+      true,
+      null
+    ],
+    "unmapped_sentences": [
+      {
+        "index": 1,
+        "reason": "Age and special needs govern participation, not the scoped income output."
+      },
+      {
+        "index": 3,
+        "reason": "The chart is mapped in part: C3 through C12 identify the published 85% of SMI maximum for each listed family size. The low and high income ranges, 50% of SMI, federal poverty line, and TANF maximum do not set this income limit."
+      }
+    ]
+  },
+  "request": {
+    "case_id": "R12",
+    "input_fields": [
+      {
+        "definition": "Mississippi CCPP countable income",
+        "entity": "spm_unit",
+        "name": "ms_ccpp_countable_income",
+        "type": "float",
+        "unit": "USD/month"
+      },
+      {
+        "definition": "Qualified solar electric property expenditures",
+        "entity": "tax_unit",
+        "name": "solar_electric_property_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "age",
+        "entity": "person",
+        "name": "age",
+        "type": "float",
+        "unit": "years"
+      },
+      {
+        "definition": "Expenditures on heat pumps",
+        "entity": "tax_unit",
+        "name": "heat_pump_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "employment income",
+        "entity": "person",
+        "name": "employment_income",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Qualified small wind energy property expenditures",
+        "entity": "tax_unit",
+        "name": "small_wind_energy_property_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Expenditures on heat pump water heaters",
+        "entity": "tax_unit",
+        "name": "heat_pump_water_heater_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "State code",
+        "entity": "household",
+        "name": "state_code",
+        "type": "enum",
+        "unit": "none"
+      },
+      {
+        "definition": "Whether an eligible person takes up WIC",
+        "entity": "person",
+        "name": "takes_up_wic_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Energy efficient door expenditures",
+        "entity": "tax_unit",
+        "name": "energy_efficient_door_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Whether an eligible person takes up Medicaid",
+        "entity": "person",
+        "name": "takes_up_medicaid_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "SPM unit size",
+        "entity": "spm_unit",
+        "name": "spm_unit_size",
+        "type": "int",
+        "unit": "count"
+      },
+      {
+        "definition": "Expenditures on energy efficient central air conditioners",
+        "entity": "tax_unit",
+        "name": "energy_efficient_central_air_conditioner_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Whether an eligible person takes up Early Head Start",
+        "entity": "person",
+        "name": "takes_up_early_head_start_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Whether an eligible tax unit takes up ACA",
+        "entity": "tax_unit",
+        "name": "takes_up_aca_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Energy efficient window expenditures",
+        "entity": "tax_unit",
+        "name": "energy_efficient_window_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Expenditures on home energy audits",
+        "entity": "tax_unit",
+        "name": "home_energy_audit_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      }
+    ],
+    "jurisdiction": "MS",
+    "output_variable": {
+      "definition": "Eligible for Mississippi CCPP based on income",
+      "entity": "spm_unit",
+      "name": "ms_ccpp_income_eligible",
+      "type": "bool"
+    },
+    "period": "2026-10",
+    "rule_text": "Determine the scoped output ms_ccpp_income_eligible from the following excerpts. Use only the declared input fields and units; facts outside the excerpts are unknown rather than guessed.\n\n--- Mississippi CCPP Policy Manual, rule 5.1(2) ---\nRule 5.1 Eligibility Requirements To be eligible to participate in CCPP, a child typically must meet the following requirements to receive CCDF subsidy unless the child is a member of a household that falls within one of the priority populations as described in Chapter 3: 1. Be under the age of 13 (or under the age of 19 with special needs); and 2. Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size and whose assets do not exceed $1,000,000; and\n\n--- Mississippi MDHS, Federal Fiscal Year 2027 copayment chart, Income Eligilibility Limits ---\nIncome Eligilibility Limits\nMaximum\nIncome Limit        Eligibility  Eligibility                                          Annual TANF\nfor Eligibility   Income Range Income Range                              2027 Federal Maximum\nFamily Size           SMI            (85% of SMI)          Low          High                 50% of SMI      Poverty Line Income Limit\n2           $61,217.00         $52,034.45         $52,000.00        $52,999.00        $30,608.50        $21,640.00       $10,212.00\n3           $75,621.00         $64,277.85         $64,000.00        $64,999.00        $37,810.50        $27,320.00       $12,888.00\n4           $90,025.00         $76,521.25         $76,000.00        $76,999.00        $45,012.50        $33,000.00       $15,576.00\n5          $104,429.00         $88,764.65         $88,000.00        $88,999.00        $52,214.50        $38,680.00       $18,264.00\n6          $118,833.00        $101,008.05        $101,000.00        $101,999.00       $59,416.50        $44,360.00       $20,952.00\n7          $121,533.75        $103,303.69        $103,000.00        $103,999.00       $60,766.88        $50,040.00       $23,640.00\n8          $124,234.50        $105,599.33        $105,000.00        $105,999.00       $62,117.25        $55,720.00       $26,328.00\n9          $126,935.25        $107,894.96        $107,000.00        $107,999.00       $63,467.63        $61,400.00       $28,968.00\n10          $129,636.00        $110,190.60        $110,000.00        $110,999.00       $64,818.00        $67,080.00       $31,692.00",
+    "sources": [
+      {
+        "accessed": "2026-12-22",
+        "citation": "Mississippi CCPP Policy Manual, rule 5.1(2)",
+        "text": "Rule 5.1 Eligibility Requirements To be eligible to participate in CCPP, a child typically must meet the following requirements to receive CCDF subsidy unless the child is a member of a household that falls within one of the priority populations as described in Chapter 3: 1. Be under the age of 13 (or under the age of 19 with special needs); and 2. Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size and whose assets do not exceed $1,000,000; and",
+        "url": "https://www.mdhs.ms.gov/wp-content/uploads/2026/01/CCPP-Policy-Manual_Final_1142025.pdf"
+      },
+      {
+        "accessed": "2026-12-22",
+        "citation": "Mississippi MDHS, Federal Fiscal Year 2027 copayment chart, Income Eligilibility Limits",
+        "text": "Income Eligilibility Limits\nMaximum\nIncome Limit        Eligibility  Eligibility                                          Annual TANF\nfor Eligibility   Income Range Income Range                              2027 Federal Maximum\nFamily Size           SMI            (85% of SMI)          Low          High                 50% of SMI      Poverty Line Income Limit\n2           $61,217.00         $52,034.45         $52,000.00        $52,999.00        $30,608.50        $21,640.00       $10,212.00\n3           $75,621.00         $64,277.85         $64,000.00        $64,999.00        $37,810.50        $27,320.00       $12,888.00\n4           $90,025.00         $76,521.25         $76,000.00        $76,999.00        $45,012.50        $33,000.00       $15,576.00\n5          $104,429.00         $88,764.65         $88,000.00        $88,999.00        $52,214.50        $38,680.00       $18,264.00\n6          $118,833.00        $101,008.05        $101,000.00        $101,999.00       $59,416.50        $44,360.00       $20,952.00\n7          $121,533.75        $103,303.69        $103,000.00        $103,999.00       $60,766.88        $50,040.00       $23,640.00\n8          $124,234.50        $105,599.33        $105,000.00        $105,999.00       $62,117.25        $55,720.00       $26,328.00\n9          $126,935.25        $107,894.96        $107,000.00        $107,999.00       $63,467.63        $61,400.00       $28,968.00\n10          $129,636.00        $110,190.60        $110,000.00        $110,999.00       $64,818.00        $67,080.00       $31,692.00",
+        "url": "https://www.mdhs.ms.gov/wp-content/uploads/2026/10/2027-Copayment-Chart.pdf"
+      }
+    ],
+    "use_cached_preset": false
+  },
+  "schema_version": "flipcheck-preset/v1",
+  "seeded_historical_results": [
+    {
+      "household_fingerprint": "11c34f78b7a6637511df464f3a23d59d4f0481266eb974ab414a2c1c56c90ec1",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "450331ca9af98b8fb201be8816469390ba7670a18fe9dbc6523c430d7dba959f",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "e7897a818919a387175d35d5b1c49476d43810ba76465c2218cd3c9d8ce79b1e",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "9da879c1e97f021fa0e9ecaf9e25df3ee57e4a51fc0e3b081ff7165c3e00be9d",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "fa52287bfd9b2d278563a89976afbe273e823501527c01742bd81067ff4cc1a3",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "81c3d09ec00b75312d119566497085e5bf5a8d21e3d26978fb1e69d36e97a0dd",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f38bb7c031b2a11347e402c372635e4ff7dc48bd1e07be7bbce2846be0ea093c",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "af3474f010f107725db7c3efa6bddb057ccbbcaabc12b502d37be7e5c91735a3",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "40a53922af836a5f7b7cf1d68d928376d7a2d6898bf53e0179b13054a0ca7d06",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2e56cac5f6a32aead0286accb628277c1985862fa0832eec9a757daee768a898",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "616bfecf7b35b59374fa8352c257a63c7e726be6edbeca6fda85b2e1c9569ee5",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "85dacf015186e8c76cdf532397d8226c8abd57a497c24a86a8d244864edfafe9",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "82e8d9e0602e1a726ecc77c9476b2b7160e8a81bcc14b4fbf331e41c3c3e96a3",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "de78b4dd9d647563108968e67fd5b6df5db8ff19803970441a41dc1a7cba73ce",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "336aded4dd583bbdf838d685f82bc6ba16cf9395d2f4482782bb6b0b08c19bcb",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "acb146b2508db55f1b739010209ea816b2bfa06df3a02ef57d5596e1c676bd19",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "8691c65c9c9a279546f80938e247852fb8a520db6a0fe02bd5fe87f41982e2fd",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f31fb8920cf5e0f265e092d1a241b299e4823045c055404831ed35fff4948125",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a93fbffcf0a20256d009ac9b6d8d96edbefb5bd7b8697d707aebe6438b3b9aa0",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "b1167cccb20f7a894fcec24a2b9b031c724518c3dacaeda9341f623c919289a6",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "1b593edf0e2167fe38d4ae8e9517500bccdc0fe8124595fc6efa1b87fb679050",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a23d7b3623044a46ad75b9bc53b697e8d9b5110225c8252d523e2d9e1cddeebf",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "84eaa473ef78c92353e59d7f37178f84cbe91945703081d32374003cf1c24d07",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "3aa62e557166d2be411bc66a61cfcf606c98d628c2359e152079d63ff9929474",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7144518cf7f70adca07e2bf434ed02b75a30b91540dfa49dcc6a3910c45d6e3f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "6a89ce72880ab832afa47115eb61a70fc08cc7a8d7f38e3afd459785f70e27f8",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "10752d0f1699c7a1e8c00e31ee23fe22fd488237fb7d45d8ea7a1f29ced57d1a",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "03dd24d6f31d886b02f86e26a47832a314331e95b5ed8c02d40d46dacfa84db7",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "02329385bc288a969691a5671b2ac054059818acdd56f0f630a12a54ce78146f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "b4d80ffb97ae3a03324e570e439a7005f082f15ca45288c87d71f2bfb8cb55e9",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ffeffad6af007394201253b916d869d261ace33fcc4da4c46e3d291d46d4ac2f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2934cc6d84fcffcf4e8d98014e971783f308b2fa95ab9dc890783eb8f348ed39",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "8618a329ba4cf324a47040b5c0b76e02ffc33f6cdd5bb3e34a2b63fec7892eb9",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "8d425e9e3a6166af8d387b3647d04aacb24b883ea0302d09785464e0278c45f5",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7aedf1bdc0534d9661e6b55d5d05b415d061f4f236466bb597c54dc2ce397ed5",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7aed7cf843f3040a7a0e997dcd89b19ff29d5501cea7d551a1935a4687f859ab",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "befffd1739e35e928d938de3dc8302a698195aaebd69a66dfa269bbfeb651f78",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "9fa2a9e7561f9ce222a13acf334f26c728a1dbdcce5f9fc6002395c35da2471a",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "91c811509d2b01ab36fdbc75fc5b19660ff3cefac81a011d1046d8506fe9884c",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "18f2a209e98bbec1b2b82693662fbc952702e7f91ad06ff0c2d1616260ace703",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d60e5ec241d0bd9ad7e40d9166aef4dc53eb3abad624d786d86aca6ea1f5ebd3",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "303137c0162eb33e3cd6113d841b043c429f831d5bb26d5b093f19553ccbb26e",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "28e596b4205493936c97ec7ad451dc5585c8fba96d961f93e7a1ce796c2362a6",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "783b9c7a43717da8acede7ac86b3a296c7cd76fd1fd9ac5ef529c4820b356ae4",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a64376f42476d341100d9532098437c2043582003affd9a67761ccf280138e80",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "59a47b716dd98cd2c957436d4a80459e1430e6dd08bf2bfdd676582278494eb8",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a717778bc8f66f45d2ea41f33b1b2955ee49736f00f4fdf0034fac14f135732e",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "36890229a6c8d1aca28e04d34a11424c9f7270ace183177f268bb00b01a31cb0",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "e34c1c7a8de0a4efecb3b79027f863fd730d66ccae442e1b2c0b2bce6c9fbe8e",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7f23726d14cb129cbe0f65550e6b88b9a140feff736293feaaf668bc429a7c96",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "346f4dabb5685e5a630ffcf4d4e22ed6e5aa00d80a1f50048ec1130208261403",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "8fd607311982ffeb264223f2aa7cc717766661a4d9a3f178638b76255a4c4159",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a230d70bd2c897460238791dd2ee98be568cdbe6b4bcb4f0f77d75c31a6b972a",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "092f87a6f3c5067d017706fa8989210a7b870ec971f21196e59f48fced371fe0",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "cf3ffa712d7f7dae8509e9f9ee169b0f9ade7ff10f9d6e47fe8a162711fe5bc3",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "6942390706caee261ff576b7f780dfd21e4f5556537a72f36a786e63b2845075",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ada554ac5e9eb8d29908f4c1a339cc67bec43ce161ec8a0773d59efd69095270",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "7a1b68b09c251d996f85defd328c9f5a97243eea6efac4f5839c442016fc65d9",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d9c082c063684f6e39289f73f88f4ab0d018392830397a63d4627f80c0fc4fe9",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "69a3a77e4021ab5662b1ceb48c1ac80120ff7aee1c7729f7ae9a58e4053ec515",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "3b169722e5745bdfb7b402790ee428c32c750dbb1b187787fb8860b8709ab95f",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "c16ab09a691e0fabe9c8a977e93792111222e606e2d76c9dbbc3b83e5d8e9b96",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "b329de84be89fc0e017341b6c8955ceedf9025c0720d2e917601934c163e9f21",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "b1e946e88b0b07cee6cfc695f3a2f45fa99423b018bb3b92bcd80cc27c46b583",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "80834377aac5ebf8e8a1e73ea0cd4ed17af1a655f5a941250b135bb25acb7d15",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "5b4829449f8c5af6b984a92b1fca3195e3315f46576e3081730c9e79563e4ce6",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a355e111630ece151306359ba87468acdce2789512a48038054c2576b9fada5e",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "e5c89603c1d0959d0ba9185b21960d8b8dfa1496d7e17f020dc22efc865c504d",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "5ef0f29d1a8d82252c667de4013c82a16efb0435ab6c4615d1d9d76a62af7bfe",
+      "inputs": {
+        "ms_ccpp_countable_income": 0,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "68d329f64102e458fffeb816bcc424ec97780884984493200618f641453ec2fd",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "99dc1210786e691cb29de6c766895cda02072e8cf2dc9f81aec8966ae96a0a23",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "1a50f6d8ec353316b7180b3c33a9ff3b9abeb8f8993a2dba09d8f5e1dcdebebc",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "08d46f0dfb023f33bb39c9a30c7d111ce71494fde318408924967328aa2b3bbd",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "f8715bd775efc2687e746de82697e01d33df4361ea66688be97909d7b987e11e",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ad44fa81e71d727a7a5bd7ad7e33a004684b8f001874b84d15f96949f8008c5c",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "3df2da96e0ebda9e054589c4e62470dc500f62a9ba44d7162bf6c42ad2edbae5",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "46fa61bfd8f0e40763a99c05a73f985bac40485b16448713de22d94b07097ec5",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "ca2d16e725c382ead137d4305dd36c51504dc3760b1990a8dcfb4a856ded28e0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "6e816d240f828a1a2bc82151ca1ee41f8f9fbdf6e25b8143c0568e0c4eeb287e",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "5feb8d7cc783186ee535b73dc238c4d90d9a92ff4d06fa080ab76d8ac19cebad",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "32b18e1c702a0cb18f4b29aaaf472a7144f23298e886b9357ed961f9a955d306",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a277f6aa35dc3f5c4ab5e70b46cc32334a59f15640c32934763198165a03b0db",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "57903d0655d956cc261bdd62dfbb831664e125ae631e810d62418949b04f1b46",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a2bfccfcffa909c37946370ef114177b862a9e8b3f0b80a9d20b0c60a873c2fd",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "16bd36dc499bf99b411c37a7f371a9e0559aec2ccc76bd98ad4241f8918a5194",
+      "inputs": {
+        "ms_ccpp_countable_income": 4335.204166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "1b1c1ccdc30c1e0dbaf7a89a627b9d030e1b742675b2b8625652cf883659d717",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2ea1070550f5dc44e4e2b466433d1b59bf803720f51ced32cdfd3d7ef03539ad",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "5de65dd67317c1922feb990b4b210342cb6d71988960fbf83ec9ae107c37b42c",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "977206abe1df380333834649154b86d2d5a3438d82b03582bd4ee553d74ce993",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "56c5b40239cfe7ab71c19e547e8e4b679189a4eed7b0435f41ccc45b39531447",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "82eeb70ae8e8a87a2634f195d0062c571b6459cc97aeb44a16eed738bef7fbd0",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "d6ae8e2c46b1a96c8a59b86b06bf7c3e16a7ff015e47b9ed8a484f37ee52b5bc",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "e36f15d560a4465b6324da26347d579794ced431192996762d728da5ba1bdbe3",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2b2413e90ce196f9db5d5602e335bfd79402e0a9d7c653e594b59449e8eaca60",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "668a7f2d59efa3bb01b9bf5e43166c4e557c5ccea0d9a71f013eeece06c72607",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "d25002ebd3361919697151074491530f5536471c4f896d53ad1540e887a4f006",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "019ba75124034a1112e3dce18fe56001c5de0f62635263b10cc051230b63f564",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "119c2b1986d8c83446be2bc5e4b3fca64c0c3cf7b9b1f12705adfec8edb71950",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ef6286930ae8e3a844fc2f7fffec42da4451c8ec3d57bdfa129e6d3b34be619a",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2455875067f92ae61719bfa431e9c0027a7795b764cf56e38f617cdc63c284d0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f96fa717b17dee2f95f33004f11daa7fe6471ad8d434c474a0e0af9380133e04",
+      "inputs": {
+        "ms_ccpp_countable_income": 4336.204166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "addeb0d83d695149ca3ec50d55303cc367b59b4a33ecb03901dfaab29296ac4d",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2d68dc69d76311d7a53c8ad5b88ee26c2526cdfceb4127c1a69fba349bf365f5",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "d9a8c147c67ffa8b6ee19c68f5cdc1e5472bc6f3203c9a28361f254d639186a0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "53df3440763965d9da5ac8f028c5fe291f8f8626cbaf6f673acf8aab7bdd7d17",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "f47e031f53f450794795dd4ded41a7d2ab1a952028b18b3a391e05a82de46abd",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "05b120c5e445fa29738b19e7e8a7b10dfc60e4eb25829a4ffb320af0d9be1182",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "4c0c1f591aa19378bb98664a7184bf28a646fbbc368de7bfeb48db995b6be931",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d215832e4791394b0724e0c1531f338c3faaf87e6856777f79c5777c0e3d0f14",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "debe8eee1e7779825ed6d94616642f1ef5d3ddf7c351f858c45292ac16fad9ec",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "99f9a7610bc4c72b130fe63a21f5951388932dd1c9f45472430d6809cf234f67",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "bbd3894af875f494e81330de8b5e51ecdda271bd59b1abd5671f4d9e1141e7fe",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ec94c267af532702ddc2ae56254934cfaceeaf0b20177acde8118d8f5d85e2df",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "20ad54b44e3b3f818caaa2e3549a8cac6031b4f17c989e06b9837b925ad6c8b0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "0a453e79e1b27c547edb3fb99dd3a41c7a03d0e3321e329b0477f068b064bfb4",
+      "inputs": {
+        "ms_ccpp_countable_income": 4337.204166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "8b5b4f15ed01129e3906200b82f39c8ad1f5df616aabc41cf7f227e16d76dd06",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "19189a1f5a4628e7e78410c91657d5d91557ae3d6445a3516b76853f40cf3d70",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "8c5d856a3d5faccd09db8a8f279cd2d74cb4bc69c07d9b4bb84ed8f1cbe1970f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a7d20ec3c6852506d5c69d5bea2748076f0d1bdf540db449d76b91c9f85e1563",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "b27c6d0dcb68a2ff3a0499c29fa8184a60804dab4cdf9ee8b7ce91cea962b70d",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c86e29457b36328581bed12dd18d5bfb9cfa286206f53ca47024522f3c1cdcf1",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "41f057667da7f7845de15c299f4f5f1b99fa6b1445490864644359b757b18292",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "3dde3fdca629625d9d3d16b340daac6eabf91d86040ffc1717d29ce5b5c73bd2",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "d349ce00570012be4c62a6ddbd8256785ac82b7e2ef2440edbb3db46fe6c3b93",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ab0f1714c8ae962909ca5378af5cee8e06ff21d036d0ef9c4287a51647b3fd91",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "d598e0685d57102f477056aae6c3e3203306ea78e24e4eb950a05a19e2343178",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "afb1897f52f42d17d83a396d57b29b38c189114190119e6ab8ae219e54a6e351",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "4e8e96319f7ff927245ca84dc5882903135843b9b95c06e1e0ddf5ae2c695114",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2bed82c4db731b148e29807f2db79275a5432fc6f45c41d67510ec0bc3b79248",
+      "inputs": {
+        "ms_ccpp_countable_income": 5355.4875,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "f47f08ddc26ebe70bedd0194fe5ade4ba40ffdfee9a717ccdbb0f8765ba360ca",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "4a0c56c9aab179c5b20b30c837b728b80a7b0c16f2c95b84c0dcb880f4949422",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2e594ed05104f58880b78e8fb30a8e9adcea4b966e6e0fbea6991bcc5c978eb0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "838f6b32041e15662911c91c875666957c142f37d16a49b864410d440db523db",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a16e43bd8d15406a18ccd66d6a4a2affe83b4cc2461272c964eb08f2c414fd6c",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "60d14a0a36f2f21f5e497bca1b49e6c82a44f44ad15fab79578a996f2cc6271a",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "396b8432ccde9dd0da23af075163f6610e816d2e1de8e5fc7dd78da4e0632246",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "5ba3c16b8de275418606be77e3657b79660b2d61d4ba24656639f5b19b683efa",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "35d28bc45bd06785121898405862a14878813be65c96c05b8b0369e8f4a4d537",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7c78aef5aacdb52404afdf26f64f0bad160dbb37ae70251c5f5a24350aa562ee",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a71519853bce114d9fd6bf462214dd3904198b812cebca756367f1cdf51698fe",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "878fda5a5f1e782ebc9eef360d88a12a03d5c011348b46c0225c9d523d918ee1",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2890d1a0768e8429d3ddb7d46885b047d38beceeb594053411c709069dcd2b2a",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "90d7e5ff6b2695d89ee8087c15817e20e5b5910af9b985853bbcfde04b5bdeaa",
+      "inputs": {
+        "ms_ccpp_countable_income": 5356.4875,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "6c0c085cf194cd5e0b954090f0bf32ee3234370b566b75d970a127cf9c1783f4",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "9e32013b7fea4a9a2dafd4d685284cd25d694304f098bd85c127d7ea9e3fdf47",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "6e971abe5ca0d45dd8ba22d68489cfc3711f55840aec5c6ee2942026f10b772e",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "9a084c6bbdf8b756a97f6c19d5113db93b5e78be23b565d7ce59125a19bca152",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "cc3adc4687c71e58da4158d223476dc8137557f45397be83ea5a9c3c18f736a2",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d1e7d594f59dd2b86c7f31072d4d4e93044c935eb4bcc9b050c9799a55989ef0",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a3a2b5295dcc8098bd9d56582ed180d123fa71eef41dcdae8c6ee97eba7e40ac",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "20fe0b130ca24e83c9236ff75ba2d8ca1bbeb597949477ced718025062fd03c9",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "0700d18ec9b40388147ae63c27bb3e8067e0242702d11e2e236a415febcad64b",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "98d1f37d9cbbb9a360b79a5964e52861e3d04a2186811a7d3c7cfb7efb2cdd5e",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "0928e6d158241d3dcc843e2b32750550fd803b85f959f833eec0ac8743bbe495",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f58a6901e9c20b83424c0db23a25e4a924133bbca0c503f56710cc7e5b97989c",
+      "inputs": {
+        "ms_ccpp_countable_income": 5357.4875,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "fcd83cba2b0cdaf694e0d830c3b5acce5d550f14f8db39633e626a301dd58b43",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "8ab2f4931d2ca3184e025c38042cad958a282385ad8aca0457bf62ff5975fcf2",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "524df2e1a5817c01bd9afb2baa6e3cdcded49ab34a748148ada144e5034e8ecc",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "b38cd4865856627b5cbc38ba03a6a066c26aef07ef044782f87cfc40b9d75af6",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "bc273ab36639a647e938f741f63f28023c4493e85611f548a93b903cd5fa0ea1",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "95eb292c2ec9f14f170aa63c03bccee9071cf57f80770b4e1b5e3528d14d7591",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "41431f55ef1d23358bfaafce0a112ce7bc7f5b70c664fe6ee0f9f08d7358c18f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "10e1e5cf9c936c090550d9835722d293610d1a254c3199d1aa43f1a731953918",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "833a90055bb1e593a72417671563ff637d426ded02f50ebbf23da80458338312",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "15d0ebe5be3649ee1f9e82bc3f46e3b4b8fcbda6ea4dd8b2a4d78c67d19c15f8",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "fb566f2131a716a160291f3995460e1810b7bf58fce144f7345c94b30ddfc3fa",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "3aa4fada5ffd6ca25661f8f665b8ed1967125666c7a82820e15a43bd10b51f41",
+      "inputs": {
+        "ms_ccpp_countable_income": 6375.770833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "a844407f65d892a6b26d0de961c5d1cfa83acd06b672799954ab6c0bd6f5e881",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "62c1b9b9579d5dae46ec44a10e06125a56fba2d70e116436c51101dd74dfe95f",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "1aac73705b2190e7129f4d6bea741d9abe7dcb6db207934f6b768a009249718e",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f89106b4b0418404985f7eb43de5c5b25faef59cf9c187a70635968a7459b8ca",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "158083557fc17ca46e65637f30a5165d654b03793c3ec5b6bceef332d4c65e4b",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c149f3248d5376b05d5a4448cd9f3b7b0106461a5b63b0feb91054b7997837a8",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "f43e57a8cbccc9c99e0fe4bc78fd53497d2c90481f1843dfef349f20166bddb7",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c58d2731882dc672a49e5999426535486572345ac9b5dc80926d9374a29672d8",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "03c121c2ec083d5faf01ae5fc536584c611303113c35154656b196c14e6ffaad",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "7e6e07da08764e2e88af0175dbaaf8e0bfa6e216b13ac55c21e255d4e79f4f1a",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "75aa00ff935c2285996c3fd832d3ee9f4a0b1c1d20a8e2e633682e727186e73d",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ad9f70058cff22bdf9b12484d9c50cd38067d3b7ab9d5dbb7655d61f3b4bd040",
+      "inputs": {
+        "ms_ccpp_countable_income": 6376.770833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "568de8ca9f928b4a076b62ab20a4f61e9193f079cd4a618d4ed047d5fbed480e",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "9dfdb4561916c8150c3236564f43a94168af1cbf52a5cf779fa9a76d1a0ed489",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "04c2ab822ed1d5dca481d622a8f1f3b194fb790732365982f5309ce4241df38f",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "57f2ca635aceac4cb63de5c4623d27e847a4d5cdf7d3a3be5df5e3a0c07364c6",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "7e3ac62e07f3f1c4cc6a9cd6b935ffda5d69361b13f95ce7cbec93bd4d24751d",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "a4dd5628889eb4b1ea7faf59641bb227fe02e1338b36f78e7937aac7719d1d10",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "61a4c9340a2dd943b1f6e516ed023aa229ad0ae2d4c94d258d1d314bfe92a8b9",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d049b8dae390e909d1bba5ebc605cd730b3527e51b51e5c86f7dc9dba0b2dbf4",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "fa24e38e04964671b8c5bc0bfb01422a20834c0053398253a4949588da94fc1b",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "463af901fcd6c26b8220d7ec149cc85324f269e32656e18c528ef6a6ddc77d3b",
+      "inputs": {
+        "ms_ccpp_countable_income": 6377.770833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "9de52d0f2714b197ad27631e567b897901cf304860afd321200f7e176991eecb",
+      "inputs": {
+        "ms_ccpp_countable_income": 8992.246666666668,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "854a42f2451a49269304f62f20e1fc167b6014d8de190744c2c2710015d7c2ef",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "cc1691f0bffaec7113e1b6213de9c52e154e6ce6799b8c3a77302807e917d442",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "137cb67fa624f2811f7a02cf5a5480fa4adc93a5106ebef95852ea7a865d938e",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "2d4274e90d07f4e00eb75f38464c5871786894d7e23ef4ba886138341f06421a",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "e8502220fe3ff50d75f099277960f4f06dff8e876a75a4941b44e01ae5bfb116",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "cc8c649afe4b982f05f268edc5d782726b26db23f09c347f662e098adc5a6893",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "0bac11b2cf94dfff7ed38f5cf5dbcf08bb6940df9e7e5e50eea4a643d80acbb6",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "30372786ec8879e1a984c9ab428f3691d59d53a1dfc43d3c21b08dad24e8fbf8",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f4912dce79a4989ba204f53357997d661f26c5aadc994230eee41a8addb8cf96",
+      "inputs": {
+        "ms_ccpp_countable_income": 7396.054166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "59edb93ad5cf9e4b749bf50220d003fb7d8769346187fe633fa3f1f5bc40dd20",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "76f4e76f8293ae0828446fbff8fac57499ffef5cd433916d349138ae7f7045c0",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "fdee4ee36cd18202d58460ed8146a4ca496aae1d56e761dba136ea7b2fd49c5a",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "36c52d610498a28dcc09ef555773d383058ab68a2b4173c89943c5a88db5fe6d",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "86839050bb6a2ea4e8aa5b9cacde037c9aa1c1219a4c662474c3707bc35b4169",
+      "inputs": {
+        "ms_ccpp_countable_income": 9181.550000000001,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "436333db32e163634e371b4844fe72cfa265462ec10d354addb01fc04473b94f",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "96d06143230a132bd9f6a50a3bb535a8af60ccf554d5b27f1b957a3a2d8ad9e2",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2260fdc6ede2f8f36654587f5e0c36c67f8f98f140cae538c117902a12a5a598",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "ec7f1fff7643713da461b3378dc0d087135f5657fcb78382f0f662e6f8bf96cd",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d58881ee4b93fdbd408312c0f27c163b57683f7f82f0750878a5e2d3597bdc7d",
+      "inputs": {
+        "ms_ccpp_countable_income": 7397.054166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "23f13066181358ab5bdf08a438966c6315f04f8ba29bd849bc59423ac7133bfa",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "e347e2218a9132abf9da16589ddb695a28046b0e8f031c446db8ea92a9e98f10",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "7184d2ece57e286cad1b59ca4581f6d7a795e17d15adc4a4fc74f66db3daa13b",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2bf365b221e55fc5d65820faf81877a216bd22ddba5a0d5fbe48fe58583d3c4f",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "0aee7046a3f864139d563f63c057d239fcf70cc6c34d4d8ae1dadf5e075a65ce",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "21918e58e944ab93655e34b5f239a0240d4c7c14cc8d520bb63dd748d1f1dddb",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "c4a9461b63e7c62619fec9d356a23b898b35df01cb397958baec1c9d7a459f9d",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "234fb1a4c7c8863ed0283de80389e15ac9ff91b3b2f367d27325478339ab1526",
+      "inputs": {
+        "ms_ccpp_countable_income": 7398.054166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "24dfcd735e3e82814beb119c3861e007c17842dc672f70b108c9788e907f4ee5",
+      "inputs": {
+        "ms_ccpp_countable_income": 9182.550000000001,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "eb19ae13d1f391a75e82f35dc95c87d516d10b6e589fefd4c06334bcc67f0dc4",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "522d3ff0345e5f56dc0c1be2db95ad9c387917dcb9c6d07532ce9cf46fc72ea2",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 2,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "b1e02d86799eb03f98bc9ea36a092d32f5fdb840e7c39f02599213dc6ead8870",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "d14e032d14d7b4ffb33d9f40e1a1d888f0b68ed31e5be65b9b013b73c10a1d20",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 3,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "ef24ab7d2623e2d32289816b67397c0e07ae74bc09347790ac52717f51b21d17",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "7f36bcb5aa0c5d9fa9afb4ed64bb8f7e5b272144f89cea438479d8d2b929069a",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 4,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c8b6687204c2868a4e88f8345c6d54be4749a4699166ea742ff52cdf6bcc0c4b",
+      "inputs": {
+        "ms_ccpp_countable_income": 8416.3375,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "f9cc176c00186b0f77376057649e9c5f777130609d3b3ea1b19656332e84b8f9",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 5,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "686947f04e3bfa00408bd9c34f3b50545f6a427860ccf17f14737f83739c963a",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "88749a5e60aae704f3ab6f1d1dd0f9508dcc526fb299be80cd5e1bbe07073899",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 6,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "2e166fdbf808bb5dfead652023da56b290deb3a9de6e8a75c0b77257affc937d",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "12b7c15635e3939c21b3a49280623b0cd56bb5bc861cdaf8bf84acebf26a0d25",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 7,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "541d589473c3621c3346c619010755fe85e6c45543b14efb0c4ffaa4ffd2506a",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "eb40cbd002307d6749561c14183688b5b13e5766e9513b3dd6f478b9eba9e502",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "23d984d9ba0670d35312e72bd10f4e237dd32655afc0c319848a0583af9ccb27",
+      "inputs": {
+        "ms_ccpp_countable_income": 8417.3375,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "30ec2e52ea732ad73d3f8fdedf0a1a5277c00d0ff2842c0c87c3e1bc90fed499",
+      "inputs": {
+        "ms_ccpp_countable_income": 9183.550000000001,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "38beab09823def2f621be29724d10df7270788840652d6d8a0c9424360f05868",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f127e70384a142f1878a470fab037ea7deb9652de35da45206e88de960c2b4cf",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "e9b50a210793255d51fe5fa844e758cb39f7b6da300ec77d6fbe9d63f3e9bf80",
+      "inputs": {
+        "ms_ccpp_countable_income": 8418.3375,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "0c78a9d4065136f14b75a7e67a1ad5b4ce3f021aec1fdf80bd38d8137eb6247e",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "45eb8c8c1bba93267122ff53a51f9c085d8e7e6043b7e93f78fe0cc3c6e6fb29",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "aa0c47d5ba81071c3ba868cc137690da1295ced81b0db2de91d4ebc8255b0446",
+      "inputs": {
+        "ms_ccpp_countable_income": 8607.640833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "363b62caf3d36e86ca5567293ca26e2ad2783c5f1dd0d696a52523ffda39a8b5",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 8,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c377a7d806fd21aaf508bd73239be4883d9b1b30d433638642429e4b422b35b3",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "8a657e7b6cc3ed0f0361ee82ff9947c261082a076789b7915aaf5f796276a48c",
+      "inputs": {
+        "ms_ccpp_countable_income": 8608.640833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "5c6022ba574695ad8ca742c55db08338fa8b27f20f35662b531a253c3366bcb1",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "269712b63cb6ed22d7262254afb572c3e7d1b239d5cbdfd60c76d9ba726060bb",
+      "inputs": {
+        "ms_ccpp_countable_income": 8609.640833333333,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": true
+    },
+    {
+      "household_fingerprint": "b1b8d8d15663f0373276844e269f0da0be69960afd4867e13f2338da36ceb282",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "c5b647b3d15335ecb462d6b01a44490ccc9aee77ee7f9806011984a5362780b0",
+      "inputs": {
+        "ms_ccpp_countable_income": 8798.944166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "0d3d68c7c9e2155fb77afcbde44e0440d9cc659e11d5ad0d3a288f5efac1ad33",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 9,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "743fa60637a16db7238ad505059e2df36efe1f3301f7e5a8c76dc6c435907f52",
+      "inputs": {
+        "ms_ccpp_countable_income": 8799.944166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "f5e83e8974c6d7294235d599be7dbd3f74bc1fea6e50973a9222ac42a95c8c15",
+      "inputs": {
+        "ms_ccpp_countable_income": 8800.944166666666,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "29e0cf4cb4eba427e9f6e5db0a7008ce18e9e0f876ba5c55b7237652bbf82827",
+      "inputs": {
+        "ms_ccpp_countable_income": 8990.246666666668,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    },
+    {
+      "household_fingerprint": "79dfa6ff842d569b8cc6bb0648ea6b1ea00d37c9601bef8f316f230c3b5c82ad",
+      "inputs": {
+        "ms_ccpp_countable_income": 8991.246666666668,
+        "spm_unit_size": 10,
+        "state_code": "MS"
+      },
+      "output": false
+    }
+  ],
+  "suggested_context_defaults": {
+    "state_code": "MS"
+  },
+  "title": "Mississippi CCPP income test (known fixed defect)"
+}

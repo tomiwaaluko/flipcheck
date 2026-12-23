@@ -1,0 +1,562 @@
+{
+  "case_id": "R05",
+  "disclosure": "Known, already-fixed defect \u00b7 1 hand-written post-hoc approval \u00b7 not an accuracy result. The initial compilation is a real recorded held-out experiment model output, not a fresh API model call. The approved rule was written by the project analyst after seeing engine behavior and must be entered through the human revision/approval flow. Seeded policyengine-us 2.239.12 rows are real outputs produced in a pinned local Docker container for this exact deterministic boundary sweep; they are not accuracy evidence.",
+  "provenance": {
+    "approved_rule": {
+      "approval_text": "Filer meets the threshold, was a full-year resident and does better with the credit: 25 if married filing separately, otherwise 50.",
+      "author": "project analyst hand-written post-hoc approval",
+      "mismatch_after_fix_count": 0,
+      "mismatch_before_fix_count": 1,
+      "note": "This approval is a post-hoc review artifact. It is not independent accuracy evidence and is not presented as a model output.",
+      "rule": [
+        "if",
+        [
+          "or",
+          [
+            "not",
+            [
+              "var",
+              "nj_property_tax_credit_eligible"
+            ]
+          ],
+          [
+            "var",
+            "nj_taking_property_tax_deduction"
+          ]
+        ],
+        0.0,
+        [
+          "if",
+          [
+            "eq",
+            [
+              "var",
+              "filing_status"
+            ],
+            "SEPARATE"
+          ],
+          25.0,
+          50.0
+        ]
+      ],
+      "source_file": "experiments/flipcheck-heldout/analysis/approved_rule_check.json",
+      "written_after_seeing_engine_behavior": true
+    },
+    "historical_engine_results": {
+      "engine_version": "2.239.12",
+      "hand_typed": false,
+      "input_file": ".tmp/wp19-seed/R05_input.json",
+      "method": "executed with experiments/flipcheck-heldout/repair/engine_worker.py inside local Docker image zyx-wp19-engine:2.239.12 (python:3.12-slim plus pip install policyengine-us==2.239.12)",
+      "output_file": ".tmp/wp19-seed/R05_output.json",
+      "rejected_rows": 0,
+      "rows": 20
+    },
+    "known_defect": {
+      "buggy_version": "2.239.12",
+      "fixed_version": "2.239.23",
+      "kind": "defect",
+      "pull_request": "https://github.com/PolicyEngine/policyengine-us/pull/10654",
+      "pull_request_merged_at": "2026-12-20T16:06:49Z",
+      "source_file": "experiments/flipcheck-heldout/corpus/sealed/key.json",
+      "witness_buggy_output": 50.0,
+      "witness_fixed_output": 25.0,
+      "witness_inputs": {
+        "cohabitating_spouses": false,
+        "electric_heat_pump_clothes_dryer_expenditures": {
+          "2023": 1.0
+        },
+        "energy_efficient_central_air_conditioner_expenditures": {
+          "2023": 1.0
+        },
+        "energy_efficient_insulation_expenditures": {
+          "2023": 1.0
+        },
+        "energy_efficient_window_expenditures": {
+          "2023": 1.0
+        },
+        "filing_status": "SEPARATE",
+        "heat_pump_water_heater_expenditures": {
+          "2023": 1.0
+        },
+        "home_energy_audit_expenditures": {
+          "2023": 1.0
+        },
+        "is_veteran": {
+          "2023": true
+        },
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "solar_water_heating_property_expenditures": {
+          "2023": 1.0
+        },
+        "state_code": "NJ",
+        "takes_up_early_head_start_if_eligible": {
+          "2023": true
+        },
+        "takes_up_medicaid_if_eligible": {
+          "2023": true
+        },
+        "takes_up_snap_if_eligible": {
+          "2023": true
+        },
+        "takes_up_wic_if_eligible": {
+          "2023-01": true
+        }
+      }
+    },
+    "preset_created_at": "2026-12-23T04:55:11Z",
+    "preset_created_by": "WP19 implementation agent",
+    "recorded_compilation": {
+      "arm": "F",
+      "checkpoint_file": "experiments/flipcheck-heldout/replay/checkpoints/arms/R05__F__1.json",
+      "experiment_run": 1,
+      "model": "gpt-6-2-sol-medium",
+      "note": "The checkpoint compilation payload is reused as data with its clauses, rule, unmapped sentences and notes intact. It was produced by the experiment pipeline, not by a live call from this API.",
+      "origin": "real recorded held-out experiment model output replayed without a new model call",
+      "source_origin": "LLM_DRAFT",
+      "top_level_checkpoint_abstained": true
+    }
+  },
+  "recorded_compilation": {
+    "abstain": false,
+    "abstain_reason": "",
+    "clauses": [
+      {
+        "fields": [],
+        "id": "C1",
+        "quote": "commencing with the\ntaxpayer's taxable year beginning on or after January 1, 1996:",
+        "type": "effective_date"
+      },
+      {
+        "fields": [
+          "nj_property_tax_credit_eligible",
+          "nj_taking_property_tax_deduction"
+        ],
+        "id": "C2",
+        "quote": "(a) a taxpayer; or\n(b) a resident of this State who is 65 years of age or older at the close of the taxable year or\nwho is allowed to claim a personal deduction as a blind or disabled taxpayer pursuant to\nsubsection b. of N.J.S.54A:3-1 but who, pursuant to N.J.S.54A:2-4, is not subject to tax; and,\nwho paid property taxes or rent constituting property taxes on a homestead during the\ncalendar year may elect to take a credit instead of the deduction provided pursuant to section\n3, 4, or 5 in the amount of $50, subject to the provisions of paragraph (2) of this subsection.",
+        "type": "condition"
+      },
+      {
+        "fields": [
+          "filing_status"
+        ],
+        "id": "C3",
+        "quote": "A husband and wife who elect to file separate income tax returns pursuant to the \"New\nJersey Gross Income Tax Act,\" N.J.S.54A:1-1 et seq., shall each be entitled to one-half of the\ncredit allowed pursuant to subsection a. of this section.",
+        "type": "calculation"
+      },
+      {
+        "fields": [
+          "nj_property_tax_credit_eligible",
+          "filing_status"
+        ],
+        "id": "C4",
+        "quote": "If you met the eligibility requirements on page 25 and you receive a greater benefit from the Property Tax Credit, enter $50 ($25 if married, filing separately).",
+        "type": "cross_reference"
+      },
+      {
+        "fields": [
+          "nj_taking_property_tax_deduction"
+        ],
+        "id": "C5",
+        "quote": "Do not claim a credit if you claimed the Property Tax Deduction on line 41 or your income is under the filing threshold.",
+        "type": "exclusion"
+      },
+      {
+        "fields": [],
+        "id": "C6",
+        "quote": "Part-Year Residents. Prorate the amount of any Property Tax Credit on this line based on the number of months you occupied your qualified New Jersey residence.",
+        "type": "calculation"
+      }
+    ],
+    "notes": "The eligibility flag is used directly; the missing page 25 requirements and statutory cross-references are not reconstructed. Ineligibility or taking the deduction independently establishes a zero credit. Otherwise, the supplied fields cannot establish the filing-threshold or greater-benefit conditions or resolve part-year proration. Filing status distinguishes the stated base amounts but does not resolve those unknowns.",
+    "open_questions": [],
+    "rule": [
+      "if",
+      [
+        "or",
+        [
+          "not",
+          [
+            "var",
+            "nj_property_tax_credit_eligible"
+          ]
+        ],
+        [
+          "var",
+          "nj_taking_property_tax_deduction"
+        ]
+      ],
+      0,
+      null
+    ],
+    "unmapped_sentences": [
+      {
+        "index": 0,
+        "reason": "Section heading; it does not independently determine the credit amount."
+      },
+      {
+        "index": 1,
+        "reason": "Section and subsection labels only."
+      },
+      {
+        "index": 3,
+        "reason": "The transitional amounts apply only to taxable years beginning in 1996 or 1997, not the fixed 2023 period."
+      }
+    ]
+  },
+  "request": {
+    "case_id": "R05",
+    "input_fields": [
+      {
+        "definition": "Energy efficient insulation expenditures",
+        "entity": "tax_unit",
+        "name": "energy_efficient_insulation_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Whether an eligible SPM unit takes up SNAP",
+        "entity": "spm_unit",
+        "name": "takes_up_snap_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Expenditures on home energy audits",
+        "entity": "tax_unit",
+        "name": "home_energy_audit_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "New Jersey property tax credit eligibility",
+        "entity": "tax_unit",
+        "name": "nj_property_tax_credit_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Whether an eligible person takes up Early Head Start",
+        "entity": "person",
+        "name": "takes_up_early_head_start_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Household taking New Jersey property tax deduction",
+        "entity": "tax_unit",
+        "name": "nj_taking_property_tax_deduction",
+        "type": "bool",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Is veteran",
+        "entity": "person",
+        "name": "is_veteran",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Whether an eligible person takes up Medicaid",
+        "entity": "person",
+        "name": "takes_up_medicaid_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Qualified solar water heating property expenditures",
+        "entity": "tax_unit",
+        "name": "solar_water_heating_property_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Expenditures on electric heat pump clother dryers",
+        "entity": "tax_unit",
+        "name": "electric_heat_pump_clothes_dryer_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Expenditures on energy efficient central air conditioners",
+        "entity": "tax_unit",
+        "name": "energy_efficient_central_air_conditioner_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Expenditures on heat pump water heaters",
+        "entity": "tax_unit",
+        "name": "heat_pump_water_heater_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "Whether an eligible person takes up WIC",
+        "entity": "person",
+        "name": "takes_up_wic_if_eligible",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Cohabitating spouses",
+        "entity": "tax_unit",
+        "name": "cohabitating_spouses",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "Energy efficient window expenditures",
+        "entity": "tax_unit",
+        "name": "energy_efficient_window_expenditures",
+        "type": "float",
+        "unit": "USD/year"
+      },
+      {
+        "definition": "State code",
+        "entity": "household",
+        "name": "state_code",
+        "type": "enum",
+        "unit": "none"
+      },
+      {
+        "definition": "Filing status for the tax unit; values: SINGLE, JOINT, SEPARATE, HEAD_OF_HOUSEHOLD, SURVIVING_SPOUSE",
+        "entity": "tax_unit",
+        "name": "filing_status",
+        "type": "enum",
+        "unit": "none"
+      }
+    ],
+    "jurisdiction": "NJ",
+    "output_variable": {
+      "definition": "New Jersey property tax credit (USD/year)",
+      "entity": "tax_unit",
+      "name": "nj_property_tax_credit",
+      "type": "float"
+    },
+    "period": "2023",
+    "rule_text": "Determine the scoped output nj_property_tax_credit from the following excerpts. Use only the declared input fields and units; facts outside the excerpts are unknown rather than guessed.\n\n--- New Jersey P.L. 1996, c. 60, section 6(a)\u2013(b) ---\nC.54A:3A-20 Credit instead of deduction; limitations; annual application.\n6. a. (1) Notwithstanding any provision of this act to the contrary, commencing with the\ntaxpayer's taxable year beginning on or after January 1, 1996:\n(a) a taxpayer; or\n(b) a resident of this State who is 65 years of age or older at the close of the taxable year or\nwho is allowed to claim a personal deduction as a blind or disabled taxpayer pursuant to\nsubsection b. of N.J.S.54A:3-1 but who, pursuant to N.J.S.54A:2-4, is not subject to tax; and,\nwho paid property taxes or rent constituting property taxes on a homestead during the\ncalendar year may elect to take a credit instead of the deduction provided pursuant to section\n3, 4, or 5 in the amount of $50, subject to the provisions of paragraph (2) of this subsection.\n(2) Notwithstanding the provisions of paragraph (1) of this subsection, the amount of tax\nliability reduction or credit allowed for the taxpayer's taxable year beginning during 1996 shall\nbe $25 and the amount of tax liability reduction or credit allowed for the taxpayer's taxable year\nbeginning during 1997 shall be $37.50.\nb. A husband and wife who elect to file separate income tax returns pursuant to the \"New\nJersey Gross Income Tax Act,\" N.J.S.54A:1-1 et seq., shall each be entitled to one-half of the\ncredit allowed pursuant to subsection a. of this section.\n\n--- New Jersey 2023 NJ-1040 Instructions, line 56, Property Tax Credit ---\nLine 56 \u2013 Property Tax Credit If you met the eligibility requirements on page 25 and you receive a greater benefit from the Property Tax Credit, enter $50 ($25 if married, filing separately). Do not claim a credit if you claimed the Property Tax Deduction on line 41 or your income is under the filing threshold. Part-Year Residents. Prorate the amount of any Property Tax Credit on this line based on the number of months you occupied your qualified New Jersey residence.",
+    "sources": [
+      {
+        "accessed": "2026-12-22",
+        "citation": "New Jersey P.L. 1996, c. 60, section 6(a)\u2013(b)",
+        "text": "C.54A:3A-20 Credit instead of deduction; limitations; annual application.\n6. a. (1) Notwithstanding any provision of this act to the contrary, commencing with the\ntaxpayer's taxable year beginning on or after January 1, 1996:\n(a) a taxpayer; or\n(b) a resident of this State who is 65 years of age or older at the close of the taxable year or\nwho is allowed to claim a personal deduction as a blind or disabled taxpayer pursuant to\nsubsection b. of N.J.S.54A:3-1 but who, pursuant to N.J.S.54A:2-4, is not subject to tax; and,\nwho paid property taxes or rent constituting property taxes on a homestead during the\ncalendar year may elect to take a credit instead of the deduction provided pursuant to section\n3, 4, or 5 in the amount of $50, subject to the provisions of paragraph (2) of this subsection.\n(2) Notwithstanding the provisions of paragraph (1) of this subsection, the amount of tax\nliability reduction or credit allowed for the taxpayer's taxable year beginning during 1996 shall\nbe $25 and the amount of tax liability reduction or credit allowed for the taxpayer's taxable year\nbeginning during 1997 shall be $37.50.\nb. A husband and wife who elect to file separate income tax returns pursuant to the \"New\nJersey Gross Income Tax Act,\" N.J.S.54A:1-1 et seq., shall each be entitled to one-half of the\ncredit allowed pursuant to subsection a. of this section.",
+        "url": "https://pub.njleg.gov/bills/9697/PL96/60_.PDF#page=4"
+      },
+      {
+        "accessed": "2026-12-22",
+        "citation": "New Jersey 2023 NJ-1040 Instructions, line 56, Property Tax Credit",
+        "text": "Line 56 \u2013 Property Tax Credit If you met the eligibility requirements on page 25 and you receive a greater benefit from the Property Tax Credit, enter $50 ($25 if married, filing separately). Do not claim a credit if you claimed the Property Tax Deduction on line 41 or your income is under the filing threshold. Part-Year Residents. Prorate the amount of any Property Tax Credit on this line based on the number of months you occupied your qualified New Jersey residence.",
+        "url": "https://www.nj.gov/treasury/taxation/pdf/other_forms/tgi-ee/2023/1040i.pdf"
+      }
+    ],
+    "use_cached_preset": false
+  },
+  "schema_version": "flipcheck-preset/v1",
+  "seeded_historical_results": [
+    {
+      "household_fingerprint": "4d82fa8fb52aa7deacb93e8cc44c1311a1e5906c964a0888616df8c156a234f2",
+      "inputs": {
+        "filing_status": "JOINT",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 50
+    },
+    {
+      "household_fingerprint": "43a8f438b4810f31a37759ff46c6a6f2b65ca4da4f1afa53bb3c77a9343eb4c4",
+      "inputs": {
+        "filing_status": "SEPARATE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 50
+    },
+    {
+      "household_fingerprint": "6294f2a146e8d3c71b731c50ac6f4d47a21bf81ec2eb582e259de62d71b43403",
+      "inputs": {
+        "filing_status": "HEAD_OF_HOUSEHOLD",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "c9cf236322fa2f61be79cd515d8f05347f311cba0f18ea6505dba48c81ef9c68",
+      "inputs": {
+        "filing_status": "HEAD_OF_HOUSEHOLD",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 50
+    },
+    {
+      "household_fingerprint": "74b84572a23bd27e5171851974b76931d131a8aa71a8ab8bfcf3ad927437928b",
+      "inputs": {
+        "filing_status": "HEAD_OF_HOUSEHOLD",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "5cd8cdbf31734a0a6bcafad4219fcd0b20c1784fdfcd60837e05c1286feda69e",
+      "inputs": {
+        "filing_status": "SINGLE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 50
+    },
+    {
+      "household_fingerprint": "24dbfaa6a401b16cc5d03e8fa64f58f8e79dafa9142d35ab47e7797492291c9d",
+      "inputs": {
+        "filing_status": "JOINT",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "dc5aa74ebcdf88ed952d1bb047bb4944caf67d668083bffeaabb13109943d6b8",
+      "inputs": {
+        "filing_status": "SEPARATE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "3280fb06a90932b4fa6c43f3e4c9280a93087a05df0e017a64b57bcfa58a90bd",
+      "inputs": {
+        "filing_status": "SINGLE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "b0d704d9b987ea564858ca0c6e6ef51e89fced87c33260dea095e1467c6f5c55",
+      "inputs": {
+        "filing_status": "SURVIVING_SPOUSE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "31b36c121d9939af5b93fec98f8c336ff09453b983b3cd058ba53445db9f721a",
+      "inputs": {
+        "filing_status": "SURVIVING_SPOUSE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": false,
+        "state_code": "NJ"
+      },
+      "output": 50
+    },
+    {
+      "household_fingerprint": "e96668174e4d3872ef0f047202f08602457ca525b99a8295e8fb8fcfa04d209a",
+      "inputs": {
+        "filing_status": "JOINT",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "b6312e96fa9110a1af5338286fff1f0cfff59303ea38a9597ff7bd6134ea47ee",
+      "inputs": {
+        "filing_status": "SEPARATE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "5209d05d3b2559909433b53b2e27488a7711e8f8b2edda27a2874efee52b13ab",
+      "inputs": {
+        "filing_status": "SINGLE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "66579a430031845fd503dc08909b735de7d43d0da76e6fdb9cd3634e105d1f31",
+      "inputs": {
+        "filing_status": "SURVIVING_SPOUSE",
+        "nj_property_tax_credit_eligible": true,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "c095bd8a290ae61b319b15db5c5ad55087d5d50c789a8c4c8108a047dfbcde8a",
+      "inputs": {
+        "filing_status": "SEPARATE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "e98b697c66db074670b2b2fef29fc6e6ea44d20df553f5b4810351d4d4c54d8a",
+      "inputs": {
+        "filing_status": "HEAD_OF_HOUSEHOLD",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "e22fab08d2486299f15430b39bf299448c6d2a789263c6db37fadc757ad23486",
+      "inputs": {
+        "filing_status": "JOINT",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "bfd184173e70c62f27e7f6d62fe8edee7912453431790d8608258bfb6c3010be",
+      "inputs": {
+        "filing_status": "SINGLE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    },
+    {
+      "household_fingerprint": "1b0ffaa9754ae0b7c572118aab2a41970df40ad66a094f66378566e54cba391c",
+      "inputs": {
+        "filing_status": "SURVIVING_SPOUSE",
+        "nj_property_tax_credit_eligible": false,
+        "nj_taking_property_tax_deduction": true,
+        "state_code": "NJ"
+      },
+      "output": 0
+    }
+  ],
+  "suggested_context_defaults": {
+    "state_code": "NJ"
+  },
+  "title": "New Jersey property tax credit (known fixed defect)"
+}

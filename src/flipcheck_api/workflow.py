@@ -59,6 +59,7 @@ from contracts.schemas import (
 )
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
+from flipcheck_api.exporter import validate_bundle_payload
 from flipcheck_api.model_router import ModelRouter
 from flipcheck_api.ports import (
     CorePort,
@@ -659,6 +660,13 @@ class WorkflowService:
             cost_usd = outcome.cost_usd
             latency_ms = outcome.latency_ms
 
+        compilation_source_origin = SourceOrigin.LLM_DRAFT
+        if use_recorded and matched_preset is not None:
+            origin_getter = getattr(self.presets, "get_recorded_compilation_source_origin", None)
+            declared_origin = origin_getter(matched_preset.case_id) if callable(origin_getter) else None
+            if declared_origin is not None:
+                compilation_source_origin = SourceOrigin(declared_origin)
+
         surfaced_questions = (
             list(payload.open_questions)
             if payload.abstain
@@ -698,11 +706,12 @@ class WorkflowService:
                     clauses_json, rule_ast_json, unmapped_json, open_questions_json,
                     notes, checker_valid, checker_warnings_json
                 )
-                VALUES (%s, %s, 1, 'LLM_DRAFT', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     comp_id,
                     run_id,
+                    compilation_source_origin.value,
                     payload.abstain,
                     payload.abstain_reason,
                     Jsonb([c.model_dump(mode="json") for c in payload.clauses]),
@@ -1330,14 +1339,16 @@ class WorkflowService:
         if any("2.239.12" in f.engine_outputs for f in findings):
             versions.append("2.239.12")
 
-        return ExportBundle(
-            run_id=run_id,
-            approval_hash=approval_hash,
-            target=target,
-            case_id=run_row["case_id"],
-            engine_versions=versions,
-            findings=findings,
-            data_origin=DataOrigin(run_row["data_origin"]),
-            preset_disclosure=run_row["preset_disclosure"],
-            exported_at=_iso(datetime.now(timezone.utc)),
+        return validate_bundle_payload(
+            ExportBundle(
+                run_id=run_id,
+                approval_hash=approval_hash,
+                target=target,
+                case_id=run_row["case_id"],
+                engine_versions=versions,
+                findings=findings,
+                data_origin=DataOrigin(run_row["data_origin"]),
+                preset_disclosure=run_row["preset_disclosure"],
+                exported_at=_iso(datetime.now(timezone.utc)),
+            )
         )

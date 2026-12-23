@@ -20,6 +20,7 @@ from contracts.schemas import (
     RunCreateRequest,
     Scalar,
     SourceExcerpt,
+    SourceOrigin,
     UnmappedSentence,
 )
 
@@ -80,6 +81,8 @@ class PresetPort(Protocol):
     def match_preset(self, request: RunCreateRequest, request_hash: str) -> PresetResponse | None: ...
 
     def get_recorded_compilation(self, case_id: str) -> CompilationPayload | None: ...
+
+    def get_recorded_compilation_source_origin(self, case_id: str) -> SourceOrigin | None: ...
 
 
 class EngineVariablesPort(Protocol):
@@ -213,6 +216,15 @@ class OptionalPresetAdapter:
             return None
         if hasattr(_presets, "get_recorded_compilation"):
             return _presets.get_recorded_compilation(case_id)
+        return None
+
+    def get_recorded_compilation_source_origin(self, case_id: str) -> SourceOrigin | None:
+        try:
+            from flipcheck_api import presets as _presets  # type: ignore[attr-defined]
+        except ImportError:
+            return None
+        if hasattr(_presets, "get_recorded_compilation_source_origin"):
+            return _presets.get_recorded_compilation_source_origin(case_id)
         return None
 
 

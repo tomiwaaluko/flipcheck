@@ -1,0 +1,207 @@
+"""WP19 tests for curated preset provenance, deterministic seeds, and cache seeding."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+from pathlib import Path
+from types import ModuleType
+
+import httpx
+import pytest
+
+from contracts.schemas import ApprovalTarget, EngineVariablesResponse, compute_household_fingerprint, compute_request_hash
+from flipcheck_api.ports import OptionalPresetAdapter
+from flipcheck_api.presets import (
+    get_preset_document,
+    get_recorded_compilation,
+    get_recorded_compilation_source_origin,
+    list_presets,
+    load_preset_documents,
+)
+from flipcheck_core.boundary import generate_households
+from flipcheck_core.expr import compile_expression
+
+from .conftest import FakeEngineVariables, build_test_app
+
+
+def _load_seed_module() -> ModuleType:
+    path = Path("scripts/seed_cache.py").resolve()
+    spec = importlib.util.spec_from_file_location("wp19_seed_cache", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_real_preset_registry_contract_and_provenance() -> None:
+    presets = list_presets()
+    assert {preset.case_id for preset in presets} == {"R12", "R05", "CA_MEDICAID_1619B"}
+    assert all(preset.request.use_cached_preset is False for preset in presets)
+
+    r12 = get_preset_document("R12")
+    r05 = get_preset_document("R05")
+    current = get_preset_document("CA_MEDICAID_1619B")
+    assert r12 and r05 and current
+    for document in (r12, r05):
+        assert "Known, already-fixed defect" in document.disclosure
+        assert "not an accuracy result" in document.disclosure
+        approval = document.provenance["approved_rule"]
+        assert approval["written_after_seeing_engine_behavior"] is True
+        assert "hand-written post-hoc approval" in approval["author"]
+        assert document.provenance["historical_engine_results"]["hand_typed"] is False
+        assert document.provenance["historical_engine_results"]["engine_version"] == "2.239.12"
+        assert "zyx-wp19-engine:2.239.12" in document.provenance["historical_engine_results"]["method"]
+
+    assert "not a bug claim" in current.disclosure
+    assert "not a model output" in current.disclosure
+    assert current.provenance["recorded_compilation"]["fake_or_nonmodel_label"] == "not a model output"
+    assert get_recorded_compilation_source_origin("R12") == "LLM_DRAFT"
+    assert get_recorded_compilation_source_origin("R05") == "LLM_DRAFT"
+    assert get_recorded_compilation_source_origin("CA_MEDICAID_1619B") == "HUMAN_REVISION"
+    assert current.provenance["official_source"]["url"].startswith("https://www.govinfo.gov/")
+    assert current.provenance["current_release_probe"]["no_bug_claim"] is True
+
+
+def test_optional_preset_adapter_matches_exact_server_side_definition() -> None:
+    adapter = OptionalPresetAdapter()
+    document = get_preset_document("R12")
+    assert document is not None
+    request = document.request.model_copy(update={"use_cached_preset": True})
+    matched = adapter.match_preset(request, compute_request_hash(request))
+    assert matched is not None
+    assert matched.case_id == "R12"
+
+    edited = request.model_copy(update={"period": "2026-11"})
+    assert adapter.match_preset(edited, compute_request_hash(edited)) is None
+    recorded = get_recorded_compilation("R12")
+    assert recorded is not None
+    assert recorded.clauses
+
+
+@pytest.mark.parametrize(("case_id", "expected_rows", "expected_mismatches"), [("R12", 252, 39), ("R05", 20, 1)])
+def test_seeded_rows_cover_exact_deterministic_approved_boundary(case_id: str, expected_rows: int, expected_mismatches: int) -> None:
+    document = get_preset_document(case_id)
+    assert document is not None
+    approved_rule = document.provenance["approved_rule"]["rule"]
+    target = ApprovalTarget(
+        compilation_id="00000000-0000-0000-0000-000000000000",
+        clauses=list(document.recorded_compilation.clauses),
+        rule=approved_rule,
+        open_questions=[],
+        context_defaults={"state_code": document.request.jurisdiction},
+        output_variable=document.request.output_variable,
+        input_fields=list(document.request.input_fields),
+        rule_text=document.request.rule_text,
+        sources=list(document.request.sources),
+        period=document.request.period,
+        jurisdiction=document.request.jurisdiction,
+    )
+    generated = generate_households(target, is_preset=True)
+    generated_inputs = [dict(row.inputs) for row in generated]
+    seeded_inputs = [dict(row.inputs) for row in document.seeded_historical_results]
+    assert len(generated_inputs) == expected_rows
+    assert sorted(json.dumps(row, sort_keys=True) for row in generated_inputs) == sorted(
+        json.dumps(row, sort_keys=True) for row in seeded_inputs
+    )
+
+    evaluate, _ = compile_expression(approved_rule, list(document.request.input_fields), document.request.output_variable.type)
+    mismatches = 0
+    for row in document.seeded_historical_results:
+        assert row.household_fingerprint == compute_household_fingerprint(dict(row.inputs), list(document.request.input_fields))
+        expected = evaluate(dict(row.inputs))
+        actual = row.output
+        numeric = (
+            isinstance(expected, (int, float))
+            and not isinstance(expected, bool)
+            and isinstance(actual, (int, float))
+            and not isinstance(actual, bool)
+        )
+        same = abs(float(expected) - float(actual)) <= 1.0 if numeric else expected == actual
+        mismatches += 0 if same else 1
+    assert mismatches == expected_mismatches
+
+
+def test_current_release_boundary_contains_verified_needs_review_pair() -> None:
+    document = get_preset_document("CA_MEDICAID_1619B")
+    assert document is not None
+    target = ApprovalTarget(
+        compilation_id="00000000-0000-0000-0000-000000000000",
+        clauses=list(document.recorded_compilation.clauses),
+        rule=document.recorded_compilation.rule,
+        open_questions=[],
+        context_defaults={"state_code": "CA"},
+        output_variable=document.request.output_variable,
+        input_fields=list(document.request.input_fields),
+        rule_text=document.request.rule_text,
+        sources=list(document.request.sources),
+        period=document.request.period,
+        jurisdiction=document.request.jurisdiction,
+    )
+    rows = [dict(row.inputs) for row in generate_households(target, is_preset=True)]
+    base = {"state_code": "CA", "ssi": 0, "receives_ssi": False, "medicaid_ltss_has_section_1619b_ssi_status": False}
+    mismatch = dict(base, medicaid_ltss_has_section_1619b_ssi_status=True)
+    assert base in rows
+    assert mismatch in rows
+    evaluate, _ = compile_expression(document.recorded_compilation.rule, list(document.request.input_fields), document.request.output_variable.type)
+    assert evaluate(base) is False
+    assert evaluate(mismatch) is True
+
+
+@pytest.mark.asyncio
+async def test_hand_authored_cached_compilation_is_not_labeled_llm_draft(db) -> None:
+    document = get_preset_document("CA_MEDICAID_1619B")
+    assert document is not None
+    engine_variables = FakeEngineVariables(
+        EngineVariablesResponse(
+            engine_version="2.239.23",
+            output_variables=[document.request.output_variable],
+            input_fields=list(document.request.input_fields),
+        )
+    )
+    app = build_test_app(db, presets=OptionalPresetAdapter(), engine_variables=engine_variables)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        request_payload = document.request.model_dump(mode="json")
+        request_payload["use_cached_preset"] = True
+        response = await client.post("/runs", json=request_payload, headers={"Idempotency-Key": "wp19-ca-origin"})
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["data_origin"] == "RECORDED_TRACE"
+        compilation = await client.get(f"/runs/{body['id']}/compilations/{body['active_compilation_id']}")
+        assert compilation.status_code == 200, compilation.text
+        assert compilation.json()["source_origin"] == "HUMAN_REVISION"
+        assert "not a model output" in compilation.json()["notes"]
+
+
+@pytest.mark.asyncio
+async def test_seed_cache_populates_engine_results_idempotently(db) -> None:
+    database_url = os.environ.get("TEST_DATABASE_URL", "")
+    assert database_url
+    seed_module = _load_seed_module()
+
+    first = await asyncio.to_thread(seed_module.seed_historical_cache, database_url, schema=db.schema)
+    assert first["rows_seen"] == 272
+    assert first["engine_results_inserted"] == 272
+    assert first["households_inserted"] == 272
+    assert first["cases"] == {"R12": 252, "R05": 20}
+
+    second = await asyncio.to_thread(seed_module.seed_historical_cache, database_url, schema=db.schema)
+    assert second["rows_seen"] == 272
+    assert second["engine_results_inserted"] == 0
+    assert second["households_inserted"] == 0
+
+    async with db.connection() as conn:
+        cur = await conn.execute(
+            """
+            SELECT engine_version, data_origin, COUNT(*) AS count
+            FROM engine_results
+            GROUP BY engine_version, data_origin
+            """
+        )
+        rows = await cur.fetchall()
+    assert rows == [
+        {"engine_version": "2.239.12", "data_origin": "SEEDED_HISTORICAL_CACHE", "count": 272}
+    ]

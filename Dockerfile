@@ -23,6 +23,7 @@ COPY --chown=appuser:appuser pyproject.toml requirements.in requirements.lock AC
 COPY --chown=appuser:appuser contracts /app/contracts
 COPY --chown=appuser:appuser db /app/db
 COPY --chown=appuser:appuser src /app/src
+COPY --chown=appuser:appuser data/presets /app/data/presets
 
 USER appuser
 
