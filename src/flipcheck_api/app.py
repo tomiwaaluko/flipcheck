@@ -209,6 +209,7 @@ def create_app(
     run_rate_limit: int = 3,
     revision_rate_limit: int = 30,
     execute_rate_limit: int = 5,
+    export_rate_limit: int = 30,
     start_background_tasks: bool = True,
     reaper_interval_seconds: float = REAPER_INTERVAL_SECONDS,
     instance_id: str | None = None,
@@ -293,6 +294,9 @@ def create_app(
             ),
             execute_rate_limiter=SlidingWindowRateLimiter(
                 max_requests=execute_rate_limit, window_seconds=3600, enabled=rate_limits_on
+            ),
+            export_rate_limiter=SlidingWindowRateLimiter(
+                max_requests=export_rate_limit, window_seconds=60, enabled=rate_limits_on
             ),
             on_job_queued=_notify_worker,
         )

@@ -256,13 +256,20 @@ def export_bundle(run_id: UUID) -> ExportBundle:
     raise NotImplementedError
 
 
-@app.get("/runs/{run_id}/export.zip", response_class=Response, responses=_zip_responses(NOT_FOUND))
+@app.get(
+    "/runs/{run_id}/export.zip",
+    response_class=Response,
+    responses=_zip_responses({**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 def export_bundle_zip(run_id: UUID):
     """Download bundle.json, test_flipcheck_bundle.py, households.json and README.txt as one zip archive."""
     raise NotImplementedError
 
 
-@app.get("/runs/{run_id}/household-summary", responses=_responses(200, NOT_FOUND))
+@app.get(
+    "/runs/{run_id}/household-summary",
+    responses=_responses(200, {**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 def get_household_summary(run_id: UUID) -> HouseholdSummaryResponse:
     """Per-engine household counts: tested/compared/differing households, not result pairs."""
     raise NotImplementedError

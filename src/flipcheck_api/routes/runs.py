@@ -29,7 +29,6 @@ from contracts.schemas import (
     RunStepEvent,
 )
 from flipcheck_api.errors import ApiError
-from flipcheck_api.exporter import build_export_zip
 from flipcheck_api.workflow import WorkflowService
 
 logger = logging.getLogger("flipcheck.routes")
@@ -265,13 +264,14 @@ async def export_bundle(request: Request, run_id: UUID) -> ExportBundle:
     return await _workflow(request).export_bundle(run_id)
 
 
-@router.get("/runs/{run_id}/export.zip", response_class=Response, responses=_zip_responses(NOT_FOUND))
+@router.get(
+    "/runs/{run_id}/export.zip",
+    response_class=Response,
+    responses=_zip_responses({**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 async def export_bundle_zip(request: Request, run_id: UUID) -> Response:
     """Download bundle.json, test_flipcheck_bundle.py, households.json and README.txt as one zip archive."""
-    workflow = _workflow(request)
-    bundle = await workflow.export_bundle(run_id)
-    households_payload = await workflow.household_export_payload(run_id)
-    payload = build_export_zip(bundle, households_payload)
+    payload = await _workflow(request).export_zip_bytes(run_id, client_ip=_client_ip(request))
     return Response(
         content=payload,
         media_type="application/zip",
@@ -279,7 +279,10 @@ async def export_bundle_zip(request: Request, run_id: UUID) -> Response:
     )
 
 
-@router.get("/runs/{run_id}/household-summary", responses=_responses(200, NOT_FOUND))
+@router.get(
+    "/runs/{run_id}/household-summary",
+    responses=_responses(200, {**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 async def get_household_summary(request: Request, run_id: UUID) -> HouseholdSummaryResponse:
     """Per-engine household counts: tested/compared/differing households, not result pairs."""
-    return await _workflow(request).household_summary(run_id)
+    return await _workflow(request).household_summary(run_id, client_ip=_client_ip(request))

@@ -376,6 +376,7 @@ def build_test_app(
     run_rate_limit: int = 3,
     revision_rate_limit: int = 30,
     execute_rate_limit: int = 5,
+    export_rate_limit: int = 30,
     max_sse_connections: int = 20,
     max_sse_per_ip: int = 5,
 ):
@@ -394,6 +395,7 @@ def build_test_app(
         run_rate_limit=run_rate_limit,
         revision_rate_limit=revision_rate_limit,
         execute_rate_limit=execute_rate_limit,
+        export_rate_limit=export_rate_limit,
         max_sse_connections=max_sse_connections,
         max_sse_per_ip=max_sse_per_ip,
         start_background_tasks=False,

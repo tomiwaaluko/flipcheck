@@ -942,3 +942,55 @@ async def test_r2_7_ca_preset_with_include_seeded_historical_does_not_emit_phant
     assert [v["engine_version"] for v in households_payload["versions"]] == ["2.239.23"]
     for hh in households_payload["households"]:
         assert [r["engine_version"] for r in hh["results"]] == ["2.239.23"]
+
+
+@pytest.mark.asyncio
+async def test_r2_5_completed_exports_are_cached_and_rate_limited(db):
+    class CountingCore(FakeCore):
+        def __init__(self) -> None:
+            super().__init__(household_count=4)
+            self.generate_calls = 0
+
+        def generate_households(self, target, *, is_preset: bool = False):
+            self.generate_calls += 1
+            return super().generate_households(target, is_preset=is_preset)
+
+    core = CountingCore()
+    app = build_test_app(db, core=core, engine=FakeEngine(), enable_rate_limits=True, export_rate_limit=4)
+    async with client_for(app) as client:
+        incomplete = await create_run(client, "r25-incomplete")
+        assert incomplete.status_code == 201
+        inc_id = incomplete.json()["id"]
+
+        created = await create_run(client, "r25-complete")
+        assert created.status_code == 201
+        run_id, _ = await approve_and_queue(client, created.json())
+
+    worker = app.state.worker
+    try:
+        assert await worker.process_one_job() is True
+    finally:
+        await worker.release_advisory_lock()
+
+    calls_before_reads = core.generate_calls
+    async with client_for(app) as client:
+        # Incomplete run still returns 404 (not cached) and counts against rate limit
+        r_inc = await client.get(f"/runs/{inc_id}/household-summary")
+        assert r_inc.status_code == 404
+
+        # First completed summary builds once; repeat summary + export.zip hit cache (no regeneration)
+        s1 = await client.get(f"/runs/{run_id}/household-summary")
+        assert s1.status_code == 200
+        z1 = await client.get(f"/runs/{run_id}/export.zip")
+        assert z1.status_code == 200
+        s2 = await client.get(f"/runs/{run_id}/household-summary")
+        assert s2.status_code == 200
+        assert s2.json() == s1.json()
+        assert core.generate_calls - calls_before_reads == 1
+
+        # 5th export/summary request within window triggers 429 with Retry-After
+        z2 = await client.get(f"/runs/{run_id}/export.zip")
+        assert z2.status_code == 429
+        assert z2.json()["code"] == "RATE_OR_QUEUE_LIMIT"
+        retry = z2.headers.get("retry-after")
+        assert retry is not None and retry.isdigit() and 1 <= int(retry) <= 60
