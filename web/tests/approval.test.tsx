@@ -244,4 +244,77 @@ describe("approval state after a page reload (D1, R2-1)", () => {
     expect(screen.getByText("Note from the person who wrote this rule:")).toBeInTheDocument();
     expect(screen.getByText(/Hand-authored cached compilation, not a model output/)).toBeInTheDocument();
   });
+
+  it("does not overwrite a user's state_code edit when initialStateCode arrives later", () => {
+    const comp = makeCompilation();
+    const hash = "c".repeat(64);
+    const onStateCodeChange = vi.fn();
+    const target = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: comp.open_questions,
+      context_defaults: { state_code: "NY" },
+      output_variable: { name: "ms_ccpp_income_eligible", entity: "spm_unit", type: "bool" as const, definition: "Eligible" },
+      input_fields: INPUT_FIELDS,
+      rule_text: "Rule text",
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "NJ",
+    };
+    const { props, rerender } = renderPanel({
+      run: makeRun({ approved_hash: hash, jurisdiction: "NJ" }),
+      compilation: comp,
+      initialStateCode: null,
+      approvalPreview: null,
+      onStateCodeChange,
+    });
+
+    fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "CA" } });
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("CA");
+    onStateCodeChange.mockClear();
+
+    // Late async server sync supplies the approved NY target after the user already edited state_code.
+    rerender(
+      <ApprovalGatePanel
+        {...props}
+        initialStateCode="NY"
+        approvalPreview={{ approval_hash: hash, target }}
+      />
+    );
+
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("CA");
+    expect(onStateCodeChange).not.toHaveBeenCalledWith("NY");
+    expect(screen.queryByRole("button", { name: /Approved and locked/ })).not.toBeInTheDocument();
+  });
+
+  it("does not wipe unsaved edits when the same compilation id is re-fetched", () => {
+    const comp = makeCompilation();
+    const hash = "c".repeat(64);
+    const onUnsavedEditsChange = vi.fn();
+    const { props, rerender } = renderPanel({
+      run: makeRun({ approved_hash: hash }),
+      compilation: comp,
+      onUnsavedEditsChange,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+    const editor = screen.getByLabelText(/Advanced rule logic JSON/i);
+    fireEvent.change(editor, { target: { value: '["le", ["var", "income"], 999]' } });
+    expect(onUnsavedEditsChange).toHaveBeenLastCalledWith(true);
+    onUnsavedEditsChange.mockClear();
+
+    // Re-fetch returns a new object reference for the exact same compilation id.
+    rerender(
+      <ApprovalGatePanel
+        {...props}
+        compilation={{ ...comp, clauses: [...comp.clauses], open_questions: [...comp.open_questions] }}
+      />
+    );
+
+    expect(editor).toHaveValue('["le", ["var", "income"], 999]');
+    expect(onUnsavedEditsChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByText(/Unsaved edits: save your revision/)).toBeInTheDocument();
+  });
 });

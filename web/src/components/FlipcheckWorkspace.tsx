@@ -117,9 +117,11 @@ async function recoverRunDetails(run: RunResponse, compilation: CompilationRespo
     try {
       const bundle = await flipcheckApi.exportBundle(run.id);
       request = requestFromApprovalTarget(bundle.target, run);
-      preview = { approval_hash: bundle.approval_hash, target: bundle.target };
-      const approvedState = bundle.target.context_defaults?.state_code;
-      stateCode = typeof approvedState === "string" && approvedState ? approvedState : null;
+      if (run.approved_hash && bundle.approval_hash === run.approved_hash) {
+        preview = { approval_hash: bundle.approval_hash, target: bundle.target };
+        const approvedState = bundle.target.context_defaults?.state_code;
+        stateCode = typeof approvedState === "string" && approvedState ? approvedState : null;
+      }
     } catch {
       // Fall through to the other sources.
     }
@@ -212,6 +214,9 @@ export function FlipcheckWorkspace() {
   compilationRef.current = compilation;
   const approvalPreviewRef = useRef<ApprovalPreviewResponse | null>(null);
   approvalPreviewRef.current = approvalPreview;
+  const screenStateEditedRef = useRef(false);
+  const screenUnsavedEditsRef = useRef(false);
+  const lastSyncedServerApprovalHashRef = useRef<string | null>(null);
   const restoreSeqRef = useRef(0);
   const requestedOriginsRef = useRef<Set<string>>(new Set());
   const engineRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -302,6 +307,16 @@ export function FlipcheckWorkspace() {
     };
   }, [loadSourceOffer, loadPresets, loadEngineVars]);
 
+  const handleScreenUnsavedEditsChange = useCallback((dirty: boolean) => {
+    screenUnsavedEditsRef.current = dirty;
+    setScreenUnsavedEdits(dirty);
+  }, []);
+
+  const handleScreenStateCodeChange = useCallback((nextState: string) => {
+    screenStateEditedRef.current = true;
+    setScreenStateCode(nextState);
+  }, []);
+
   const clearRunState = useCallback(() => {
     setActiveRequest(null);
     setRun(null);
@@ -310,6 +325,9 @@ export function FlipcheckWorkspace() {
     setApprovedStateCode(null);
     setScreenStateCode(null);
     setScreenUnsavedEdits(false);
+    screenStateEditedRef.current = false;
+    screenUnsavedEditsRef.current = false;
+    lastSyncedServerApprovalHashRef.current = null;
     setLastLockedHash(null);
     setSteps([]);
     setJob(null);
@@ -350,6 +368,9 @@ export function FlipcheckWorkspace() {
         setApprovedStateCode(details.stateCode);
         setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
         setScreenUnsavedEdits(false);
+        screenStateEditedRef.current = false;
+        screenUnsavedEditsRef.current = false;
+        lastSyncedServerApprovalHashRef.current = details.preview?.approval_hash ?? null;
         setJob(latestJob);
         setFindings(latestFindings);
         setRun(latestRun);
@@ -426,7 +447,9 @@ export function FlipcheckWorkspace() {
         comp = await flipcheckApi.getCompilation(runId, latestRun.active_compilation_id);
         if (isStale()) return;
         recordCompilation(comp);
-        setCompilation(comp);
+        if (comp.id !== compilationRef.current?.id || comp.revision !== compilationRef.current?.revision) {
+          setCompilation(comp);
+        }
       }
       if (JOB_RUN_STATUSES.has(latestRun.status)) {
         try {
@@ -443,16 +466,20 @@ export function FlipcheckWorkspace() {
         setFindings(f);
       }
       if (!latestRun.approved_hash) {
+        lastSyncedServerApprovalHashRef.current = null;
         setApprovalPreview(null);
         setApprovedStateCode(null);
-      } else if (approvalPreviewRef.current?.approval_hash !== latestRun.approved_hash) {
+      } else if (lastSyncedServerApprovalHashRef.current !== latestRun.approved_hash) {
         const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
         if (isStale()) return;
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
         if (details.preview) {
+          lastSyncedServerApprovalHashRef.current = details.preview.approval_hash;
           setApprovalPreview(details.preview);
           setApprovedStateCode(details.stateCode);
-          setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+          if (!screenStateEditedRef.current && !screenUnsavedEditsRef.current) {
+            setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+          }
         }
       } else if (!activeRequestRef.current && comp) {
         const details = await recoverRunDetails(latestRun, comp);
@@ -638,7 +665,7 @@ export function FlipcheckWorkspace() {
     try {
       const idempotencyKey = `web-${crypto.randomUUID()}`;
       const created = await flipcheckApi.createRun(request, idempotencyKey);
-      restoreSeqRef.current += 1;
+      const seq = ++restoreSeqRef.current;
       clearRunState();
       setNotice(null);
       saveRunRequest(created.id, request);
@@ -655,6 +682,7 @@ export function FlipcheckWorkspace() {
 
       if (created.active_compilation_id) {
         const comp = await flipcheckApi.getCompilation(created.id, created.active_compilation_id);
+        if (restoreSeqRef.current !== seq) return;
         recordCompilation(comp);
         setCompilation(comp);
       }
@@ -688,6 +716,8 @@ export function FlipcheckWorkspace() {
       setCompilation(updatedComp);
       setApprovalPreview(null);
       setApprovedStateCode(null);
+      lastSyncedServerApprovalHashRef.current = null;
+      screenUnsavedEditsRef.current = false;
       setScreenUnsavedEdits(false);
       const updatedRun = await flipcheckApi.getRun(targetRunId);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
@@ -745,6 +775,8 @@ export function FlipcheckWorkspace() {
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setRun(approvedRun);
       setLastLockedHash(approvedRun.approved_hash);
+      lastSyncedServerApprovalHashRef.current = approvedRun.approved_hash;
+      screenStateEditedRef.current = false;
       setApprovedStateCode(stateCode);
       setScreenStateCode(stateCode);
     } catch (err) {
@@ -1085,8 +1117,8 @@ export function FlipcheckWorkspace() {
                     onTestStaleExecute={handleTestStaleExecute}
                     suggestedRevision={presetExtras?.suggested_revision ?? null}
                     initialStateCode={approvedStateCode}
-                    onUnsavedEditsChange={setScreenUnsavedEdits}
-                    onStateCodeChange={setScreenStateCode}
+                    onUnsavedEditsChange={handleScreenUnsavedEditsChange}
+                    onStateCodeChange={handleScreenStateCodeChange}
                   />
                 ) : null}
 

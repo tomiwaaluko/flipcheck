@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -143,8 +143,15 @@ export function ApprovalGatePanel({
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
   const [acceptOpenItems, setAcceptOpenItems] = useState<boolean>(false);
   const [suggestionLoaded, setSuggestionLoaded] = useState<boolean>(false);
+  const syncedCompilationIdRef = useRef<string>(compilation.id);
+  const syncedInitialStateRef = useRef<string | null>(initialStateCode);
+  const userEditedStateRef = useRef<boolean>(false);
 
+  // Only reset draft editor state when the server switches to a different compilation id.
+  // Never wipe unsaved edits on initial mount or when a re-fetch returns a copy of the same id.
   useEffect(() => {
+    if (syncedCompilationIdRef.current === compilation.id) return;
+    syncedCompilationIdRef.current = compilation.id;
     setDraftClauses(compilation.clauses);
     setDraftQuestions(compilation.open_questions);
     setRuleJsonText(JSON.stringify(compilation.rule, null, 2) ?? "null");
@@ -156,11 +163,15 @@ export function ApprovalGatePanel({
     onUnsavedEditsChange?.(false);
   }, [compilation, onUnsavedEditsChange]);
 
+  // Only sync a newly confirmed server state_code when the user has not edited the field.
+  // Never call onStateCodeChange from an effect, so a delayed effect cannot overwrite a user edit.
   useEffect(() => {
-    const nextState = initialStateCode || run.jurisdiction;
-    setStateCode(nextState);
-    onStateCodeChange?.(nextState);
-  }, [initialStateCode, run.jurisdiction, onStateCodeChange]);
+    if (initialStateCode === syncedInitialStateRef.current) return;
+    syncedInitialStateRef.current = initialStateCode;
+    if (initialStateCode && !userEditedStateRef.current) {
+      setStateCode(initialStateCode);
+    }
+  }, [initialStateCode]);
 
   const parsedDraftRule = useMemo(() => {
     try {
@@ -806,6 +817,7 @@ export function ApprovalGatePanel({
                   value={stateCode}
                   onChange={(e) => {
                     const next = e.target.value.toUpperCase();
+                    userEditedStateRef.current = true;
                     setStateCode(next);
                     onStateCodeChange?.(next);
                   }}
@@ -955,15 +967,16 @@ export function ApprovalGatePanel({
                     !approvalInputsReady ||
                     isLocked
                   }
-                  onClick={() =>
-                    approvalPreview &&
+                  onClick={() => {
+                    if (!approvalPreview) return;
+                    userEditedStateRef.current = false;
                     void onApprove(
                       compilation.id,
                       approvalPreview.approval_hash,
                       normalizedState,
                       reviewerLabel.trim() || "human_reviewer"
-                    )
-                  }
+                    );
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
                 >
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" />

@@ -492,4 +492,120 @@ describe("stale run sync and polling guards (R2-4)", () => {
     expect(screen.getByText(/1\. Start with an example, or paste an official rule/)).toBeInTheDocument();
     expect(screen.queryByText(/Current check/)).not.toBeInTheDocument();
   });
+
+  it("keeps Run the tests disabled when an in-flight sync resolves after the user edits state_code", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    const nyHash = "d".repeat(64);
+    const nyTarget: ExportBundle["target"] = {
+      ...TARGET,
+      jurisdiction: "NJ",
+      context_defaults: { state_code: "NY" },
+    };
+
+    let resolveSyncApproval!: (val: { approval_hash: string; target: ExportBundle["target"] }) => void;
+    const syncApprovalPromise = new Promise<{ approval_hash: string; target: ExportBundle["target"] }>((r) => {
+      resolveSyncApproval = r;
+    });
+
+    openUrl(`?run=${RUN_ID}`);
+    // Initial restore cannot confirm approval (e.g. transient miss), then SSE triggers syncRunAndArtifacts.
+    api.getRun.mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", jurisdiction: "NJ", approved_hash: nyHash }));
+    api.getApproval
+      .mockRejectedValueOnce(notFound())
+      .mockReturnValueOnce(syncApprovalPromise);
+    api.previewApproval.mockResolvedValue({
+      approval_hash: "e".repeat(64),
+      target: { ...TARGET, jurisdiction: "NJ", context_defaults: { state_code: "NJ" } },
+    });
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    // SSE triggers syncRunAndArtifacts while the user is editing state_code.
+    act(() => {
+      capturedOnEvent!(makeStep({ step_type: "CHECK_AST", step_index: 2 }));
+    });
+    await waitFor(() => expect(api.getApproval).toHaveBeenCalledTimes(2));
+
+    const stateInput = screen.getByLabelText(/State used in every test/i);
+    fireEvent.change(stateInput, { target: { value: "CA" } });
+    expect(stateInput).toHaveValue("CA");
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+
+    // Now the in-flight approval sync resolves with NY -> must NOT revert input or enable Run the tests.
+    await act(async () => {
+      resolveSyncApproval({ approval_hash: nyHash, target: nyTarget });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(stateInput).toHaveValue("CA");
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+    expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+  });
+
+  it("keeps Run the tests disabled when an in-flight sync re-fetches the same compilation after unsaved edits", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    const nyHash = "d".repeat(64);
+    const nyTarget: ExportBundle["target"] = {
+      ...TARGET,
+      jurisdiction: "NJ",
+      context_defaults: { state_code: "NY" },
+    };
+
+    let resolveSyncComp!: (val: ReturnType<typeof makeCompilation>) => void;
+    const syncCompPromise = new Promise<ReturnType<typeof makeCompilation>>((r) => {
+      resolveSyncComp = r;
+    });
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", jurisdiction: "NJ", approved_hash: nyHash }));
+    api.getApproval.mockResolvedValue({ approval_hash: nyHash, target: nyTarget });
+    api.getCompilation
+      .mockResolvedValueOnce(DECIDED_COMPILATION)
+      .mockReturnValueOnce(syncCompPromise);
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeEnabled();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    // Start an SSE sync that will return a fresh object copy of the same compilation id.
+    act(() => {
+      capturedOnEvent!(makeStep({ step_type: "CHECK_AST", step_index: 2 }));
+    });
+    await waitFor(() => expect(api.getCompilation).toHaveBeenCalledTimes(2));
+
+    // User edits the rule JSON -> Run the tests must immediately lock.
+    fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+    const editor = screen.getByLabelText(/Advanced rule logic JSON/i);
+    fireEvent.change(editor, { target: { value: '["le", ["var", "income"], 123]' } });
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+
+    // Same compilation id arrives from server -> must NOT wipe edits or re-enable Run the tests.
+    await act(async () => {
+      resolveSyncComp({
+        ...DECIDED_COMPILATION,
+        clauses: [...DECIDED_COMPILATION.clauses],
+        open_questions: [...DECIDED_COMPILATION.open_questions],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(editor).toHaveValue('["le", ["var", "income"], 123]');
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+    expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+  });
 });
