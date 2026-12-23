@@ -100,6 +100,7 @@ class LeaseReaper:
                 FROM runs
                 WHERE status = 'DRAFTING'
                   AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+                ORDER BY id ASC
                 FOR UPDATE SKIP LOCKED
                 """
             )
@@ -149,6 +150,7 @@ class LeaseReaper:
                 FROM engine_jobs
                 WHERE status = 'LEASED'
                   AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+                ORDER BY run_id ASC, id ASC
                 """
             )
             for candidate in await job_cur.fetchall():
@@ -257,6 +259,7 @@ class LeaseReaper:
                 FROM engine_jobs
                 WHERE status = 'LEASED'
                   AND (lease_owner IS DISTINCT FROM %s OR lease_expires_at IS NULL OR lease_expires_at < NOW())
+                ORDER BY run_id ASC, id ASC
                 """,
                 (self.instance_id,),
             )

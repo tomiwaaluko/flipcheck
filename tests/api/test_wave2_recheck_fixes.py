@@ -670,3 +670,185 @@ async def test_a2_r05_seeded_older_count_is_one_of_twenty(db):
         "households_compared": 20,
         "households_differing": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_r2_6_cors_exposes_retry_after_and_429_sends_retry_after(db, monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "http://127.0.0.1:3212")
+    app = build_test_app(
+        db,
+        enable_rate_limits=True,
+        run_rate_limit=1,
+        revision_rate_limit=1,
+        execute_rate_limit=1,
+    )
+    async with client_for(app) as client:
+        first = await client.post(
+            "/runs",
+            json=make_run_request_dict(case_id="R26A"),
+            headers={"Idempotency-Key": "r26-a", "Origin": "http://127.0.0.1:3212"},
+        )
+        assert first.status_code == 201, first.text
+        exposed = {
+            h.strip().lower()
+            for h in first.headers.get("access-control-expose-headers", "").split(",")
+            if h.strip()
+        }
+        assert "x-agpl-source" in exposed
+        assert "retry-after" in exposed
+
+        limited_run = await client.post(
+            "/runs",
+            json=make_run_request_dict(case_id="R26B"),
+            headers={"Idempotency-Key": "r26-b", "Origin": "http://127.0.0.1:3212"},
+        )
+        assert limited_run.status_code == 429
+        retry_after = limited_run.headers.get("retry-after")
+        assert retry_after is not None and retry_after.isdigit() and 1 <= int(retry_after) <= 3600
+        limited_exposed = {
+            h.strip().lower()
+            for h in limited_run.headers.get("access-control-expose-headers", "").split(",")
+            if h.strip()
+        }
+        assert "retry-after" in limited_exposed
+
+        run = first.json()
+        rev1 = await client.post(
+            f"/runs/{run['id']}/revisions",
+            json={
+                "base_compilation_id": run["active_compilation_id"],
+                "clauses": CLAUSES,
+                "rule": RULE,
+                "open_questions": [QUESTION],
+            },
+        )
+        assert rev1.status_code == 201
+        rev2 = await client.post(
+            f"/runs/{run['id']}/revisions",
+            json={
+                "base_compilation_id": rev1.json()["id"],
+                "clauses": CLAUSES,
+                "rule": RULE,
+                "open_questions": [QUESTION],
+            },
+        )
+        assert rev2.status_code == 429
+        rev_retry = rev2.headers.get("retry-after")
+        assert rev_retry is not None and rev_retry.isdigit() and 1 <= int(rev_retry) <= 60
+
+
+@pytest.mark.asyncio
+async def test_r2_6_queue_full_and_sse_limit_429_include_retry_after(db):
+    from contracts.schemas import MAX_QUEUED_JOBS
+
+    app = build_test_app(db, enable_rate_limits=False, max_sse_connections=1, max_sse_per_ip=1)
+    async with client_for(app) as client:
+        queued_runs = []
+        for idx in range(MAX_QUEUED_JOBS):
+            created = await create_run(client, f"r26-q-{idx}")
+            assert created.status_code == 201
+            run_id, _ = await approve_and_queue(client, created.json())
+            queued_runs.append(run_id)
+
+        extra = await create_run(client, "r26-q-extra")
+        assert extra.status_code == 201
+        extra_run = extra.json()
+        comp_id = extra_run["active_compilation_id"]
+        preview = await client.post(
+            f"/runs/{extra_run['id']}/approval-preview",
+            json={"compilation_id": comp_id, "context_defaults": {"state_code": "MS"}},
+        )
+        h = preview.json()["approval_hash"]
+        await client.post(
+            f"/runs/{extra_run['id']}/approve",
+            json={"compilation_id": comp_id, "approval_hash": h, "context_defaults": {"state_code": "MS"}},
+        )
+        over_q = await client.post(f"/runs/{extra_run['id']}/execute", json={"approval_hash": h})
+        assert over_q.status_code == 429
+        assert over_q.json()["code"] == "MAX_QUEUED_JOBS_EXCEEDED"
+        q_retry = over_q.headers.get("retry-after")
+        assert q_retry is not None and q_retry.isdigit() and int(q_retry) >= 1
+
+        # SSE tracker 429
+        app.state.sse_tracker.acquire("127.0.0.1")
+        try:
+            sse_over = await client.get(f"/runs/{queued_runs[0]}/events")
+            assert sse_over.status_code == 429
+            sse_retry = sse_over.headers.get("retry-after")
+            assert sse_retry is not None and sse_retry.isdigit() and int(sse_retry) >= 1
+        finally:
+            app.state.sse_tracker.release("127.0.0.1")
+
+
+@pytest.mark.asyncio
+async def test_r2_8_reaper_queries_order_candidates_deterministically(db):
+    import uuid as _uuid
+
+    app = build_test_app(db)
+    async with client_for(app) as client:
+        r_a = await create_run(client, "r28-a")
+        r_b = await create_run(client, "r28-b")
+        id_a, _ = await approve_and_queue(client, r_a.json())
+        id_b, _ = await approve_and_queue(client, r_b.json())
+
+    # Determine expected run_id order
+    ordered_runs = sorted([_uuid.UUID(id_a), _uuid.UUID(id_b)])
+    async with db.transaction() as conn:
+        await conn.execute(
+            """
+            UPDATE engine_jobs
+            SET status = 'LEASED', lease_owner = 'dead-worker', attempt = 1,
+                lease_expires_at = NOW() - interval '10 seconds'
+            WHERE run_id IN (%s, %s)
+            """,
+            (id_a, id_b),
+        )
+        await conn.execute("UPDATE runs SET status = 'RUNNING_ENGINE' WHERE id IN (%s, %s)", (id_a, id_b))
+
+    locked_run_order: list[_uuid.UUID] = []
+    real_db = app.state.reaper.db
+
+    class RecordingDb:
+        def __getattr__(self, name):
+            return getattr(real_db, name)
+
+        @asynccontextmanager
+        async def transaction(self, **kw):
+            async with real_db.transaction(**kw) as conn:
+                class Conn:
+                    def __getattr__(self, name):
+                        return getattr(conn, name)
+
+                    async def execute(self, sql, params=None):
+                        normalized = " ".join(str(sql).split())
+                        if "SELECT id FROM runs WHERE id = %s FOR UPDATE" in normalized and params:
+                            locked_run_order.append(_uuid.UUID(str(params[0])))
+                        return await (conn.execute(sql, params) if params is not None else conn.execute(sql))
+
+                yield Conn()
+
+    app.state.reaper.db = RecordingDb()
+    report = await app.state.reaper.reap_once()
+    assert len(report.reclaimed_engine_jobs) == 2
+    assert locked_run_order == ordered_runs
+
+    # Also verify startup reclamation locks in deterministic (run_id, id) order
+    locked_run_order.clear()
+    async with db.transaction() as conn:
+        await conn.execute(
+            """
+            UPDATE engine_jobs
+            SET status = 'LEASED', lease_owner = 'other-dead-worker', attempt = 1,
+                lease_expires_at = NOW() - interval '10 seconds'
+            WHERE run_id IN (%s, %s)
+            """,
+            (id_a, id_b),
+        )
+        await conn.execute("UPDATE runs SET status = 'RUNNING_ENGINE' WHERE id IN (%s, %s)", (id_a, id_b))
+    startup_report = await app.state.reaper.reclaim_startup_leases()
+    assert len(startup_report.reclaimed_engine_jobs) == 2
+    assert locked_run_order == ordered_runs
+
+    # Verify SQL text explicitly specifies ORDER BY run_id, id
+    reaper_src = (Path(__file__).resolve().parents[2] / "src" / "flipcheck_api" / "reaper.py").read_text(encoding="utf-8")
+    assert reaper_src.count("ORDER BY run_id ASC, id ASC") >= 2 or reaper_src.count("ORDER BY run_id, id") >= 2

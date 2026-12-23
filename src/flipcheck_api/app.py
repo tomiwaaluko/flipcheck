@@ -361,7 +361,7 @@ def create_app(
             allow_origins=origins,
             allow_methods=["GET", "POST", "OPTIONS"],
             allow_headers=["*"],
-            expose_headers=["X-AGPL-Source"],
+            expose_headers=["X-AGPL-Source", "Retry-After"],
         )
 
     app.add_middleware(RequestGuardMiddleware, max_body_bytes=MAX_REQUEST_BODY_BYTES)

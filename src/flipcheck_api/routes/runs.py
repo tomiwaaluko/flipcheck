@@ -54,6 +54,7 @@ class SseConnectionTracker:
                 429,
                 "RATE_OR_QUEUE_LIMIT",
                 "Too many concurrent SSE event streams.",
+                headers={"Retry-After": "10"},
             )
         self._total += 1
         self._per_ip[client_ip] += 1

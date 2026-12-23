@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import math
 import time
 import uuid
 from collections import OrderedDict, deque
@@ -132,10 +133,12 @@ class SlidingWindowRateLimiter:
                 bucket.popleft()
             self._hits.move_to_end(key)
         if len(bucket) >= self.max_requests:
+            retry_after = max(1, math.ceil(self.window_seconds - (now - bucket[0])))
             raise ApiError(
                 429,
                 "RATE_OR_QUEUE_LIMIT",
                 f"Rate limit exceeded: max {self.max_requests} requests per {self.window_seconds}s.",
+                headers={"Retry-After": str(retry_after)},
             )
         bucket.append(now)
 
@@ -1178,6 +1181,7 @@ class WorkflowService:
                         429,
                         "MAX_QUEUED_JOBS_EXCEEDED",
                         f"Maximum queued/running jobs ({MAX_QUEUED_JOBS}) reached.",
+                        headers={"Retry-After": "10"},
                     )
                 self.execute_rate_limiter.check_and_record(client_ip)
 
