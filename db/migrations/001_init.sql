@@ -139,7 +139,7 @@ CREATE OR REPLACE FUNCTION reject_child_delete() RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    IF TG_TABLE_NAME = 'run_steps' OR EXISTS (SELECT 1 FROM runs WHERE id = OLD.run_id) THEN
+    IF EXISTS (SELECT 1 FROM runs WHERE id = OLD.run_id) THEN
         RAISE EXCEPTION '% cannot be deleted', TG_ARGV[0];
     END IF;
     RETURN OLD;
@@ -214,14 +214,15 @@ CREATE OR REPLACE TRIGGER runs_approved_compilation_immutable
             AND NEW.active_compilation_id IS DISTINCT FROM OLD.active_compilation_id
         )
         OR (
-            OLD.status IN ('QUEUED_ENGINE', 'RUNNING_ENGINE')
+            OLD.status IN ('QUEUED_ENGINE', 'RUNNING_ENGINE', 'COMPLETE')
             AND (
                 NEW.approved_hash IS DISTINCT FROM OLD.approved_hash
                 OR NEW.active_compilation_id IS DISTINCT FROM OLD.active_compilation_id
+                OR (OLD.status = 'COMPLETE' AND NEW.status IS DISTINCT FROM OLD.status)
             )
         )
     )
-    EXECUTE FUNCTION reject_update('the active compilation of an approved or executing run');
+    EXECUTE FUNCTION reject_update('the active compilation of an approved, executing, or completed run');
 
 -- fingerprint is contracts.schemas.compute_household_fingerprint, which covers the
 -- declared entity of each input as well as its value.
@@ -301,8 +302,8 @@ CREATE TABLE IF NOT EXISTS findings (
 CREATE TABLE IF NOT EXISTS spend_ledger (
     id BIGSERIAL PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,
-    provider TEXT NOT NULL CHECK (btrim(provider) <> ''),
-    model_id TEXT NOT NULL CHECK (btrim(model_id) <> ''),
+    provider TEXT NOT NULL CHECK (regexp_replace(provider, '^\s+|\s+$', '', 'g') <> ''),
+    model_id TEXT NOT NULL CHECK (regexp_replace(model_id, '^\s+|\s+$', '', 'g') <> ''),
     estimated_usd NUMERIC(10, 6) NOT NULL CHECK (estimated_usd >= 0 AND estimated_usd < 'NaN'),
     actual_usd NUMERIC(10, 6) CHECK (actual_usd >= 0 AND actual_usd < 'NaN'),
     status TEXT NOT NULL CHECK (
@@ -352,7 +353,7 @@ BEGIN
         RAISE EXCEPTION 'spend_ledger change % -> % is not allowed', OLD.status, NEW.status;
     END IF;
     IF NEW.status = 'SETTLED' THEN
-        NEW.settled_at := COALESCE(NEW.settled_at, NOW());
+        NEW.settled_at := NOW();
     END IF;
     RETURN NEW;
 END;
@@ -412,7 +413,8 @@ BEGIN
 
     -- NaN sorts above every number, so these ranges exclude it. COALESCE excludes NULL.
     IF NOT COALESCE(
-        btrim(p_provider) <> '' AND btrim(p_model_id) <> ''
+        regexp_replace(p_provider, '^\s+|\s+$', '', 'g') <> ''
+        AND regexp_replace(p_model_id, '^\s+|\s+$', '', 'g') <> ''
         AND p_ttl_seconds BETWEEN 1 AND 3600
         AND p_estimated_usd >= 0.000001 AND p_estimated_usd < 'NaN'
         AND p_run_cap BETWEEN 0 AND 0.25
@@ -435,8 +437,8 @@ BEGIN
         COALESCE(BOOL_OR(actual_usd > estimated_usd)
             FILTER (
                 WHERE (created_at >= v_today OR settled_at >= v_today)
-                  AND lower(btrim(provider)) = lower(btrim(p_provider))
-                  AND lower(btrim(model_id)) = lower(btrim(p_model_id))
+                  AND lower(regexp_replace(provider, '^\s+|\s+$', '', 'g')) = lower(regexp_replace(p_provider, '^\s+|\s+$', '', 'g'))
+                  AND lower(regexp_replace(model_id, '^\s+|\s+$', '', 'g')) = lower(regexp_replace(p_model_id, '^\s+|\s+$', '', 'g'))
             ), FALSE)
     INTO v_run_spent, v_daily_spent, v_global_spent, v_overrun
     FROM spend_ledger
@@ -467,8 +469,8 @@ BEGIN
     )
     VALUES (
         p_run_id,
-        btrim(p_provider),
-        btrim(p_model_id),
+        regexp_replace(p_provider, '^\s+|\s+$', '', 'g'),
+        regexp_replace(p_model_id, '^\s+|\s+$', '', 'g'),
         p_estimated_usd,
         'RESERVED',
         NOW() + make_interval(secs => p_ttl_seconds)

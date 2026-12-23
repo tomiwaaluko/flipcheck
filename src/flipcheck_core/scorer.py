@@ -50,13 +50,15 @@ def values_match(expected: Any, actual: Any, output_type: Any) -> bool:
     if expected is None or actual is None:
         return False
     if kind in {"int", "float"}:
+        if type(expected) is bool or type(actual) is bool:
+            return False
         try:
             left, right = float(expected), float(actual)
         except (TypeError, ValueError, OverflowError):
             return False
         return math.isfinite(left) and math.isfinite(right) and abs(left - right) <= 1.0
     if kind in {"enum", "string"}:
-        return str(expected) == str(actual)
+        return isinstance(expected, str) and isinstance(actual, str) and expected == actual
     if kind == "bool":
         return type(expected) is bool and type(actual) is bool and expected == actual
     return type(expected) is type(actual) and expected == actual
@@ -71,6 +73,13 @@ def _sort_key_for_field(household: HouseholdInputRow, field_name: str) -> tuple[
 
 def _finding_uuid(seed: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"flipcheck-finding:{seed}")
+
+
+def _normalized_historical(historical_values: Mapping[str, Scalar] | None, household_id: str) -> Scalar:
+    if historical_values is None or household_id not in historical_values:
+        return None
+    val = canonical_output_value(historical_values[household_id])
+    return normalize_json(val) if val is not None else None
 
 
 def build_findings(
@@ -155,12 +164,12 @@ def build_findings(
         _, exp_r, eng_r = by_id[right_hh.id]
         left_ok = values_match(exp_l, eng_l, output_type)
         right_ok = values_match(exp_r, eng_r, output_type)
-        hist_mismatch = False
-        if historical_values is not None:
-            for hid, exp in ((left_hh.id, exp_l), (right_hh.id, exp_r)):
-                if hid in historical_values and historical_values[hid] is not None:
-                    if not values_match(exp, historical_values[hid], output_type):
-                        hist_mismatch = True
+        hist_l = _normalized_historical(historical_values, left_hh.id)
+        hist_r = _normalized_historical(historical_values, right_hh.id)
+        hist_mismatch = (
+            (hist_l is not None and not values_match(exp_l, hist_l, output_type))
+            or (hist_r is not None and not values_match(exp_r, hist_r, output_type))
+        )
 
         has_mismatch = (not left_ok) or (not right_ok) or hist_mismatch
         flips = outcomes_scorably_different(exp_l, exp_r)
@@ -188,27 +197,28 @@ def build_findings(
     selected_pairs.sort(key=lambda item: (not item[3], item[0], item[1].id, item[2].id))
 
     findings: list[FindingRow] = []
-    for idx, (field_name, left_hh, right_hh, has_mismatch) in enumerate(selected_pairs):
+    for idx, (field_name, left_hh, right_hh, _has_mismatch) in enumerate(selected_pairs):
         _, exp_l, eng_l = by_id[left_hh.id]
         _, exp_r, eng_r = by_id[right_hh.id]
         outputs: dict[str, Any] = {engine_version: {"left": eng_l, "right": eng_r}}
 
-        hist_only_mismatch = False
-        if historical_values is not None and left_hh.id in historical_values and right_hh.id in historical_values:
-            hist_l = normalize_json(canonical_output_value(historical_values[left_hh.id]))
-            hist_r = normalize_json(canonical_output_value(historical_values[right_hh.id]))
-            if hist_l is not None and hist_r is not None:
-                outputs["2.239.12"] = {"left": hist_l, "right": hist_r}
-                live_ok = values_match(exp_l, eng_l, output_type) and values_match(exp_r, eng_r, output_type)
-                hist_ok = values_match(exp_l, hist_l, output_type) and values_match(exp_r, hist_r, output_type)
-                hist_only_mismatch = live_ok and not hist_ok
+        live_ok = values_match(exp_l, eng_l, output_type) and values_match(exp_r, eng_r, output_type)
+        hist_l = _normalized_historical(historical_values, left_hh.id)
+        hist_r = _normalized_historical(historical_values, right_hh.id)
+        hist_mismatch = False
+        if hist_l is not None or hist_r is not None:
+            outputs["2.239.12"] = {"left": hist_l, "right": hist_r}
+            hist_mismatch = (
+                (hist_l is not None and not values_match(exp_l, hist_l, output_type))
+                or (hist_r is not None and not values_match(exp_r, hist_r, output_type))
+            )
 
-        if not has_mismatch:
-            review_label = ReviewLabel.MATCH
-        elif hist_only_mismatch and preset_disclosure:
+        if not live_ok:
+            review_label = ReviewLabel.NEEDS_REVIEW
+        elif hist_mismatch and preset_disclosure:
             review_label = ReviewLabel.KNOWN_HISTORICAL_FIX
         else:
-            review_label = ReviewLabel.NEEDS_REVIEW
+            review_label = ReviewLabel.MATCH
 
         pair_id = f"pair-{idx:04d}"
         quote_inputs = {**left_hh.inputs, **right_hh.inputs}

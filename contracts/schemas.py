@@ -23,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -200,7 +201,9 @@ def normalize_json(value: Any, depth: int = 0) -> Any:
             number = math.inf
         if not value.is_finite() or not math.isfinite(number):
             raise ValueError("numbers must be finite and within float range")
-        return value
+        if value == value.to_integral_value() and abs(value) >= 2**53 and Decimal(str(number)) != value:
+            raise ValueError("integers outside safe JSON precision are not supported")
+        return int(number) if number.is_integer() and abs(number) < 2**53 else number
     if type(value) in (int, float):
         try:
             number = float(value)
@@ -263,6 +266,8 @@ def validate_ast_bounds(rule_ast: Any) -> tuple[int, int]:
 
     if rule_ast is None:
         return (0, 0)
+    if isinstance(rule_ast, str) and rule_ast.lstrip().startswith(("[", "{")):
+        raise ValueError("rule AST must be a parsed expression, not an unparsed JSON string")
     max_depth = 0
     node_count = 0
     stack: list[tuple[Any, int]] = [(rule_ast, 0)]
@@ -318,7 +323,13 @@ class StrictModel(BaseModel):
 
     @field_validator("*", mode="before")
     @classmethod
-    def _normalize(cls, value: Any) -> Any:
+    def _normalize(cls, value: Any, info: ValidationInfo) -> Any:
+        if isinstance(value, Decimal) and info.field_name:
+            field_info = cls.model_fields.get(info.field_name)
+            if field_info is not None and field_info.annotation is Decimal:
+                if not value.is_finite():
+                    raise ValueError("numbers must be finite")
+                return value
         return normalize_json(value)
 
 
@@ -330,6 +341,12 @@ def _no_duplicate_stripped_keys(value: Any) -> Any:
             if norm_key in seen:
                 raise ValueError(f"duplicate key after whitespace stripping: {norm_key!r}")
             seen.add(norm_key)
+    return value
+
+
+def _limit_map_properties(value: dict[Any, Any]) -> dict[Any, Any]:
+    if len(value) > 64:
+        raise ValueError("mapping must have at most 64 entries")
     return value
 
 
@@ -347,7 +364,12 @@ Name = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 RuleText = Annotated[str, StringConstraints(min_length=1), AfterValidator(_limit_rule_text)]
 RuleAst = Annotated[Any, AfterValidator(_check_rule)]
 Scalar = Annotated[bool | int | float | Annotated[str, StringConstraints(max_length=500)] | None, AfterValidator(normalize_json)]
-ScalarMap = Annotated[dict[Name, Scalar], BeforeValidator(_no_duplicate_stripped_keys), Field(max_length=64)]
+ScalarMap = Annotated[
+    dict[Name, Scalar],
+    BeforeValidator(_no_duplicate_stripped_keys),
+    AfterValidator(_limit_map_properties),
+    Field(json_schema_extra={"maxProperties": 64}),
+]
 
 
 def _check_context_defaults(value: dict[str, Any]) -> dict[str, Any]:
@@ -497,7 +519,13 @@ class RunStepEvent(StrictModel):
     output_tokens: int = Field(default=0, ge=0)
     cost_usd: Decimal = Decimal("0")
     latency_ms: int = Field(default=0, ge=0)
-    payload: Annotated[dict[Name, Any], BeforeValidator(_no_duplicate_stripped_keys), Field(default_factory=dict, max_length=64), AfterValidator(_limit_payload_bytes)]
+    payload: Annotated[
+        dict[Name, Any],
+        BeforeValidator(_no_duplicate_stripped_keys),
+        AfterValidator(_limit_map_properties),
+        AfterValidator(_limit_payload_bytes),
+        Field(default_factory=dict, json_schema_extra={"maxProperties": 64}),
+    ]
     error_text: str | None = None
     created_at: str
 

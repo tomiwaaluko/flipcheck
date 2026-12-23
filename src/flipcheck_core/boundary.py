@@ -40,44 +40,52 @@ def _unique(values: Sequence[Any]) -> list[Any]:
     return out
 
 
+def _expand_numeric_anchor(anchor: float, kind: str) -> list[float | int]:
+    if kind == "int":
+        if anchor.is_integer():
+            base = int(anchor)
+            return [base - 1, base, base + 1]
+        low = math.floor(anchor)
+        high = math.ceil(anchor)
+        return [low - 1, low, high, high + 1]
+    values = [anchor - 1.0, anchor, anchor + 1.0]
+    return [int(value) if value.is_integer() else value for value in values]
+
+
 def _numeric_levels(anchors: list[float], kind: str) -> list[float | int]:
     clean = sorted({float(value) for value in anchors if math.isfinite(float(value))})
     if not clean:
         base_levels = [0.0, 1.0, 100.0]
-    else:
-        # Preserve every anchor for normal-sized tables (e.g., R12's 9 sizes,
-        # R10's 14 sizes) while thinning deterministically on huge rules.
-        max_anchors = 16
-        max_levels = 36
-        if len(clean) <= max_anchors:
-            chosen = clean
-        else:
-            chosen = sorted(
-                {clean[round(index * (len(clean) - 1) / (max_anchors - 1))] for index in range(max_anchors)}
-            )
-        base_levels = []
-        for anchor in chosen:
-            base_levels.extend([anchor - 1.0, anchor, anchor + 1.0])
-        base_levels.extend([0.0, 1.0])
-        levels: list[float | int] = []
-        for value in base_levels:
-            if kind == "int":
-                levels.append(int(round(value)))
-            elif value.is_integer():
-                levels.append(int(value))
-            else:
-                levels.append(value)
-        return _unique(levels)[:max_levels]
+        return [int(round(value)) if kind == "int" else (int(value) if value.is_integer() else value) for value in base_levels]
 
-    levels = []
-    for value in base_levels:
-        if kind == "int":
-            levels.append(int(round(value)))
-        elif value.is_integer():
-            levels.append(int(value))
-        else:
-            levels.append(value)
-    return _unique(levels)
+    # Preserve every anchor for normal-sized tables (e.g., R12's 9 sizes,
+    # R10's 14 sizes) while thinning uniformly on large anchor sets without
+    # truncating the top anchors.
+    max_anchors = 16
+    max_levels = 36
+
+    def expand(chosen: list[float]) -> list[float | int]:
+        raw: list[float | int] = []
+        for anchor in chosen:
+            raw.extend(_expand_numeric_anchor(anchor, kind))
+        raw.extend([0, 1])
+        return _unique(raw)
+
+    if len(clean) <= max_anchors:
+        levels = expand(clean)
+        if len(levels) <= max_levels:
+            return levels
+
+    budget = min(len(clean), max_levels // 3)
+    while budget >= 2:
+        indices = {round(index * (len(clean) - 1) / (budget - 1)) for index in range(budget)}
+        chosen = [clean[index] for index in sorted(indices)]
+        levels = expand(chosen)
+        if len(levels) <= max_levels:
+            return levels
+        budget -= 1
+
+    return expand([clean[0], clean[-1]])[:max_levels]
 
 
 def declared_enum_values(spec: InputFieldSpec | Mapping[str, Any]) -> list[str]:
@@ -385,6 +393,8 @@ def generate_candidates(
 def outcomes_scorably_different(left: Any, right: Any) -> bool:
     """Whether two labels differ beyond numeric tolerance (1.0)."""
 
+    if (type(left) is bool) != (type(right) is bool):
+        return True
     numeric = type(left) in {int, float} and type(right) in {int, float}
     if numeric and math.isfinite(float(left)) and math.isfinite(float(right)):
         return abs(float(left) - float(right)) > 1.0

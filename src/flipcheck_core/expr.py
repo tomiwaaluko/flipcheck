@@ -13,6 +13,7 @@ import math
 import operator
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Callable
 
 from contracts.schemas import (
@@ -141,6 +142,16 @@ def expression_variables(node: Any) -> set[str]:
     return out
 
 
+def _reject_decimal_nodes(node: Any, depth: int = 0) -> None:
+    if depth > MAX_DEPTH:
+        return
+    if isinstance(node, Decimal):
+        raise CompileError(f"unsupported literal {node!r}")
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _reject_decimal_nodes(item, depth + 1)
+
+
 def compile_expression(
     rule: Any,
     input_fields: Mapping[str, Any] | Sequence[InputFieldSpec | Mapping[str, Any]] | None = None,
@@ -169,6 +180,7 @@ def compile_expression(
     if rule is None:
         raise CompileError("rule expression cannot be null")
 
+    _reject_decimal_nodes(rule)
     try:
         normalized_rule = normalize_json(rule)
         validate_ast_bounds(normalized_rule)

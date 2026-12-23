@@ -30,7 +30,7 @@
                 }
               ]
             },
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -100,7 +100,7 @@
                 }
               ]
             },
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -163,7 +163,7 @@
                 }
               ]
             },
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -729,7 +729,7 @@
                 }
               ]
             },
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -776,7 +776,7 @@
                 }
               ]
             },
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1
@@ -1326,7 +1326,7 @@
           },
           "payload": {
             "additionalProperties": true,
-            "maxLength": 64,
+            "maxProperties": 64,
             "propertyNames": {
               "maxLength": 128,
               "minLength": 1

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from conftest import case_to_approval_target, case_to_run_request
 from contracts.schemas import DataOrigin, EngineJobRequest, ReviewLabel, compute_approval_hash, compute_household_fingerprint
-from flipcheck_core.boundary import declared_enum_values, generate_households, surface_open_questions
+from flipcheck_core.boundary import (
+    _numeric_levels,
+    declared_enum_values,
+    generate_households,
+    outcomes_scorably_different,
+    surface_open_questions,
+)
 from flipcheck_core.scorer import build_findings, values_match
 
 R12_RULE = [
@@ -219,6 +225,169 @@ def test_values_match_protocol_rules():
     assert values_match(100.0, 101.5, "float") is False
     assert values_match(True, 1, "bool") is False
     assert values_match("SEPARATE", {"_enum_name": "SEPARATE"}, "enum") is True
+    # M11: bool must not be conflated with int/float or string/enum
+    assert values_match(1, True, "int") is False
+    assert values_match(True, 1, "int") is False
+    assert values_match(0.0, False, "float") is False
+    assert values_match(1.0, True, "float") is False
+    assert values_match("1", 1, "enum") is False
+    assert values_match("True", True, "string") is False
+
+
+def test_outcomes_scorably_different_separates_bool_from_numeric():
+    """M11."""
+    assert outcomes_scorably_different(True, 1) is True
+    assert outcomes_scorably_different(False, 0) is True
+    assert outcomes_scorably_different(True, 1.0) is True
+    assert outcomes_scorably_different(True, False) is True
+    assert outcomes_scorably_different(True, True) is False
+    assert outcomes_scorably_different(10.0, 10.5) is False
+    assert outcomes_scorably_different(10.0, 11.5) is True
+
+
+def test_numeric_levels_preserves_top_anchors_and_half_integer_ints():
+    """M10."""
+    sparse_20 = [100.0 * i for i in range(1, 21)]
+    levels_20 = _numeric_levels(sparse_20, "float")
+    assert len(levels_20) <= 36
+    assert 2000 in levels_20 or 2001 in levels_20
+    assert 100 in levels_20 or 99 in levels_20
+
+    sparse_14 = [100.0 * i for i in range(1, 15)]
+    levels_14 = _numeric_levels(sparse_14, "float")
+    assert len(levels_14) <= 36
+    assert 1400 in levels_14 or 1401 in levels_14
+
+    half_int_levels = _numeric_levels([65.5], "int")
+    assert {64, 65, 66, 67} <= set(half_int_levels)
+
+    neg_half_int_levels = _numeric_levels([-2.5], "int")
+    assert {-4, -3, -2, -1} <= set(neg_half_int_levels)
+
+
+def test_h10_partial_or_undisclosed_historical_never_emits_false_needs_review():
+    """H10: matching 2.239.23 must NEVER be labeled NEEDS_REVIEW due to partial/missing 2.239.12."""
+    target = case_to_approval_target(
+        "R12",
+        clauses=R12_CLAUSES,
+        rule=R12_RULE,
+        context_defaults={"state_code": "MS"},
+    )
+    households = generate_households(target, is_preset=True)
+    eval_fn, _ = __import__("flipcheck_core.expr", fromlist=["compile_expression"]).compile_expression(
+        target.rule, target.input_fields, target.output_variable.type
+    )
+    live_vals = {hh.id: eval_fn(dict(hh.inputs)) for hh in households}
+
+    # Case 1: Only ONE side of a transition pair exists in historical_values and mismatches 2.239.12,
+    # while 2.239.23 matches 100%.
+    baseline_pairs = build_findings(target, households, live_vals)
+    assert baseline_pairs
+    first_left_id = next(
+        hh.id for hh in households if hh.inputs == baseline_pairs[0].left_inputs
+    )
+    partial_hist = {first_left_id: (not live_vals[first_left_id])}
+
+    findings_partial = build_findings(
+        target,
+        households,
+        live_vals,
+        historical_values=partial_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert findings_partial
+    assert not any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings_partial)
+    assert any(
+        f.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX and "2.239.12" in f.engine_outputs
+        for f in findings_partial
+    )
+
+    # Case 2: historical_values contains NaN (becomes None) on one side -> still no false NEEDS_REVIEW.
+    nan_hist = {first_left_id: float("nan")}
+    findings_nan = build_findings(
+        target,
+        households,
+        live_vals,
+        historical_values=nan_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert not any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings_nan)
+
+    # Case 3: Even if preset_disclosure is omitted while live 2.239.23 matches 100%, never emit NEEDS_REVIEW.
+    findings_no_disclosure = build_findings(
+        target,
+        households,
+        live_vals,
+        historical_values=partial_hist,
+        preset_disclosure=None,
+    )
+    assert not any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings_no_disclosure)
+
+    # Case 4: Real mismatch on 2.239.23 MUST still emit NEEDS_REVIEW even when historical_values also mismatches.
+    bad_live = dict(live_vals)
+    bad_live[first_left_id] = not bad_live[first_left_id]
+    findings_real_bug = build_findings(
+        target,
+        households,
+        bad_live,
+        historical_values=partial_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings_real_bug)
+
+    # Case 5: Right-side-only partial historical mismatch, and matching historical cache.
+    first_right_id = next(hh.id for hh in households if hh.inputs == baseline_pairs[0].right_inputs)
+    right_only_hist = {first_right_id: (not live_vals[first_right_id])}
+    findings_right = build_findings(
+        target,
+        households,
+        live_vals,
+        historical_values=right_only_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert not any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings_right)
+    assert any(
+        f.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX and "2.239.12" in f.engine_outputs
+        for f in findings_right
+    )
+
+    matching_hist = {first_left_id: live_vals[first_left_id], first_right_id: live_vals[first_right_id]}
+    findings_hist_match = build_findings(
+        target,
+        households,
+        live_vals,
+        historical_values=matching_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert all(f.review_label is ReviewLabel.MATCH for f in findings_hist_match)
+
+    # Case 6: Constant rule with historical mismatch and matching 2.239.23 -> KNOWN_HISTORICAL_FIX, never NEEDS_REVIEW.
+    const_target = case_to_approval_target(
+        "R23",
+        clauses=[
+            {
+                "id": "C1",
+                "type": "effective_date",
+                "quote": "Supplemental Assistance for Personal Needs (SAPN) payments, established by Indiana PL 294-2001, became effective July 1, 2002.",
+                "fields": [],
+            }
+        ],
+        rule=False,
+        context_defaults={"state_code": "IN"},
+    )
+    const_hhs = generate_households(const_target)
+    const_live = {hh.id: False for hh in const_hhs}
+    const_hist = {const_hhs[0].id: True}
+    const_findings = build_findings(
+        const_target,
+        const_hhs,
+        const_live,
+        historical_values=const_hist,
+        preset_disclosure="Known, already-fixed defect",
+    )
+    assert const_findings
+    assert not any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in const_findings)
+    assert any(f.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX for f in const_findings)
 
 
 def test_approval_hash_sensitivity_to_target_and_period_edits():

@@ -197,13 +197,20 @@ def test_ast_limits_are_exact():
 
 
 def test_ast_operator_allowlist_applies_to_drafts_and_revisions():
-    for bad in (["eval", "x"], [["var", "x"]], [], {"var": "x"}):
+    for bad in (["eval", "x"], [["var", "x"]], [], {"var": "x"}, "[1, 2", '{"a":1}'):
         with pytest.raises(ValueError, match="AST"):
             s.validate_ast_bounds(bad)
     with pytest.raises(ValidationError, match="unsupported AST operator"):
         s.CompilationPayload(clauses=CLAUSES, rule=["__import__", "os"])
     with pytest.raises(ValidationError, match="unsupported AST operator"):
         revision(rule=["not", ["__import__", "os"]])
+    # M7: unparsed JSON-array rule strings must be rejected by CompilationPayload and RevisionCreateRequest
+    with pytest.raises(ValidationError, match="AST"):
+        s.CompilationPayload(clauses=CLAUSES, rule="[1, 2")
+    with pytest.raises(ValidationError, match="AST"):
+        revision(rule="[1, 2")
+    # String literals inside an AST expression starting with '[' remain allowed
+    assert s.validate_ast_bounds(["eq", ["var", "x"], "[literal]"]) == (2, 4)
 
 
 OVERSIZED = {
@@ -264,6 +271,24 @@ def test_large_integers_do_not_collide_silently():
             approval_hash(rule=["eq", ["var", "x"], bad])
     h = approval_hash(rule=["eq", ["var", "x"], 2**53])
     assert approval_hash(rule=["eq", ["var", "x"], 2**53 + 2]) != h
+
+    # L2: Decimal values serialize cleanly through normalize_json / canonical_json,
+    # reject >2**53 precision loss, and preserve exact Decimal on cost_usd/total_cost_usd.
+    with pytest.raises(ValueError, match="precision"):
+        s.normalize_json(D("10000000000000001"))
+    assert s.normalize_json(D("12.0")) == 12
+    assert s.normalize_json(D("1.5")) == 1.5
+    assert s.canonical_json({"a": D("1.5"), "b": D("12.0")}) == '{"a":1.5,"b":12}'
+    resp = s.RunResponse(
+        id=RUN_ID,
+        status="DRAFTING",
+        jurisdiction="MS",
+        period="2026-10",
+        total_cost_usd=D("0.05"),
+        created_at="2026-12-22T00:00:00Z",
+        updated_at="2026-12-22T00:00:00Z",
+    )
+    assert resp.total_cost_usd == D("0.05")
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -669,6 +694,37 @@ def test_openapi_matches_the_design():
                 pending.append(schemas[name])
     assert used == set(schemas)
 
+    # M1: object maps must emit maxProperties: 64, never maxLength on an object schema.
+    for schema_name, prop_name in (
+        ("ApprovalPreviewRequest", "context_defaults"),
+        ("ApprovalRequest", "context_defaults"),
+        ("ApprovalTarget", "context_defaults"),
+        ("FindingRow", "left_inputs"),
+        ("FindingRow", "right_inputs"),
+        ("RunStepEvent", "payload"),
+    ):
+        prop_schema = schemas[schema_name]["properties"][prop_name]
+        assert prop_schema.get("maxProperties") == 64, f"{schema_name}.{prop_name}"
+        assert "maxLength" not in prop_schema, f"{schema_name}.{prop_name}"
+    hh_inputs_schema = s.HouseholdInputRow.model_json_schema()["properties"]["inputs"]
+    assert hh_inputs_schema.get("maxProperties") == 64
+    assert "maxLength" not in hh_inputs_schema
+    for schema_name, schema_def in schemas.items():
+        for prop_name, prop_def in schema_def.get("properties", {}).items():
+            if prop_def.get("type") == "object":
+                assert "maxLength" not in prop_def, f"{schema_name}.{prop_name}"
+
+    with pytest.raises(ValidationError):
+        approval(context_defaults={"state_code": "MS", **{f"k{i}": 1 for i in range(64)}})
+    with pytest.raises(ValidationError):
+        s.RunStepEvent(
+            step_index=0,
+            step_type="INDEX_SENTENCES",
+            status="COMPLETE",
+            payload={f"k{i}": i for i in range(65)},
+            created_at="2026-12-22T00:00:00Z",
+        )
+
 
 # ---------------------------------------------------------------------------
 # 4. SQL text against the Python enums
@@ -990,6 +1046,15 @@ async def test_approved_content_cannot_be_edited():
         await refused(pool, "UPDATE runs SET status = 'COMPLETE'")
         await pool.execute("UPDATE runs SET status = 'AWAITING_APPROVAL', updated_at = now()")
 
+        # H12: COMPLETE runs cannot be reverted to AWAITING_APPROVAL, have approved_hash cleared, or switch compilations.
+        await pool.execute("UPDATE runs SET active_compilation_id = $1, approved_hash = $2", first, HASH)
+        await pool.execute("UPDATE runs SET status = 'COMPLETE'")
+        await refused(pool, "UPDATE runs SET status = 'AWAITING_APPROVAL', approved_hash = NULL")
+        await refused(pool, "UPDATE runs SET status = 'AWAITING_APPROVAL'")
+        await refused(pool, "UPDATE runs SET active_compilation_id = $1, approved_hash = NULL", second)
+        await pool.execute(ADD_APPROVAL, uuid.uuid4(), run_id, first, "e" * 64, '{"state_code": "MS"}')
+        await refused(pool, "UPDATE runs SET approved_hash = $1", "e" * 64)
+
         # run_steps are append-only, and runs enforce jurisdiction/period format in SQL.
         await pool.execute("INSERT INTO run_steps (run_id, step_index, step_type, status) VALUES ($1, 0, 'INDEX_SENTENCES', 'COMPLETE')", run_id)
         await refused(pool, "UPDATE run_steps SET status = 'FAILED'")
@@ -1016,8 +1081,12 @@ async def test_approval_rows_are_checked():
         await refused(pool, "UPDATE runs SET active_compilation_id = $1 WHERE id = $2", uuid.uuid4(), run_id)
         await refused(pool, "UPDATE runs SET active_compilation_id = $1 WHERE id = $2", compilation_id, other_run)
         await pool.execute("UPDATE runs SET active_compilation_id = $1 WHERE id = $2", compilation_id, run_id)
+        # L1: deleting an unspent run with run_steps still cascades, while direct run_steps delete is refused.
+        await pool.execute("INSERT INTO run_steps (run_id, step_index, step_type, status) VALUES ($1, 0, 'INDEX_SENTENCES', 'COMPLETE')", run_id)
+        await refused(pool, "DELETE FROM run_steps WHERE run_id = $1", run_id)
         await pool.execute("DELETE FROM runs WHERE id = $1", run_id)
         assert await pool.fetchval("SELECT count(*) FROM approvals") == 0
+        assert await pool.fetchval("SELECT count(*) FROM run_steps WHERE run_id = $1", run_id) == 0
 
 
 @needs_database
@@ -1126,6 +1195,21 @@ async def test_reserve_spend_rejects_bad_amounts_and_caps():
         await refused(pool, "SELECT * FROM reserve_spend($1, 'p', 'm', 0.01, 0.25, 1.50, 10.00, -10)", run_id)
         await refused(pool, "SELECT * FROM reserve_spend($1, '   ', 'm', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
         await refused(pool, "SELECT * FROM reserve_spend($1, 'p', '', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
+        # M3: tab/newline/CR-only provider and model_id must be rejected in reserve_spend and spend_ledger.
+        await refused(pool, "SELECT * FROM reserve_spend($1, E'\\t\\n', 'm', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
+        await refused(pool, "SELECT * FROM reserve_spend($1, 'p', E'\\r\\t', 0.01, 0.25, 1.50, 10.00, 60)", run_id)
+        await refused(
+            pool,
+            "INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, status, expires_at)"
+            " VALUES ($1, E'\\t\\n', 'm', 0.01, 'RESERVED', now())",
+            run_id,
+        )
+        await refused(
+            pool,
+            "INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, status, expires_at)"
+            " VALUES ($1, 'p', E'\\n\\r', 0.01, 'RESERVED', now())",
+            run_id,
+        )
 
 
 @needs_database
@@ -1222,3 +1306,19 @@ async def test_an_overrun_stops_that_model_for_the_day():
         tid = await pool.fetchval("SELECT id FROM spend_ledger WHERE status = 'UNKNOWN_TIMEOUT'")
         await pool.execute(MARK, tid, "SETTLED", D("0.08"))
         assert (await reserve(pool, second))["rejection_reason"] == "ESTIMATE_OVERRUN"
+
+        # M2: backdating settled_at on UPDATE -> SETTLED must not bypass ESTIMATE_OVERRUN today.
+        await pool.execute("TRUNCATE spend_ledger")
+        await pool.execute(
+            "INSERT INTO spend_ledger (run_id, provider, model_id, estimated_usd, status, expires_at, created_at)"
+            " VALUES ($1, 'p', 'm', 0.01, 'UNKNOWN_TIMEOUT', now() - interval '2 days', now() - interval '2 days')",
+            first,
+        )
+        tid2 = await pool.fetchval("SELECT id FROM spend_ledger WHERE status = 'UNKNOWN_TIMEOUT'")
+        await pool.execute(
+            "UPDATE spend_ledger SET status = 'SETTLED', actual_usd = 0.09, settled_at = now() - interval '2 days' WHERE id = $1",
+            tid2,
+        )
+        assert (await reserve(pool, second))["rejection_reason"] == "ESTIMATE_OVERRUN"
+        # M3: whitespace variants (tab/newline) around provider/model_id still match overrun check.
+        assert (await pool.fetchrow("SELECT * FROM reserve_spend($1, E'\\tP\\n', E' m\\t', 0.01, $2, $3, $4)", second, *CAPS))["rejection_reason"] == "ESTIMATE_OVERRUN"
