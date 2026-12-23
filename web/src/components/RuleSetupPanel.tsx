@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { AlertCircle, BookOpen, Check, Play, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, BookOpen, Check, Loader2, Play, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { LinkifiedText } from "@/components/LinkifiedText";
 import { LIVE_ENGINE_VERSION, MAX_RULE_TEXT_BYTES } from "@/lib/config";
 import { friendlyEntityLabel, friendlyFieldLabel } from "@/lib/copy";
 import { isHttpsUrl, utf8ByteLength } from "@/lib/safety";
@@ -21,6 +22,8 @@ interface RuleSetupPanelProps {
   engineVars: EngineVariablesResponse | null;
   engineVarsLoading: boolean;
   engineVarsError: string | null;
+  /** True while the rules engine is still warming up and the list is being asked for again automatically. */
+  engineStarting?: boolean;
   submitting: boolean;
   submitError: string | null;
   onRetryBootstrap: () => void;
@@ -38,6 +41,7 @@ export function RuleSetupPanel({
   engineVars,
   engineVarsLoading,
   engineVarsError,
+  engineStarting = false,
   submitting,
   submitError,
   onRetryBootstrap,
@@ -346,8 +350,8 @@ export function RuleSetupPanel({
                       {preset.request.rule_text}
                     </p>
                     {preset.disclosure ? (
-                      <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-950">
-                        {preset.disclosure}
+                      <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-950 [overflow-wrap:anywhere]">
+                        <LinkifiedText text={preset.disclosure} />
                       </p>
                     ) : null}
                   </div>
@@ -569,11 +573,34 @@ export function RuleSetupPanel({
                   </p>
                 </div>
                 <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                  {engineVars ? `${engineVars.output_variables.length} choices` : "loading…"}
+                  {engineVars
+                    ? `${engineVars.output_variables.length} choices`
+                    : engineStarting
+                      ? "engine starting…"
+                      : engineVarsError
+                        ? "not loaded"
+                        : "loading…"}
                 </span>
               </div>
 
-              {engineVarsError ? (
+              {engineStarting && !engineVars ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded border border-blue-200 bg-blue-50 p-3 text-xs text-blue-950"
+                >
+                  <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-700" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold">The rules engine is starting</p>
+                    <p className="mt-0.5">
+                      This takes about half a minute after the server starts. The lists below fill in by
+                      themselves as soon as it is ready — there is no need to reload the page. The example rules
+                      already work.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              {engineVarsError && !engineStarting ? (
                 <div className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
                   <p>The list of testable answers and household facts could not be loaded.</p>
                   <details className="mt-1 text-red-800">
@@ -628,7 +655,9 @@ export function RuleSetupPanel({
                       />
                     </div>
                     <div className="max-h-40 overflow-y-auto rounded-md border border-slate-200 divide-y divide-slate-100">
-                      {engineVarsLoading ? (
+                      {engineStarting && !engineVars ? (
+                        <p className="p-3 text-xs text-slate-500">Waiting for the rules engine to start…</p>
+                      ) : engineVarsLoading ? (
                         <p className="p-3 text-xs text-slate-500">Loading testable answers…</p>
                       ) : filteredOutputs.length === 0 ? (
                         <p className="p-3 text-xs text-slate-500">No matching answers.</p>
