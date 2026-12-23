@@ -19,7 +19,8 @@ import {
   resolveNullBranchesInAst,
   summarizeClauseCompilation,
 } from "@/lib/ast";
-import { friendlyClauseType, friendlyFieldLabel, friendlySourceOrigin, humanizeIdentifier } from "@/lib/copy";
+import { LinkifiedText } from "@/components/LinkifiedText";
+import { describeRevisionOrigin, friendlyClauseType, friendlyFieldLabel, humanizeIdentifier } from "@/lib/copy";
 import { segmentHighlightedText } from "@/lib/highlight";
 import { formatScalar, safeHttpsHref } from "@/lib/safety";
 import type {
@@ -32,7 +33,23 @@ import type {
   RunResponse,
   Scalar,
   SourceExcerpt,
+  SuggestedPresetRevision,
 } from "@/lib/types";
+
+/** Longest text the API accepts as the answer to an open question. */
+const MAX_ANSWER_CHARS = 500;
+
+/**
+ * Checker notes that this panel already states in its own words (counts of
+ * undecided branches, unanswered questions and unmatched sentences).
+ */
+function isRestatedCheckerWarning(warning: string): boolean {
+  return (
+    /^\d+ undecided null branch/i.test(warning) ||
+    /^\d+ open question\(s\) await/i.test(warning) ||
+    /^\d+ unmapped sentence/i.test(warning)
+  );
+}
 
 interface ApprovalGatePanelProps {
   run: RunResponse;
@@ -57,6 +74,13 @@ interface ApprovalGatePanelProps {
     reviewerLabel: string
   ) => Promise<void>;
   onTestStaleExecute?: (staleHash: string) => Promise<void>;
+  /**
+   * A correction for this example that a person wrote after seeing the engine's answers
+   * (never model output). Offered as a button that only fills the editor.
+   */
+  suggestedRevision?: SuggestedPresetRevision | null;
+  /** State that was confirmed when this run was approved, when the page was reloaded afterwards. */
+  initialStateCode?: string | null;
 }
 
 const CLAUSE_TYPES: ClauseType[] = [
@@ -94,6 +118,8 @@ export function ApprovalGatePanel({
   onPreviewApproval,
   onApprove,
   onTestStaleExecute,
+  suggestedRevision = null,
+  initialStateCode = null,
 }: ApprovalGatePanelProps) {
   const [draftClauses, setDraftClauses] = useState<ClauseSpec[]>(compilation.clauses);
   const [draftQuestions, setDraftQuestions] = useState<OpenQuestion[]>(compilation.open_questions);
@@ -107,9 +133,12 @@ export function ApprovalGatePanel({
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
   const [showAblation, setShowAblation] = useState<boolean>(false);
 
-  const [stateCode, setStateCode] = useState<string>(run.jurisdiction);
+  const [stateCode, setStateCode] = useState<string>(initialStateCode || run.jurisdiction);
+  const [stateEdited, setStateEdited] = useState<boolean>(false);
   const [reviewerLabel, setReviewerLabel] = useState<string>("human_reviewer");
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [acceptOpenItems, setAcceptOpenItems] = useState<boolean>(false);
+  const [suggestionLoaded, setSuggestionLoaded] = useState<boolean>(false);
 
   useEffect(() => {
     setDraftClauses(compilation.clauses);
@@ -118,6 +147,8 @@ export function ApprovalGatePanel({
     setRuleParseError(null);
     setEditingClauseIdx(null);
     setHasUnsavedEdits(false);
+    setAcceptOpenItems(false);
+    setSuggestionLoaded(false);
   }, [compilation]);
 
   const parsedDraftRule = useMemo(() => {
@@ -143,11 +174,15 @@ export function ApprovalGatePanel({
     approvalPreview?.target.compilation_id === compilation.id &&
     String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
 
+  // The server clears approved_hash whenever a revision is saved, so a non-empty hash means the
+  // saved rule is approved. After a page reload there may be no preview in memory; then the lock
+  // holds until the person changes the state field.
   const isLocked =
     Boolean(run.approved_hash) &&
     !hasUnsavedEdits &&
-    previewMatchesState &&
-    approvalPreview?.approval_hash === run.approved_hash;
+    (approvalPreview
+      ? previewMatchesState && approvalPreview.approval_hash === run.approved_hash
+      : !stateEdited);
 
   const isRunImmutable =
     run.status === "QUEUED_ENGINE" || run.status === "RUNNING_ENGINE" || run.status === "COMPLETE";
@@ -163,6 +198,26 @@ export function ApprovalGatePanel({
 
   function handleClauseChange(idx: number, patch: Partial<ClauseSpec>) {
     setDraftClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
+    setHasUnsavedEdits(true);
+  }
+
+  /**
+   * Puts the hand-written correction into the editor. It never saves or approves:
+   * the person still has to press "Save my revision" and then approve.
+   */
+  function handleLoadSuggestedRevision() {
+    if (!suggestedRevision) return;
+    setRuleJsonText(JSON.stringify(suggestedRevision.rule, null, 2) ?? "null");
+    setRuleParseError(null);
+    setShowAstEditor(true);
+    // When the correction leaves no branch undecided, it is the answer to the open questions.
+    if (findNullBranches(suggestedRevision.rule).length === 0) {
+      const answer = suggestedRevision.approval_text.trim().slice(0, MAX_ANSWER_CHARS);
+      if (answer) {
+        setDraftQuestions((prev) => prev.map((q) => (q.resolved_value === null ? { ...q, resolved_value: answer } : q)));
+      }
+    }
+    setSuggestionLoaded(true);
     setHasUnsavedEdits(true);
   }
 
@@ -183,16 +238,13 @@ export function ApprovalGatePanel({
   const normalizedState = stateCode.trim().toUpperCase();
   const stateValid = /^[A-Z]{2}$/.test(normalizedState);
   const unresolvedQuestions = draftQuestions.filter((q) => q.resolved_value === null);
-  const approvalBlockers: string[] = [];
-  if (!compilation.checker_valid) {
-    approvalBlockers.push("the automatic quote and logic checks have not passed");
-  }
-  if (unresolvedQuestions.length > 0) {
-    approvalBlockers.push(
-      `${unresolvedQuestions.length} open question${unresolvedQuestions.length === 1 ? "" : "s"} still unresolved`
-    );
-  }
-  const approvalInputsReady = approvalBlockers.length === 0;
+  const otherCheckerWarnings = compilation.checker_warnings.filter((w) => !isRestatedCheckerWarning(w));
+  const fromSavedWalkthrough = run.data_origin === "RECORDED_TRACE";
+  // Approval needs the automatic checks to pass (the server refuses otherwise). Unanswered
+  // questions and undecided branches do not make approval impossible: the person can accept
+  // them knowingly, so nobody is left stuck with a rule they cannot approve.
+  const hasOpenItems = unresolvedQuestions.length > 0 || nullBranches.length > 0;
+  const approvalInputsReady = compilation.checker_valid && (!hasOpenItems || acceptOpenItems);
 
   return (
     <section aria-label="Clause-by-clause human approval gate" className="space-y-4">
@@ -205,7 +257,8 @@ export function ApprovalGatePanel({
                 3. Review the rule, then approve it
               </h2>
               <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                Revision {compilation.revision} · {friendlySourceOrigin(compilation.source_origin)}
+                Revision {compilation.revision} ·{" "}
+                {describeRevisionOrigin(compilation.source_origin, compilation.revision, fromSavedWalkthrough)}
               </span>
               {compilation.checker_valid ? (
                 <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-900">
@@ -220,9 +273,19 @@ export function ApprovalGatePanel({
               )}
             </div>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
-              Compare each quote with the numbers and branches Flipcheck compiled. Answer every unresolved question,
+              Compare each quote with the numbers and branches Flipcheck compiled. Answer the open questions,
               then lock your approval. Any later edit breaks the lock and must be approved again before testing.
             </p>
+            {compilation.notes.trim() ? (
+              <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-700 [overflow-wrap:anywhere]">
+                <span className="font-semibold">
+                  {compilation.source_origin === "HUMAN_REVISION"
+                    ? "Note from the person who wrote this rule: "
+                    : "Note written by the model with this draft: "}
+                </span>
+                <LinkifiedText text={compilation.notes.trim()} />
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -260,7 +323,11 @@ export function ApprovalGatePanel({
 
       {compilation.abstain ? (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
-          <p className="font-semibold">The model did not draft a complete rule</p>
+          <p className="font-semibold">
+            {compilation.source_origin === "HUMAN_REVISION"
+              ? "This saved rule is not complete"
+              : "The model did not draft a complete rule"}
+          </p>
           <p className="mt-1">{compilation.abstain_reason || "No abstain reason provided."}</p>
           <p className="mt-1 text-amber-900">
             You can answer the unresolved questions or edit the clauses and structured rule logic, then save your revision.
@@ -347,9 +414,9 @@ export function ApprovalGatePanel({
               These gaps are shown so no part of the official text is silently skipped.
             </p>
 
-            {compilation.unmapped_sentences.length === 0 && compilation.checker_warnings.length === 0 ? (
+            {compilation.unmapped_sentences.length === 0 ? (
               <p className="mt-2 rounded bg-white/80 px-3 py-2 text-xs text-emerald-900">
-                Every official sentence is matched to a quoted clause, with no automatic-check warnings.
+                Every official sentence is matched to a quoted clause.
               </p>
             ) : (
               <div className="mt-2 space-y-2 text-xs">
@@ -359,11 +426,6 @@ export function ApprovalGatePanel({
                       Sentence #{u.index}
                     </span>
                     {u.reason}
-                  </div>
-                ))}
-                {compilation.checker_warnings.map((w, idx) => (
-                  <div key={idx} className="rounded border border-amber-200 bg-white p-2 text-[11px] text-amber-950">
-                    Warning: {w}
                   </div>
                 ))}
               </div>
@@ -471,6 +533,43 @@ export function ApprovalGatePanel({
               </div>
             )}
           </div>
+
+          {suggestedRevision && !isRunImmutable ? (
+            <div
+              role="region"
+              aria-label="Hand-written correction for this example"
+              className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950 shadow-sm"
+            >
+              <h3 className="text-sm font-semibold">A hand-written correction is available for this example</h3>
+              <p className="mt-1 leading-relaxed [overflow-wrap:anywhere]">
+                <LinkifiedText text={suggestedRevision.note} />
+              </p>
+              <p className="mt-1.5 leading-relaxed">
+                <span className="font-semibold">What the correction says: </span>
+                {suggestedRevision.approval_text}
+              </p>
+              <p className="mt-1.5 leading-relaxed text-indigo-900">
+                Some corrections cannot be given as a single true/false or number answer above, so you can load this
+                one into the rule editor instead. Loading only fills the editor. Nothing is saved or approved until
+                you press “Save my revision” and then approve the rule yourself.
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleLoadSuggestedRevision}
+                  className="rounded-md border border-indigo-700 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  Load the hand-written correction into the editor
+                </button>
+                {suggestionLoaded && hasUnsavedEdits ? (
+                  <span role="status" className="font-medium text-indigo-900">
+                    Loaded into the editor below — not saved and not approved yet.
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {/* Compiled Clauses + Thresholds beside Quotes */}
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
@@ -690,6 +789,7 @@ export function ApprovalGatePanel({
                   value={stateCode}
                   onChange={(e) => {
                     setStateCode(e.target.value.toUpperCase());
+                    setStateEdited(true);
                   }}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
                 />
@@ -733,11 +833,79 @@ export function ApprovalGatePanel({
 
             {!isRunImmutable ? (
               <div className="mt-4 space-y-2">
-                {approvalBlockers.length > 0 ? (
-                  <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                    Approval is blocked because {approvalBlockers.join(" and ")}. Answer every question, save the
-                    revision, then preview the approval fingerprint.
-                  </p>
+                {!compilation.checker_valid ? (
+                  <div
+                    role="alert"
+                    className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+                  >
+                    <p className="font-semibold">This rule cannot be approved yet</p>
+                    <p className="mt-0.5">
+                      The automatic quote and logic checks have not passed. Fix the rule or its quotes, save your
+                      revision, and the checks run again.
+                    </p>
+                    {otherCheckerWarnings.length > 0 ? (
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 [overflow-wrap:anywhere]">
+                        {otherCheckerWarnings.map((w, idx) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {compilation.checker_valid && (hasOpenItems || otherCheckerWarnings.length > 0) ? (
+                  <div
+                    role="note"
+                    aria-label="Warnings to read before approving"
+                    className="rounded border-2 border-amber-400 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"
+                  >
+                    <p className="flex items-center gap-1.5 font-semibold">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                      Read this before you approve
+                    </p>
+                    <ul className="mt-1.5 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                      {nullBranches.length > 0 ? (
+                        <li>
+                          <strong>
+                            {nullBranches.length} part{nullBranches.length === 1 ? "" : "s"} of this rule{" "}
+                            {nullBranches.length === 1 ? "is" : "are"} still undecided.
+                          </strong>{" "}
+                          A household that lands on an undecided part gets no expected answer, so it is left out of
+                          the comparison with the engine instead of being tested.
+                        </li>
+                      ) : null}
+                      {unresolvedQuestions.length > 0 ? (
+                        <li>
+                          <strong>
+                            {unresolvedQuestions.length} question{unresolvedQuestions.length === 1 ? "" : "s"} above{" "}
+                            {unresolvedQuestions.length === 1 ? "is" : "are"} still unanswered.
+                          </strong>{" "}
+                          The approval will record {unresolvedQuestions.length === 1 ? "it" : "them"} as unanswered.
+                        </li>
+                      ) : null}
+                      {otherCheckerWarnings.map((w, idx) => (
+                        <li key={idx}>The automatic checks also reported: {w}</li>
+                      ))}
+                    </ul>
+                    {hasOpenItems ? (
+                      <>
+                        <p className="mt-1.5">
+                          You can answer the questions and save your revision first. Or, if you want to approve the
+                          rule exactly as it is, tick the box.
+                        </p>
+                        <label className="mt-1.5 flex items-start gap-2 font-medium">
+                          <input
+                            type="checkbox"
+                            checked={acceptOpenItems}
+                            disabled={busy || hasUnsavedEdits}
+                            onChange={(e) => setAcceptOpenItems(e.target.checked)}
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300"
+                          />
+                          <span>I have read this and want to approve the rule with these parts left open</span>
+                        </label>
+                      </>
+                    ) : null}
+                  </div>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
                 <button

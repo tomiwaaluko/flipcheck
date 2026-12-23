@@ -231,8 +231,10 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
     expect(screen.getByText(/Sentence #1/i)).toBeInTheDocument();
     // Highlight is a real keyboard-focusable button, not a click-only mark/div
     expect(screen.getByRole("button", { name: /C3 \$52,034\.45/i })).toBeInTheDocument();
-    // The unresolved model question must be answered before approval can be previewed
-    expect(screen.getByText(/Approval is blocked because 1 open question/i)).toBeInTheDocument();
+    // An unanswered question keeps approval locked until the person answers it or knowingly accepts it
+    expect(screen.getByRole("note", { name: "Warnings to read before approving" })).toHaveTextContent(
+      "1 question above is still unanswered."
+    );
     expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();
   });
 
@@ -263,7 +265,7 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
       />
     );
 
-    expect(screen.queryByText(/Approval is blocked/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("note", { name: "Warnings to read before approving" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeEnabled();
   });
 

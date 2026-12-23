@@ -1,0 +1,191 @@
+import React from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
+import type { SuggestedPresetRevision } from "@/lib/types";
+import { INPUT_FIELDS, SOURCES, makeCompilation, makeRun } from "./fixtures";
+
+type PanelProps = React.ComponentProps<typeof ApprovalGatePanel>;
+
+function renderPanel(overrides: Partial<PanelProps> = {}) {
+  const props: PanelProps = {
+    run: makeRun(),
+    sources: SOURCES,
+    inputFields: INPUT_FIELDS,
+    compilation: makeCompilation(),
+    approvalPreview: null,
+    lastLockedHash: null,
+    busy: false,
+    errorMsg: null,
+    onSaveRevision: vi.fn(async () => {}),
+    onPreviewApproval: vi.fn(async () => {}),
+    onApprove: vi.fn(async () => {}),
+    ...overrides,
+  };
+  return { props, ...render(<ApprovalGatePanel {...props} />) };
+}
+
+const previewButton = () => screen.getByRole("button", { name: /Preview approval fingerprint/i });
+
+describe("undecided-branch warning sits beside the approve button (F9)", () => {
+  it("shows the warning in the approval box, not under the 'not yet matched' heading", () => {
+    renderPanel();
+    const warning = screen.getByRole("note", { name: "Warnings to read before approving" });
+    expect(warning).toHaveTextContent("1 part of this rule is still undecided.");
+    expect(warning).toHaveTextContent(/left out of the comparison with the engine instead of being tested/);
+    expect(warning).toHaveTextContent("1 question above is still unanswered.");
+
+    const unmatchedHeading = screen.getByText(/Parts of the official text not yet matched \(0\)/);
+    const unmatchedBox = unmatchedHeading.closest("div")!.parentElement!;
+    expect(unmatchedBox).not.toHaveTextContent(/undecided/i);
+    expect(unmatchedBox).toHaveTextContent("Every official sentence is matched to a quoted clause.");
+
+    // The warning and the approve button are in the same box.
+    const approveBox = warning.closest("div.space-y-2")!;
+    expect(within(approveBox as HTMLElement).getByRole("button", { name: /Approve and lock this rule/ })).toBeInTheDocument();
+  });
+});
+
+describe("a person is never left unable to approve (F1)", () => {
+  it("lets the person approve with open parts after reading the warning", () => {
+    const { props } = renderPanel();
+    expect(previewButton()).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "I have read this and want to approve the rule with these parts left open" })
+    );
+    expect(previewButton()).toBeEnabled();
+    fireEvent.click(previewButton());
+    expect(props.onPreviewApproval).toHaveBeenCalledWith(props.compilation.id, "MS");
+  });
+
+  it("does not treat a null inside a lookup as an undecided branch", () => {
+    renderPanel({
+      compilation: makeCompilation({
+        rule: [
+          "le",
+          ["var", "ms_ccpp_countable_income"],
+          ["coalesce", ["if", ["eq", ["var", "spm_unit_size"], 2], 4336.2, null], 5000],
+        ],
+        open_questions: [],
+        checker_warnings: [],
+      }),
+    });
+    expect(screen.queryByRole("note", { name: "Warnings to read before approving" })).not.toBeInTheDocument();
+    expect(previewButton()).toBeEnabled();
+  });
+
+  it("can still approve when the server keeps a question open for a lookup null the answer controls cannot fill", () => {
+    renderPanel({
+      compilation: makeCompilation({
+        rule: [
+          "le",
+          ["var", "ms_ccpp_countable_income"],
+          ["coalesce", ["if", ["eq", ["var", "spm_unit_size"], 2], 4336.2, null], 5000],
+        ],
+        open_questions: [
+          { id: "Q_AUTO_1", prompt: "Answered earlier", default_assumption: "", resolved_value: false, affected_clause_ids: [] },
+          { id: "Q_AUTO_2", prompt: "Asked again by the server", default_assumption: "", resolved_value: null, affected_clause_ids: [] },
+        ],
+        checker_warnings: ["1 open question(s) await human resolution"],
+      }),
+    });
+    const warning = screen.getByRole("note", { name: "Warnings to read before approving" });
+    expect(warning).toHaveTextContent("1 question above is still unanswered.");
+    expect(warning).not.toHaveTextContent(/undecided/);
+    expect(previewButton()).toBeDisabled();
+    fireEvent.click(within(warning).getByRole("checkbox"));
+    expect(previewButton()).toBeEnabled();
+  });
+
+  it("still refuses approval while the automatic checks fail, and says why", () => {
+    renderPanel({
+      compilation: makeCompilation({
+        checker_valid: false,
+        checker_warnings: ["compile error: unknown field foo", "1 open question(s) await human resolution"],
+      }),
+    });
+    expect(screen.getByText("This rule cannot be approved yet")).toBeInTheDocument();
+    expect(screen.getByText("compile error: unknown field foo")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /approve the rule with these parts left open/ })).not.toBeInTheDocument();
+    expect(previewButton()).toBeDisabled();
+  });
+});
+
+describe("hand-written correction button (D5)", () => {
+  const suggestion: SuggestedPresetRevision = {
+    note: "Written by a person after seeing engine behavior; it is not model output. Post-hoc review artifact.",
+    approval_text: "25 if married filing separately, otherwise 50.",
+    rule: ["if", ["var", "eligible"], ["if", ["eq", ["var", "filing_status"], "SEPARATE"], 25, 50], 0],
+  };
+
+  it("is not shown when the example has no hand-written correction", () => {
+    renderPanel({ suggestedRevision: null });
+    expect(screen.queryByRole("button", { name: /Load the hand-written correction/ })).not.toBeInTheDocument();
+  });
+
+  it("loads the correction into the editor with its note, without saving or approving", () => {
+    const { props } = renderPanel({ suggestedRevision: suggestion });
+    const region = screen.getByRole("region", { name: "Hand-written correction for this example" });
+    expect(region).toHaveTextContent("Written by a person after seeing engine behavior; it is not model output.");
+    expect(region).toHaveTextContent("Nothing is saved or approved until you press “Save my revision”");
+
+    fireEvent.click(within(region).getByRole("button", { name: "Load the hand-written correction into the editor" }));
+
+    expect(props.onSaveRevision).not.toHaveBeenCalled();
+    expect(props.onPreviewApproval).not.toHaveBeenCalled();
+    expect(props.onApprove).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("not saved and not approved yet");
+    expect(screen.getByText(/Unsaved edits: save your revision/)).toBeInTheDocument();
+    expect(JSON.parse((screen.getByLabelText(/Advanced rule logic JSON/) as HTMLTextAreaElement).value)).toEqual(
+      suggestion.rule
+    );
+    // Approval stays locked until the person saves and approves.
+    expect(previewButton()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Approve and lock this rule/ })).toBeDisabled();
+  });
+
+  it("sends the correction only when the person presses save", () => {
+    const { props } = renderPanel({ suggestedRevision: suggestion });
+    fireEvent.click(screen.getByRole("button", { name: "Load the hand-written correction into the editor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
+    expect(props.onSaveRevision).toHaveBeenCalledTimes(1);
+    const payload = (props.onSaveRevision as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload.rule).toEqual(suggestion.rule);
+    expect(payload.base_compilation_id).toBe(props.compilation.id);
+    // The correction decides the open branch, so its text is recorded as the answer to the open question.
+    expect(payload.open_questions[0].resolved_value).toBe(suggestion.approval_text);
+  });
+
+  it("is hidden once the run can no longer be edited", () => {
+    renderPanel({ suggestedRevision: suggestion, run: makeRun({ status: "COMPLETE", approved_hash: "a".repeat(64) }) });
+    expect(screen.queryByRole("button", { name: /Load the hand-written correction/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("approval state after a page reload (D1)", () => {
+  it("shows the lock from the server's approved hash even without a preview in memory", () => {
+    renderPanel({ run: makeRun({ approved_hash: "c".repeat(64) }) });
+    expect(screen.getAllByText(/Approved and locked/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/fingerprint cccccccccccc/)).toBeInTheDocument();
+    // Changing the state afterwards means the shown state is no longer what was approved.
+    fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "NJ" } });
+    expect(screen.getByText(/Approval no longer matches this rule/)).toBeInTheDocument();
+  });
+
+  it("starts from the state that was approved", () => {
+    renderPanel({ run: makeRun({ approved_hash: "c".repeat(64), jurisdiction: "US" }), initialStateCode: "NJ" });
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NJ");
+  });
+
+  it("labels who wrote the revision and shows its note", () => {
+    renderPanel({
+      compilation: makeCompilation({
+        source_origin: "HUMAN_REVISION",
+        notes: "Hand-authored cached compilation, not a model output; no model call was made.",
+      }),
+    });
+    expect(screen.getByText(/Revision 1 · written by a person, not a model/)).toBeInTheDocument();
+    expect(screen.getByText("Note from the person who wrote this rule:")).toBeInTheDocument();
+    expect(screen.getByText(/Hand-authored cached compilation, not a model output/)).toBeInTheDocument();
+  });
+});
