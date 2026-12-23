@@ -17,7 +17,38 @@ from contracts.schemas import ExportBundle
 
 BUNDLE_JSON_NAME = "bundle.json"
 BUNDLE_TEST_NAME = "test_flipcheck_bundle.py"
+HOUSEHOLDS_JSON_NAME = "households.json"
+README_NAME = "README.txt"
 STATIC_TEST_PATH = Path(__file__).resolve().parent / "static_bundle" / BUNDLE_TEST_NAME
+
+README_TEXT = """Flipcheck evidence package
+
+Contents:
+- bundle.json: the approved rule, approval target, findings, provenance labels, and
+  self-checking approval hash.
+- households.json: every deterministic boundary household generated for this run,
+  with the approved rule's expected answer and each saved engine answer used in the
+  comparison. The version summaries in this file are counts of households, not
+  household pairs.
+- test_flipcheck_bundle.py: a static offline pytest module.
+
+How to run the offline check from a fresh extraction:
+  python -m pytest -q test_flipcheck_bundle.py
+
+What the check proves:
+- the JSON files are well formed and internally consistent;
+- approval_hash is recomputed from the complete approval target;
+- the stored expected answers are reproduced by the approved rule using the
+  bundled expression interpreter;
+- the advertised household counts can be recomputed from households.json alone.
+
+What it does not prove:
+- that the approved rule is legally or politically correct;
+- that engine answers were produced by a particular machine or software build;
+- that a household absent from an engine version was evaluated by that version;
+- that this package is independent accuracy evidence. It is an inspection and
+  regression package, not proof of correctness.
+"""
 
 
 class ExportBundleError(ValueError):
@@ -63,14 +94,58 @@ def bundle_json_bytes(bundle: dict[str, Any] | ExportBundle) -> bytes:
         raise ExportBundleError(f"bundle.json is not canonical JSON serializable: {exc}") from exc
 
 
-def build_export_zip(bundle: dict[str, Any] | ExportBundle) -> bytes:
-    """Build a deterministic ZIP containing exactly bundle.json and the static pytest file."""
+def _canonical_json_bytes(payload: Any, label: str) -> bytes:
+    try:
+        return (
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n"
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ExportBundleError(f"{label} is not canonical JSON serializable: {exc}") from exc
 
-    payload = bundle_json_bytes(bundle)
-    test_payload = static_test_bytes()
+
+def households_json_bytes(households_payload: dict[str, Any]) -> bytes:
+    required = {"schema_version", "run_id", "approval_hash", "households_tested", "versions", "households"}
+    if not isinstance(households_payload, dict) or set(households_payload) != required:
+        raise ExportBundleError("households.json payload has the wrong top-level shape")
+    if households_payload["schema_version"] != "flipcheck-households/v1":
+        raise ExportBundleError("households.json payload has an unsupported schema_version")
+    if not isinstance(households_payload["households"], list):
+        raise ExportBundleError("households.json households must be a list")
+    if households_payload["households_tested"] != len(households_payload["households"]):
+        raise ExportBundleError("households.json households_tested does not match its rows")
+    return _canonical_json_bytes(households_payload, "households.json")
+
+
+def _empty_households_payload(bundle: ExportBundle) -> dict[str, Any]:
+    return {
+        "schema_version": "flipcheck-households/v1",
+        "run_id": str(bundle.run_id),
+        "approval_hash": bundle.approval_hash,
+        "households_tested": 0,
+        "versions": [],
+        "households": [],
+    }
+
+
+def _export_parts(
+    bundle: dict[str, Any] | ExportBundle, households_payload: dict[str, Any] | None = None
+) -> list[tuple[str, bytes]]:
+    validated = validate_bundle_payload(bundle)
+    household_payload = _empty_households_payload(validated) if households_payload is None else households_payload
+    return [
+        (README_NAME, README_TEXT.encode("utf-8")),
+        (BUNDLE_JSON_NAME, bundle_json_bytes(validated)),
+        (HOUSEHOLDS_JSON_NAME, households_json_bytes(household_payload)),
+        (BUNDLE_TEST_NAME, static_test_bytes()),
+    ]
+
+
+def build_export_zip(bundle: dict[str, Any] | ExportBundle, households_payload: dict[str, Any] | None = None) -> bytes:
+    """Build a deterministic ZIP containing the README, bundle, households file and static pytest file."""
+
     out = BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, data in ((BUNDLE_JSON_NAME, payload), (BUNDLE_TEST_NAME, test_payload)):
+        for name, data in _export_parts(bundle, households_payload):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
@@ -78,19 +153,29 @@ def build_export_zip(bundle: dict[str, Any] | ExportBundle) -> bytes:
     return out.getvalue()
 
 
-def write_export_bundle(bundle: dict[str, Any] | ExportBundle, output_dir: str | Path) -> dict[str, Path]:
-    """Write ``bundle.json`` and the static pytest file into ``output_dir``.
+def write_export_bundle(
+    bundle: dict[str, Any] | ExportBundle,
+    output_dir: str | Path,
+    households_payload: dict[str, Any] | None = None,
+) -> dict[str, Path]:
+    """Write the complete offline export package into ``output_dir``.
 
     Returns the written paths. Existing files are overwritten only after the
     bundle has validated, so a malformed input cannot leave a partial export.
     """
 
-    json_payload = bundle_json_bytes(bundle)
-    test_payload = static_test_bytes()
+    parts = _export_parts(bundle, households_payload)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
-    bundle_path = destination / BUNDLE_JSON_NAME
-    test_path = destination / BUNDLE_TEST_NAME
-    bundle_path.write_bytes(json_payload)
-    test_path.write_bytes(test_payload)
-    return {"bundle_json": bundle_path, "test_file": test_path}
+    written: dict[str, Path] = {}
+    key_by_name = {
+        README_NAME: "readme",
+        BUNDLE_JSON_NAME: "bundle_json",
+        HOUSEHOLDS_JSON_NAME: "households_json",
+        BUNDLE_TEST_NAME: "test_file",
+    }
+    for name, payload in parts:
+        path = destination / name
+        path.write_bytes(payload)
+        written[key_by_name[name]] = path
+    return written

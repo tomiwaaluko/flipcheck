@@ -1,7 +1,7 @@
 """Repeatable Docker end-to-end integration test for Flipcheck Wave 1.
 
-Starts a postgres:17-alpine container (`zyx-int-pg`) and the built Flipcheck
-app container (`zyx-int-app`) on a dedicated bridge network (`zyx-int-net`) with
+Starts a postgres:17-alpine container (`e2e-pg`) and the built Flipcheck
+app container (`e2e-app`) on a dedicated bridge network (`e2e-net`) with
 a 2 GB / 2 CPU limit and a local fake Anthropic model server (zero real API
 calls or spending). Verifies the full flow:
   1. Container startup, /health, /api/source, and warm /engine/variables
@@ -22,15 +22,18 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
 import uuid
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -40,6 +43,8 @@ import httpx
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from contracts.schemas import (  # noqa: E402
     DEFAULT_REASONING_EFFORT,
@@ -48,11 +53,12 @@ from contracts.schemas import (  # noqa: E402
     ExportBundle,
     RunStepEvent,
 )
+from flipcheck_api.presets import get_preset_document  # noqa: E402
 
-NETWORK_NAME = "zyx-int-net"
-PG_CONTAINER = "zyx-int-pg"
-APP_CONTAINER = "zyx-int-app"
-APP_IMAGE = "zyx-int-app:latest"
+NETWORK_NAME = "e2e-net"
+PG_CONTAINER = "e2e-pg"
+APP_CONTAINER = "e2e-app"
+APP_IMAGE = "e2e-app:latest"
 RSS_WATCHDOG_BYTES = 1_400_000_000
 
 R12_CLAUSES = [
@@ -406,7 +412,7 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
                 "-e",
                 "FLIPCHECK_ENV=production",
                 "-e",
-                "DATABASE_URL=postgresql://postgres:postgres@zyx-int-pg:5432/flipcheck",
+                "DATABASE_URL=postgresql://postgres:postgres@e2e-pg:5432/flipcheck",
                 "-e",
                 "RUN_MIGRATIONS=1",
                 "-e",
@@ -429,6 +435,10 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
                 "FLIPCHECK_EXIT_ON_RSS=1",
                 "-e",
                 "FLIPCHECK_EXIT_ON_TIMEOUT=1",
+                "-e",
+                "FLIPCHECK_CLIENT_IP_SOURCE=direct",
+                "-e",
+                "SEED_HISTORICAL_CACHE=1",
                 APP_IMAGE,
             ]
         )
@@ -475,27 +485,15 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             measurements["input_fields_count"] = len(vars_json["input_fields"])
 
             print("[4/10] Verifying custom-run field validation rejects unsupported fields...")
-            r12_raw = json.loads(
-                (REPO_ROOT / "experiments" / "flipcheck-heldout" / "corpus" / "public" / "R12.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            r12_rule_text = "\n\n".join(src["text"] for src in r12_raw["sources"])
-            custom_payload = {
-                "case_id": None,
-                "rule_text": r12_rule_text,
-                "sources": r12_raw["sources"],
-                "output_variable": r12_raw["output_variable"],
-                "input_fields": r12_raw["input_fields"],
-                "jurisdiction": r12_raw["jurisdiction"],
-                "period": r12_raw["period"],
-                "use_cached_preset": False,
-            }
+            r12_document = get_preset_document("R12")
+            assert r12_document is not None
+            custom_payload = r12_document.request.model_dump(mode="json")
+            custom_payload["use_cached_preset"] = False
             bad_payload = {
                 **custom_payload,
                 "input_fields": [
-                    {**r12_raw["input_fields"][0], "name": "nonexistent_var_xyz"},
-                    *r12_raw["input_fields"][1:],
+                    {**custom_payload["input_fields"][0], "name": "nonexistent_var_xyz"},
+                    *custom_payload["input_fields"][1:],
                 ],
             }
             r_bad = client.post("/runs", json=bad_payload, headers={"Idempotency-Key": "e2e-bad-field"})
@@ -623,7 +621,10 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             )
 
             print("[7/10] Executing on real policyengine-us==2.239.23 and killing app container mid-job...")
-            r_exec = client.post(f"/runs/{run_id}/execute", json={"approval_hash": hash_final})
+            r_exec = client.post(
+                f"/runs/{run_id}/execute",
+                json={"approval_hash": hash_final, "include_seeded_historical": True},
+            )
             assert r_exec.status_code == 202, r_exec.text
             job_initial = r_exec.json()
             assert job_initial["status"] in {"QUEUED", "LEASED"}
@@ -677,15 +678,72 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             assert any(
                 f["changed_field"] == "ms_ccpp_countable_income"
                 and f["left_inputs"].get("spm_unit_size") == 2
-                and f["review_label"] == "MATCH"
+                and f["review_label"] in {"MATCH", "KNOWN_HISTORICAL_FIX"}
                 for f in findings
             )
+            assert any(f["review_label"] == "KNOWN_HISTORICAL_FIX" and f["preset_disclosure"] for f in findings)
             measurements["findings_count"] = len(findings)
+            measurements["known_historical_fix_count"] = sum(
+                1 for f in findings if f["review_label"] == "KNOWN_HISTORICAL_FIX"
+            )
 
             r_export = client.get(f"/runs/{run_id}/export")
             assert r_export.status_code == 200
             bundle = ExportBundle.model_validate(r_export.json())
             assert bundle.approval_hash == hash_final
+
+            r_extras = client.get("/presets/R12/extras")
+            assert r_extras.status_code == 200, r_extras.text
+            extras = r_extras.json()
+            assert extras["has_saved_older_results"] is True
+            assert extras["older_engine_version"] == "2.239.12"
+            assert extras["suggested_revision"] is not None
+
+            r_summary = client.get(f"/runs/{run_id}/household-summary")
+            assert r_summary.status_code == 200, r_summary.text
+            household_summary = r_summary.json()
+            assert household_summary["households_tested"] == 252
+            summary_by_role = {row["role"]: row for row in household_summary["versions"]}
+            assert summary_by_role["current"]["households_compared"] == 252
+            assert summary_by_role["current"]["households_differing"] == 0
+            assert summary_by_role["saved_older"]["households_compared"] == 252
+            assert summary_by_role["saved_older"]["households_differing"] == 39
+            measurements["household_summary"] = household_summary
+
+            r_zip = client.get(f"/runs/{run_id}/export.zip")
+            assert r_zip.status_code == 200, r_zip.text
+            assert r_zip.headers["content-type"].startswith("application/zip")
+            assert "attachment" in r_zip.headers["content-disposition"]
+            with zipfile.ZipFile(io.BytesIO(r_zip.content)) as archive:
+                assert sorted(archive.namelist()) == [
+                    "README.txt",
+                    "bundle.json",
+                    "households.json",
+                    "test_flipcheck_bundle.py",
+                ]
+                households_payload = json.loads(archive.read("households.json").decode("utf-8"))
+            assert households_payload["households_tested"] == 252
+            zip_older = next(row for row in households_payload["versions"] if row["role"] == "saved_older")
+            assert zip_older["households_compared"] == 252
+            assert zip_older["households_differing"] == 39
+
+            extract_dir = REPO_ROOT / ".tmp" / f"e2e-export-{uuid.uuid4().hex[:8]}"
+            extract_dir.mkdir(parents=True, exist_ok=False)
+            try:
+                with zipfile.ZipFile(io.BytesIO(r_zip.content)) as archive:
+                    archive.extractall(extract_dir)
+                offline = subprocess.run(
+                    [sys.executable, "-m", "pytest", "-q", str(extract_dir / "test_flipcheck_bundle.py")],
+                    cwd=extract_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                assert offline.returncode == 0, offline.stdout + offline.stderr
+                assert "7 passed" in offline.stdout
+            finally:
+                shutil.rmtree(extract_dir, ignore_errors=True)
+            measurements["export_zip_offline_test"] = "7 passed"
 
             # SSE full stream & Last-Event-ID replay
             r_sse_all = client.get(f"/runs/{run_id}/events")
@@ -702,6 +760,13 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             assert resumed_ids == [i for i in all_ids if i > resume_from]
 
             # Verify zero duplicate evaluations across crash & resume
+            execute_gate_steps = [
+                ev
+                for _id, ev in all_events
+                if ev.step_type.value == "APPROVAL_GATE" and ev.payload.get("action") == "execute_queued"
+            ]
+            assert execute_gate_steps
+            assert all(ev.status.value == "COMPLETE" for ev in execute_gate_steps)
             gen_steps = [ev for _id, ev in all_events if ev.step_type.value == "GENERATE_BOUNDARIES"]
             chunk_steps = [ev for _id, ev in all_events if ev.step_type.value == "ENGINE_CHUNK"]
             assert len(gen_steps) == 2
@@ -737,11 +802,35 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             )
             pg_results_count = int(pg_count_res.stdout.strip())
             assert pg_results_count == job_final["progress_total"]
+            pg_seed_count_res = _run(
+                [
+                    "docker",
+                    "exec",
+                    PG_CONTAINER,
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "flipcheck",
+                    "-tAc",
+                    "SELECT COUNT(*) FROM engine_results WHERE engine_version = '2.239.12'",
+                ]
+            )
+            assert int(pg_seed_count_res.stdout.strip()) == 272
+            manual_seed = _run(["docker", "exec", APP_CONTAINER, "python", "/app/scripts/seed_cache.py"])
+            manual_seed_summary = json.loads(manual_seed.stdout)
+            assert manual_seed_summary["rows_seen"] == 272
+            assert manual_seed_summary["engine_results_inserted"] == 0
+            measurements["seeded_historical_results_count"] = 272
+            measurements["manual_seed_command"] = "idempotent re-run inserted 0 rows"
             measurements["total_evaluated_across_crash"] = total_evaluated
             measurements["pg_engine_results_count"] = pg_results_count
             measurements["sse_event_count"] = len(all_events)
 
             print("[10/10] Measuring process RSS under 2 GB / 2 CPU limit...")
+            app_logs = _run(["docker", "logs", APP_CONTAINER], check=False)
+            combined_logs = app_logs.stdout + app_logs.stderr
+            assert "client_ip_resolved source=direct" in combined_logs
             rss_info = _measure_container_rss()
             assert rss_info["proc_rss_bytes"] < RSS_WATCHDOG_BYTES
             measurements["rss"] = rss_info
@@ -754,7 +843,7 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Flipcheck Wave 1 Docker E2E suite.")
-    parser.add_argument("--keep-image", action="store_true", help="Keep zyx-int-app image after completion")
+    parser.add_argument("--keep-image", action="store_true", help="Keep e2e-app image after completion")
     args = parser.parse_args()
     result = run_e2e(keep_image=args.keep_image)
     print(json.dumps(result, indent=2, sort_keys=True))

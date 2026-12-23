@@ -67,3 +67,15 @@ def test_env_example_and_dockerignore_present():
     dockerignore = _require_repo_file(".dockerignore").read_text(encoding="utf-8")
     for entry in (".git/", ".tmp/", ".env", "tests/"):
         assert entry in dockerignore
+
+
+def test_wave2_f12_seed_cache_is_shipped_and_documented():
+    dockerfile = _require_repo_file("Dockerfile").read_text(encoding="utf-8")
+    assert "scripts/seed_cache.py" in dockerfile
+    deploy = _require_repo_file("docs/DEPLOY.md").read_text(encoding="utf-8")
+    assert "SEED_HISTORICAL_CACHE=1" in deploy
+    assert "python /app/scripts/seed_cache.py" in deploy
+    env_example = _require_repo_file(".env.example").read_text(encoding="utf-8")
+    assert "SEED_HISTORICAL_CACHE=1" in env_example
+    dockerignore = _require_repo_file(".dockerignore").read_text(encoding="utf-8")
+    assert "!scripts/seed_cache.py" in dockerignore

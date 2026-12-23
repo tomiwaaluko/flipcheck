@@ -14,6 +14,8 @@ from contracts.schemas import ApprovalTarget, ExportBundle, FindingRow, compute_
 from flipcheck_api.exporter import (
     BUNDLE_JSON_NAME,
     BUNDLE_TEST_NAME,
+    HOUSEHOLDS_JSON_NAME,
+    README_NAME,
     ExportBundleError,
     build_export_zip,
     bundle_json_bytes,
@@ -92,21 +94,25 @@ def test_zip_contains_exactly_static_test_and_schema_validated_bundle(tmp_path: 
     assert first == second, "ZIP packaging should be deterministic for the same bundle"
 
     with zipfile.ZipFile(io.BytesIO(first)) as archive:
-        assert sorted(archive.namelist()) == [BUNDLE_JSON_NAME, BUNDLE_TEST_NAME]
+        assert sorted(archive.namelist()) == [README_NAME, BUNDLE_JSON_NAME, HOUSEHOLDS_JSON_NAME, BUNDLE_TEST_NAME]
         assert archive.read(BUNDLE_TEST_NAME) == static_test_bytes()
         bundle_payload = archive.read(BUNDLE_JSON_NAME)
+        households_payload = json.loads(archive.read(HOUSEHOLDS_JSON_NAME).decode("utf-8"))
+        assert "does not prove" in archive.read(README_NAME).decode("utf-8")
 
     assert bundle_payload == bundle_json_bytes(bundle)
     decoded = json.loads(bundle_payload.decode("utf-8"))
     assert decoded["approval_hash"] == bundle.approval_hash
     assert len(decoded["findings"]) == 1
+    assert households_payload["run_id"] == str(bundle.run_id)
+    assert households_payload["households_tested"] == 0
 
 
 def test_exported_bundle_runs_offline_with_pytest(tmp_path: Path) -> None:
     extract_zip(build_export_zip(make_bundle()), tmp_path)
     result = run_exported_pytest(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "5 passed" in result.stdout
+    assert "7 passed" in result.stdout
 
 
 def test_malformed_bundle_json_is_rejected_offline(tmp_path: Path) -> None:

@@ -7,10 +7,12 @@ import os
 
 from fastapi import APIRouter, HTTPException, Request
 
-from contracts.api import _responses
+from contracts.api import NOT_FOUND, _responses
 from contracts.schemas import (
     EngineVariablesResponse,
+    PresetExtrasResponse,
     PresetResponse,
+    SuggestedPresetRevision,
     SourceOfferResponse,
     UpstreamPackageOffer,
 )
@@ -100,6 +102,47 @@ async def get_source() -> SourceOfferResponse:
 async def list_presets(request: Request) -> list[PresetResponse]:
     presets = request.app.state.presets
     return list(presets.list_presets())
+
+
+@router.get("/presets/{case_id}/extras", responses=_responses(200, NOT_FOUND))
+async def get_preset_extras(request: Request, case_id: str) -> PresetExtrasResponse:
+    """Preset disclosure and hand-written post-hoc correction metadata."""
+    presets = request.app.state.presets
+    getter = getattr(presets, "get_preset_document", None)
+    document = getter(case_id) if callable(getter) else None
+    if document is None:
+        raise ApiError(404, "NOT_FOUND", f"Preset {case_id} not found.")
+
+    historical = document.provenance.get("historical_engine_results") or {}
+    has_saved_older = bool(document.seeded_historical_results)
+    older_version = historical.get("engine_version") if has_saved_older else None
+
+    suggested: SuggestedPresetRevision | None = None
+    approved = document.provenance.get("approved_rule") or {}
+    if (
+        isinstance(approved, dict)
+        and approved.get("rule") is not None
+        and approved.get("approval_text")
+        and approved.get("note")
+        and approved.get("written_after_seeing_engine_behavior") is True
+    ):
+        note = (
+            "Written by a person after seeing engine behavior; it is not model output. "
+            + str(approved["note"])
+        )
+        suggested = SuggestedPresetRevision(
+            note=note,
+            approval_text=str(approved["approval_text"]),
+            rule=approved["rule"],
+        )
+
+    return PresetExtrasResponse(
+        case_id=document.case_id,
+        disclosure=document.disclosure,
+        has_saved_older_results=has_saved_older,
+        older_engine_version=older_version,
+        suggested_revision=suggested,
+    )
 
 
 @router.get("/engine/variables", responses=_responses(200))

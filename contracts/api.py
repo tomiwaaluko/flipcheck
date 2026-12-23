@@ -11,7 +11,7 @@ import json
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException
@@ -28,6 +28,8 @@ from contracts.schemas import (
     ExecuteRequest,
     ExportBundle,
     FindingRow,
+    HouseholdSummaryResponse,
+    PresetExtrasResponse,
     PresetResponse,
     RevisionCreateRequest,
     RunCreateRequest,
@@ -49,6 +51,12 @@ BODY = {400: "MALFORMED_BODY", 413: "BODY_TOO_LARGE", **INVALID}
 
 class EventStream(StreamingResponse):
     media_type = "text/event-stream"
+
+
+def _zip_responses(errors: dict[int, str] | None = None) -> dict[int | str, dict[str, Any]]:
+    out = _responses(200, errors)
+    out[200]["content"] = {"application/zip": {"schema": {"type": "string", "format": "binary"}}}
+    return out
 
 
 def _responses(
@@ -138,6 +146,12 @@ def get_source() -> SourceOfferResponse:
 
 @app.get("/presets", responses=_responses(200))
 def list_presets() -> list[PresetResponse]:
+    raise NotImplementedError
+
+
+@app.get("/presets/{case_id}/extras", responses=_responses(200, NOT_FOUND))
+def get_preset_extras(case_id: str) -> PresetExtrasResponse:
+    """Preset disclosure and hand-written post-hoc correction metadata."""
     raise NotImplementedError
 
 
@@ -239,6 +253,18 @@ def get_findings(run_id: UUID) -> list[FindingRow]:
 
 @app.get("/runs/{run_id}/export", responses=_responses(200, NOT_FOUND))
 def export_bundle(run_id: UUID) -> ExportBundle:
+    raise NotImplementedError
+
+
+@app.get("/runs/{run_id}/export.zip", response_class=Response, responses=_zip_responses(NOT_FOUND))
+def export_bundle_zip(run_id: UUID):
+    """Download bundle.json, test_flipcheck_bundle.py, households.json and README.txt as one zip archive."""
+    raise NotImplementedError
+
+
+@app.get("/runs/{run_id}/household-summary", responses=_responses(200, NOT_FOUND))
+def get_household_summary(run_id: UUID) -> HouseholdSummaryResponse:
+    """Per-engine household counts: tested/compared/differing households, not result pairs."""
     raise NotImplementedError
 
 

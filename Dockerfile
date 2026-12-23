@@ -24,6 +24,7 @@ COPY --chown=appuser:appuser contracts /app/contracts
 COPY --chown=appuser:appuser db /app/db
 COPY --chown=appuser:appuser src /app/src
 COPY --chown=appuser:appuser data/presets /app/data/presets
+COPY --chown=appuser:appuser scripts/seed_cache.py /app/scripts/seed_cache.py
 
 USER appuser
 

@@ -243,3 +243,12 @@ async def test_seed_cache_populates_engine_results_idempotently(db) -> None:
     assert rows == [
         {"engine_version": "2.239.12", "data_origin": "SEEDED_HISTORICAL_CACHE", "count": 272}
     ]
+
+
+def test_wave2_f10_tmp_provenance_paths_are_labeled_not_committed() -> None:
+    for case_id in ("R05", "R12"):
+        document = get_preset_document(case_id)
+        assert document is not None
+        historical = document.provenance["historical_engine_results"]
+        for key in ("input_file", "output_file"):
+            assert historical[key].startswith("local generated artifact (not committed): .tmp/")

@@ -12,7 +12,8 @@ __pycache__/
 !.env.example
 docs/
 experiments/
-scripts/
+scripts/*
+!scripts/seed_cache.py
 tests/
 third_party/
 web/

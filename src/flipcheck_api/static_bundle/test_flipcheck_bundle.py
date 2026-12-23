@@ -76,6 +76,24 @@ def bundle() -> dict:
     return _load_bundle()
 
 
+def _load_households() -> dict:
+    path = Path(__file__).with_name("households.json")
+    if not path.is_file():
+        _fail("households.json is missing beside test_flipcheck_bundle.py")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_object_without_duplicates)
+    except Exception as exc:
+        _fail(f"households.json is malformed JSON: {exc}")
+    if not isinstance(value, dict):
+        _fail("households.json top level must be an object")
+    return value
+
+
+@pytest.fixture(scope="module")
+def households() -> dict:
+    return _load_households()
+
+
 def _normalize(value, depth=0):
     if depth > 100:
         raise ValueError("JSON nesting too deep")
@@ -332,3 +350,66 @@ def test_expected_values_are_reproduced_by_approved_rule(bundle):
             assert _values_match(expected, reproduced, output_type), (
                 f"{finding['pair_id']} {side}: stored expected value is not reproduced by the approved rule"
             )
+
+
+def test_households_file_shape_and_cross_file_identity(bundle, households):
+    assert set(households) == {
+        "schema_version", "run_id", "approval_hash", "households_tested", "versions", "households"
+    }
+    assert households["schema_version"] == "flipcheck-households/v1"
+    assert households["run_id"] == bundle["run_id"]
+    assert households["approval_hash"] == bundle["approval_hash"]
+    assert isinstance(households["households"], list)
+    assert households["households_tested"] == len(households["households"])
+    assert isinstance(households["versions"], list)
+    for version in households["versions"]:
+        assert set(version) == {"engine_version", "role", "households_compared", "households_differing"}
+        assert version["engine_version"] in ALLOWED_ENGINE_VERSIONS
+        assert version["role"] in {"current", "saved_older"}
+        assert type(version["households_compared"]) is int and version["households_compared"] >= 0
+        assert type(version["households_differing"]) is int and version["households_differing"] >= 0
+
+
+def test_household_expected_answers_and_advertised_counts_are_reproducible(bundle, households):
+    target = bundle["target"]
+    output_type = target["output_variable"]["type"]
+    declared = {field["name"] for field in target["input_fields"]}
+    actual_counts = {
+        version["engine_version"]: {"compared": 0, "differing": 0}
+        for version in households["versions"]
+    }
+    for household in households["households"]:
+        assert set(household) == {"id", "inputs", "results"}
+        assert isinstance(household["id"], str) and household["id"]
+        _validate_scalar_map(household["inputs"], f"households.{household['id']}.inputs")
+        assert set(household["inputs"]) <= declared
+        assert isinstance(household["results"], list)
+        expected_seen = None
+        for result in household["results"]:
+            assert set(result) == {"engine_version", "role", "engine_answer", "expected_answer", "differs"}
+            assert result["engine_version"] in actual_counts
+            assert result["role"] in {"current", "saved_older"}
+            assert _is_scalar(result["engine_answer"])
+            assert _is_scalar(result["expected_answer"])
+            if expected_seen is None:
+                expected_seen = result["expected_answer"]
+            else:
+                assert result["expected_answer"] == expected_seen
+            compared = result["expected_answer"] is not None and result["engine_answer"] is not None
+            differs = bool(
+                compared and not _values_match(result["expected_answer"], result["engine_answer"], output_type)
+            )
+            assert result["differs"] is differs
+            if compared:
+                actual_counts[result["engine_version"]]["compared"] += 1
+            if differs:
+                actual_counts[result["engine_version"]]["differing"] += 1
+        reproduced = _eval_rule(target["rule"], household["inputs"])
+        assert _values_match(expected_seen, reproduced, output_type), (
+            f"household {household['id']}: expected answer is not reproduced by the approved rule"
+        )
+
+    for version in households["versions"]:
+        counts = actual_counts[version["engine_version"]]
+        assert version["households_compared"] == counts["compared"]
+        assert version["households_differing"] == counts["differing"]

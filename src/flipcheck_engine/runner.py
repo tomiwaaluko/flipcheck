@@ -190,6 +190,10 @@ def _trigger_graceful_restart(*, force_exit_delay: float = 10.0) -> None:
     os._exit(1)
 
 
+def completion_grace_seconds(timeout_seconds: float) -> float:
+    return min(5.0, max(0.5, float(timeout_seconds) * 0.05))
+
+
 def _resolve_rss_limit(max_rss_bytes: int | None) -> int:
     if max_rss_bytes is not None:
         return max_rss_bytes
@@ -335,7 +339,6 @@ def _evaluate_individual(
         return HouseholdResult(household_id=row.id, value=None, error=str(exc)[:2000])
     finally:
         del simulation
-        gc.collect()
 
 
 def _evaluate_subchunk_vectorized(
@@ -371,7 +374,6 @@ def _evaluate_subchunk_vectorized(
         ]
     finally:
         del simulation
-        gc.collect()
 
 
 def _map_variable_type(value_type: Any) -> str | None:
@@ -620,6 +622,7 @@ def evaluate_chunk(
                         )
                         for idx, res in paired:
                             results_by_index[idx] = res
+                        gc.collect()
                     except Exception:
                         for idx, row in subchunk:
                             if stop_event.is_set() or time.monotonic() >= deadline:
@@ -631,6 +634,7 @@ def evaluate_chunk(
                                 output_period,
                                 row,
                             )
+                            gc.collect()
             except BaseException as exc:  # pragma: no cover - defensive boundary
                 worker_error.append(exc)
             finally:
@@ -643,7 +647,11 @@ def evaluate_chunk(
         finished = done_event.wait(timeout=remaining)
         if not finished:
             stop_event.set()
+            finished = done_event.wait(timeout=completion_grace_seconds(resolved_timeout))
             worker_thread.join(timeout=0.05)
+        if not finished and len(results_by_index) == len(indexed_rows):
+            finished = True
+        if not finished:
             partial = tuple(
                 results_by_index[i] for i in range(len(indexed_rows)) if i in results_by_index
             )

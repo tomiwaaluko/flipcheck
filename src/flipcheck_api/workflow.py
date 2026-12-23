@@ -34,9 +34,12 @@ from contracts.schemas import (
     ExecuteRequest,
     ExportBundle,
     FindingRow,
+    HouseholdSummaryResponse,
+    HouseholdVersionSummary,
     InputFieldSpec,
     LEASE_TTL_SECONDS,
     LIVE_ENGINE_VERSION,
+    MAX_OPEN_QUESTIONS,
     MAX_QUEUED_JOBS,
     MAX_RULE_JSON_BYTES,
     OpenQuestion,
@@ -55,9 +58,12 @@ from contracts.schemas import (
     UnmappedSentence,
     check_declared_fields,
     compute_approval_hash,
+    compute_household_fingerprint,
     compute_request_hash,
+    normalize_json,
 )
 from flipcheck_core.boundary import find_undecided_null_branches
+from flipcheck_core.scorer import canonical_output_value, values_match
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
 from flipcheck_api.exporter import validate_bundle_payload
@@ -67,6 +73,7 @@ from flipcheck_api.ports import (
     EngineVariablesPort,
     PresetPort,
     invoke_compile_expression,
+    invoke_generate_households,
     is_compile_error,
 )
 
@@ -915,6 +922,12 @@ class WorkflowService:
                 period=run_row["period"],
             )
             surfaced_questions = self.core.surface_open_questions(body.rule, body.clauses, body.open_questions)
+            if len(surfaced_questions) > MAX_OPEN_QUESTIONS:
+                raise ApiError(
+                    422,
+                    "VALIDATION_ERROR",
+                    f"This rule requires {len(surfaced_questions)} open questions, over the limit of {MAX_OPEN_QUESTIONS}.",
+                )
             payload = CompilationPayload(
                 clauses=body.clauses,
                 rule=body.rule,
@@ -1216,7 +1229,7 @@ class WorkflowService:
                     conn,
                     run_id=run_id,
                     step_type=StepType.APPROVAL_GATE.value,
-                    status=StepStatus.PENDING.value,
+                    status=StepStatus.COMPLETE.value,
                     payload={
                         "action": "execute_queued",
                         "approval_hash": body.approval_hash,
@@ -1327,12 +1340,16 @@ class WorkflowService:
             )
         return result
 
-    async def export_bundle(self, run_id: UUID) -> ExportBundle:
+    async def _load_completed_export_context(
+        self, run_id: UUID
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], ApprovalTarget, bool, bool]:
         async with self.db.connection() as conn:
             run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
             run_row = await run_cur.fetchone()
             if run_row is None:
                 raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if run_row["status"] != RunStatus.COMPLETE.value:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} has no completed export.")
             if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
                 raise ApiError(404, "NOT_FOUND", f"Run {run_id} has no active approved target to export.")
 
@@ -1349,10 +1366,144 @@ class WorkflowService:
             if comp_row is None or app_row is None:
                 raise ApiError(404, "NOT_FOUND", f"Approval artifacts for run {run_id} not found.")
 
-        findings = await self.get_findings(run_id)
+            step_cur = await conn.execute(
+                """
+                SELECT payload_json
+                FROM run_steps
+                WHERE run_id = %s AND step_type = 'APPROVAL_GATE'
+                ORDER BY step_index DESC
+                LIMIT 5
+                """,
+                (run_id,),
+            )
+            gate_steps = await step_cur.fetchall()
+
         target = build_approval_target_from_rows(
             run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
         )
+        pseudo_req = RunCreateRequest(
+            case_id=run_row["case_id"],
+            rule_text=target.rule_text,
+            sources=target.sources,
+            output_variable=target.output_variable,
+            input_fields=target.input_fields,
+            jurisdiction=target.jurisdiction,
+            period=target.period,
+        )
+        is_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"]) is not None
+        include_historical = False
+        if is_preset:
+            for step in gate_steps:
+                payload = _loads_if_str(step["payload_json"]) or {}
+                if payload.get("action") == "execute_queued":
+                    include_historical = bool(payload.get("include_seeded_historical", False))
+                    break
+        return run_row, comp_row, app_row, target, is_preset, include_historical
+
+    async def _build_household_evidence(
+        self, run_id: UUID
+    ) -> tuple[dict[str, Any], HouseholdSummaryResponse, dict[str, Any]]:
+        run_row, _comp_row, _app_row, target, is_preset, include_historical = await self._load_completed_export_context(
+            run_id
+        )
+        households = invoke_generate_households(self.core, target, is_preset=is_preset)
+        evaluate_rule, _meta = invoke_compile_expression(self.core, target.rule, target)
+        fp_by_id = {
+            household.id: compute_household_fingerprint(household.inputs, target.input_fields)
+            for household in households
+        }
+
+        versions: list[tuple[str, str]] = [(LIVE_ENGINE_VERSION, "current")]
+        if include_historical:
+            versions.append(("2.239.12", "saved_older"))
+
+        results_by_version: dict[str, dict[str, Any]] = {version: {} for version, _role in versions}
+        all_fps = sorted(set(fp_by_id.values()))
+        if all_fps:
+            async with self.db.connection() as conn:
+                cur = await conn.execute(
+                    """
+                    SELECT engine_version, household_fingerprint, output_json
+                    FROM engine_results
+                    WHERE engine_version = ANY(%s)
+                      AND period = %s
+                      AND output_var_name = %s
+                      AND household_fingerprint = ANY(%s)
+                    """,
+                    ([version for version, _role in versions], target.period, target.output_variable.name, all_fps),
+                )
+                for row in await cur.fetchall():
+                    if row["engine_version"] in results_by_version:
+                        results_by_version[row["engine_version"]][row["household_fingerprint"]] = _loads_if_str(
+                            row["output_json"]
+                        )
+
+        archive_households: list[dict[str, Any]] = []
+        counters: dict[str, dict[str, int]] = {
+            version: {"compared": 0, "differing": 0} for version, _role in versions
+        }
+        for household in households:
+            expected_raw = evaluate_rule(dict(household.inputs))
+            expected = normalize_json(canonical_output_value(expected_raw))
+            fingerprint = fp_by_id[household.id]
+            result_entries: list[dict[str, Any]] = []
+            for version, role in versions:
+                actual = results_by_version[version].get(fingerprint)
+                compared = expected is not None and actual is not None
+                differs = bool(compared and not values_match(expected, actual, target.output_variable.type))
+                if compared:
+                    counters[version]["compared"] += 1
+                if differs:
+                    counters[version]["differing"] += 1
+                result_entries.append(
+                    {
+                        "engine_version": version,
+                        "role": role,
+                        "engine_answer": actual,
+                        "expected_answer": expected,
+                        "differs": differs,
+                    }
+                )
+            archive_households.append({"id": household.id, "inputs": household.inputs, "results": result_entries})
+
+        version_summaries = [
+            HouseholdVersionSummary(
+                engine_version=version,
+                role=role,
+                households_compared=counters[version]["compared"],
+                households_differing=counters[version]["differing"],
+            )
+            for version, role in versions
+        ]
+        summary = HouseholdSummaryResponse(
+            run_id=run_id,
+            households_tested=len(households),
+            versions=version_summaries,
+        )
+        archive_payload = {
+            "schema_version": "flipcheck-households/v1",
+            "run_id": str(run_id),
+            "approval_hash": run_row["approved_hash"],
+            "households_tested": len(households),
+            "versions": [item.model_dump(mode="json") for item in version_summaries],
+            "households": archive_households,
+        }
+        return run_row, summary, archive_payload
+
+    async def household_summary(self, run_id: UUID) -> HouseholdSummaryResponse:
+        _run_row, summary, _archive_payload = await self._build_household_evidence(run_id)
+        return summary
+
+    async def household_export_payload(self, run_id: UUID) -> dict[str, Any]:
+        _run_row, _summary, archive_payload = await self._build_household_evidence(run_id)
+        return archive_payload
+
+    async def export_bundle(self, run_id: UUID) -> ExportBundle:
+        run_row, _comp_row, _app_row, target, _is_preset, _include_historical = await self._load_completed_export_context(
+            run_id
+        )
+
+        findings = await self.get_findings(run_id)
         approval_hash = compute_approval_hash(target)
 
         versions = [LIVE_ENGINE_VERSION]

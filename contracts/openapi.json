@@ -798,6 +798,70 @@
         "title": "FindingRow",
         "type": "object"
       },
+      "HouseholdSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "households_tested": {
+            "minimum": 0.0,
+            "title": "Households Tested",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/HouseholdVersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "households_tested",
+          "versions"
+        ],
+        "title": "HouseholdSummaryResponse",
+        "type": "object"
+      },
+      "HouseholdVersionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "households_compared": {
+            "minimum": 0.0,
+            "title": "Households Compared",
+            "type": "integer"
+          },
+          "households_differing": {
+            "minimum": 0.0,
+            "title": "Households Differing",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "current",
+              "saved_older"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_version",
+          "role",
+          "households_compared",
+          "households_differing"
+        ],
+        "title": "HouseholdVersionSummary",
+        "type": "object"
+      },
       "InputFieldSpec": {
         "additionalProperties": false,
         "properties": {
@@ -944,6 +1008,51 @@
           "definition"
         ],
         "title": "OutputVariableSpec",
+        "type": "object"
+      },
+      "PresetExtrasResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "disclosure": {
+            "title": "Disclosure",
+            "type": "string"
+          },
+          "has_saved_older_results": {
+            "title": "Has Saved Older Results",
+            "type": "boolean"
+          },
+          "older_engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older Engine Version"
+          },
+          "suggested_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedPresetRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "disclosure",
+          "has_saved_older_results"
+        ],
+        "title": "PresetExtrasResponse",
         "type": "object"
       },
       "PresetResponse": {
@@ -1482,6 +1591,29 @@
         "title": "StepType",
         "type": "string"
       },
+      "SuggestedPresetRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_text": {
+            "title": "Approval Text",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule"
+          }
+        },
+        "required": [
+          "note",
+          "approval_text",
+          "rule"
+        ],
+        "title": "SuggestedPresetRevision",
+        "type": "object"
+      },
       "UnmappedSentence": {
         "additionalProperties": false,
         "properties": {
@@ -1656,6 +1788,83 @@
           }
         },
         "summary": "List Presets"
+      }
+    },
+    "/presets/{case_id}/extras": {
+      "get": {
+        "description": "Preset disclosure and hand-written post-hoc correction metadata.",
+        "operationId": "get_preset_extras",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetExtrasResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Preset Extras"
       }
     },
     "/runs": {
@@ -2629,6 +2838,85 @@
         "summary": "Export Bundle"
       }
     },
+    "/runs/{run_id}/export.zip": {
+      "get": {
+        "description": "Download bundle.json, test_flipcheck_bundle.py, households.json and README.txt as one zip archive.",
+        "operationId": "export_bundle_zip",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Export Bundle Zip"
+      }
+    },
     "/runs/{run_id}/findings": {
       "get": {
         "operationId": "get_findings",
@@ -2708,6 +2996,84 @@
           }
         },
         "summary": "Get Findings"
+      }
+    },
+    "/runs/{run_id}/household-summary": {
+      "get": {
+        "description": "Per-engine household counts: tested/compared/differing households, not result pairs.",
+        "operationId": "get_household_summary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HouseholdSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Household Summary"
       }
     },
     "/runs/{run_id}/job": {

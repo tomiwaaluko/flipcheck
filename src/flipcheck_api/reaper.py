@@ -149,12 +149,26 @@ class LeaseReaper:
                 FROM engine_jobs
                 WHERE status = 'LEASED'
                   AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
-                FOR UPDATE SKIP LOCKED
                 """
             )
-            for job in await job_cur.fetchall():
+            for candidate in await job_cur.fetchall():
+                run_id = candidate["run_id"]
+                await conn.execute("SELECT id FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+                locked_cur = await conn.execute(
+                    """
+                    SELECT id, run_id, attempt
+                    FROM engine_jobs
+                    WHERE id = %s
+                      AND status = 'LEASED'
+                      AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+                    FOR UPDATE
+                    """,
+                    (candidate["id"],),
+                )
+                job = await locked_cur.fetchone()
+                if job is None:
+                    continue
                 job_id = job["id"]
-                run_id = job["run_id"]
                 if int(job["attempt"]) >= MAX_ATTEMPTS:
                     await conn.execute(
                         """
@@ -243,13 +257,27 @@ class LeaseReaper:
                 FROM engine_jobs
                 WHERE status = 'LEASED'
                   AND (lease_owner IS DISTINCT FROM %s OR lease_expires_at IS NULL OR lease_expires_at < NOW())
-                FOR UPDATE SKIP LOCKED
                 """,
                 (self.instance_id,),
             )
-            for job in await cur.fetchall():
+            for candidate in await cur.fetchall():
+                run_id = candidate["run_id"]
+                await conn.execute("SELECT id FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+                locked_cur = await conn.execute(
+                    """
+                    SELECT id, run_id, attempt
+                    FROM engine_jobs
+                    WHERE id = %s
+                      AND status = 'LEASED'
+                      AND (lease_owner IS DISTINCT FROM %s OR lease_expires_at IS NULL OR lease_expires_at < NOW())
+                    FOR UPDATE
+                    """,
+                    (candidate["id"], self.instance_id),
+                )
+                job = await locked_cur.fetchone()
+                if job is None:
+                    continue
                 job_id = job["id"]
-                run_id = job["run_id"]
                 if int(job["attempt"]) >= MAX_ATTEMPTS:
                     await conn.execute(
                         """

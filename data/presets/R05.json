@@ -45,9 +45,9 @@
     "historical_engine_results": {
       "engine_version": "2.239.12",
       "hand_typed": false,
-      "input_file": ".tmp/wp19-seed/R05_input.json",
+      "input_file": "local generated artifact (not committed): .tmp/wp19-seed/R05_input.json",
       "method": "executed with experiments/flipcheck-heldout/repair/engine_worker.py inside local Docker image zyx-wp19-engine:2.239.12 (python:3.12-slim plus pip install policyengine-us==2.239.12)",
-      "output_file": ".tmp/wp19-seed/R05_output.json",
+      "output_file": "local generated artifact (not committed): .tmp/wp19-seed/R05_output.json",
       "rejected_rows": 0,
       "rows": 20
     },

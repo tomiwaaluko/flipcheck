@@ -177,7 +177,7 @@ class LazyEngineAdapter:
     def warm(self) -> None:
         from flipcheck_engine.runner import warm as _warm
 
-        _warm()
+        _warm(exit_on_rss_exceeded=False)
 
     def evaluate_chunk(
         self, request: EngineJobRequest, households: Sequence[HouseholdInputRow]
@@ -207,6 +207,15 @@ class OptionalPresetAdapter:
             preset_hash = compute_request_hash(preset.request.model_copy(update={"use_cached_preset": False}))
             if preset.case_id == request.case_id and preset_hash == normalized_hash:
                 return preset
+        return None
+
+    def get_preset_document(self, case_id: str) -> Any | None:
+        try:
+            from flipcheck_api import presets as _presets  # type: ignore[attr-defined]
+        except ImportError:
+            return None
+        if hasattr(_presets, "get_preset_document"):
+            return _presets.get_preset_document(case_id)
         return None
 
     def get_recorded_compilation(self, case_id: str) -> CompilationPayload | None:

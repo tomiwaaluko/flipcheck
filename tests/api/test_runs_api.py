@@ -607,6 +607,7 @@ async def test_h2_xff_trusted_proxy_hops_and_bounded_rate_limiter(db):
         enable_rate_limits=True,
         run_rate_limit=1,
         trusted_proxy_hops=1,
+        client_ip_source="x-forwarded-for",
         start_background_tasks=False,
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_hops), base_url="http://test") as client:

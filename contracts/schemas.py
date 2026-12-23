@@ -12,7 +12,7 @@ import unicodedata
 from decimal import Decimal
 from enum import Enum
 from hashlib import sha256
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -41,6 +41,7 @@ MAX_REQUEST_BODY_BYTES = 262_144
 MAX_JSON_DEPTH = 64
 MAX_CUSTOM_HOUSEHOLDS = 100
 MAX_PRESET_HOUSEHOLDS = 252
+MAX_OPEN_QUESTIONS = 64
 ENGINE_CHUNK_SIZE = 40
 
 LEASE_TTL_SECONDS = 300
@@ -441,7 +442,7 @@ class OpenQuestion(StrictModel):
     affected_clause_ids: list[Name] = Field(default_factory=list, max_length=64)
 
 
-OpenQuestionList = Annotated[list[OpenQuestion], Field(max_length=64)]
+OpenQuestionList = Annotated[list[OpenQuestion], Field(max_length=MAX_OPEN_QUESTIONS)]
 
 
 class UnmappedSentence(StrictModel):
@@ -693,6 +694,47 @@ class ExportBundle(StrictModel):
         if any(f.review_label is ReviewLabel.KNOWN_HISTORICAL_FIX for f in self.findings) and not self.preset_disclosure:
             raise ValueError("KNOWN_HISTORICAL_FIX export bundles require a preset_disclosure")
         return self
+
+
+class HouseholdVersionSummary(StrictModel):
+    engine_version: str
+    role: Literal["current", "saved_older"]
+    households_compared: int = Field(ge=0)
+    households_differing: int = Field(ge=0)
+
+    @field_validator("engine_version")
+    @classmethod
+    def _check_version(cls, value: str) -> str:
+        if value not in ALLOWED_ENGINE_VERSIONS:
+            raise ValueError(f"engine_version must be in {sorted(ALLOWED_ENGINE_VERSIONS)}")
+        return value
+
+
+class HouseholdSummaryResponse(StrictModel):
+    run_id: UUID
+    households_tested: int = Field(ge=0)
+    versions: list[HouseholdVersionSummary]
+
+
+class SuggestedPresetRevision(StrictModel):
+    note: str
+    approval_text: str
+    rule: RuleAst
+
+
+class PresetExtrasResponse(StrictModel):
+    case_id: str
+    disclosure: str
+    has_saved_older_results: bool
+    older_engine_version: str | None = None
+    suggested_revision: SuggestedPresetRevision | None = None
+
+    @field_validator("older_engine_version")
+    @classmethod
+    def _check_older_version(cls, value: str | None) -> str | None:
+        if value is not None and value not in ALLOWED_ENGINE_VERSIONS:
+            raise ValueError(f"older_engine_version must be in {sorted(ALLOWED_ENGINE_VERSIONS)}")
+        return value
 
 
 class UpstreamPackageOffer(StrictModel):

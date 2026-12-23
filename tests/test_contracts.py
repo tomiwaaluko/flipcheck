@@ -675,7 +675,10 @@ def test_openapi_matches_the_design():
             assert {"404", "422"} <= set(operation["responses"]), name
         for parameter in operation.get("parameters", []):
             if parameter["in"] == "path":
-                assert parameter["schema"]["format"] == "uuid", name
+                if name == "GET /presets/{case_id}/extras" and parameter["name"] == "case_id":
+                    assert parameter["schema"]["type"] == "string", name
+                else:
+                    assert parameter["schema"]["format"] == "uuid", name
     assert {"201", "402", "409", "413", "422", "429"} <= set(operations["POST /runs"]["responses"])
     assert "409" in operations["POST /runs/{run_id}/approve"]["responses"]
     assert {"409", "429"} <= set(operations["POST /runs/{run_id}/execute"]["responses"])

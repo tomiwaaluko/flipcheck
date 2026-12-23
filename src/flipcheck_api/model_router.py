@@ -583,6 +583,11 @@ class ModelRouter:
                     last_error = f"{candidate.provider}/{candidate.model_id} timeout: {exc}"
                     logger.warning("model_call_timeout: %s", last_error)
                     continue
+                except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+                    await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
+                    last_error = f"{candidate.provider}/{candidate.model_id} transport error after request was sent: {exc}"
+                    logger.warning("model_call_transport_error_unknown_outcome: %s", last_error)
+                    continue
                 except httpx.HTTPError as exc:
                     await self.spend_guard.release_spend(reservation_id=res_id)
                     last_error = f"{candidate.provider}/{candidate.model_id} transport error: {exc}"

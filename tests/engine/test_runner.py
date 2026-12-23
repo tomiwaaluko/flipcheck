@@ -287,6 +287,27 @@ def test_cooperative_chunk_timeout_stops_between_subchunks(monkeypatch):
     assert not runner._ENGINE_LOCK.locked()
 
 
+def test_subchunk_finishing_just_after_deadline_is_not_discarded(monkeypatch):
+    class SlowSim:
+        default_tax_benefit_system_instance = None
+
+        def __init__(self, situation, default_input_period, default_calculation_period):
+            pass
+
+        def calculate(self, var_name, period):
+            time.sleep(0.08)
+            return [True]
+
+    _install_fake_policyengine(monkeypatch, SlowSim)
+    households = [HouseholdInputRow(id="h1", inputs={"state_code": "MS"})]
+    req = _request(households)
+
+    results = evaluate_chunk(req, households, timeout_seconds=0.01, exit_on_timeout=False, exit_on_rss_exceeded=False)
+    assert [result.value for result in results] == [True]
+    assert not runner._ENGINE_TAINTED
+    assert not runner._ENGINE_LOCK.locked()
+
+
 def test_hung_single_simulation_timeout_taints_and_triggers_restart(monkeypatch):
     release_hung = threading.Event()
     restart_calls: list[str] = []
@@ -312,7 +333,7 @@ def test_hung_single_simulation_timeout_taints_and_triggers_restart(monkeypatch)
         with pytest.raises(EngineTimeoutError, match="exceeded"):
             evaluate_chunk(req, households, timeout_seconds=0.05, exit_on_timeout=True, exit_on_rss_exceeded=False)
         elapsed = time.monotonic() - started
-        assert elapsed < 0.5
+        assert elapsed < 1.0
         assert restart_calls == ["restarted"]
         assert runner._ENGINE_TAINTED is True
         with pytest.raises(EngineTimeoutError, match="tainted"):

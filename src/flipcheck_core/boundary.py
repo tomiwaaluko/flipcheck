@@ -222,6 +222,8 @@ def find_undecided_null_branches(rule: Any) -> list[tuple[set[str], str]]:
             else:
                 walk(node[3], branch_vars)
             return
+        if op == "coalesce":
+            return
         for child in node[1:]:
             walk(child, cond_vars)
 
@@ -262,6 +264,14 @@ def surface_open_questions(
         if matching_set:
             for idx_q, q in enumerate(unmatched_existing):
                 if q.resolved_value is None and set(q.affected_clause_ids) & matching_set:
+                    matched_idx = idx_q
+                    break
+
+        if matched_idx is None:
+            var_text = ", ".join(sorted(branch_vars)) if branch_vars else "this rule"
+            prompt = f"Rule leaves outcome undecided ({branch_desc}) involving {var_text}. What should it return?"
+            for idx_q, q in enumerate(unmatched_existing):
+                if q.resolved_value is None and not q.affected_clause_ids and q.prompt == prompt:
                     matched_idx = idx_q
                     break
 

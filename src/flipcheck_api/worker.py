@@ -48,6 +48,7 @@ from flipcheck_api.ports import (
 )
 from flipcheck_api.reaper import LeaseReaper
 from flipcheck_api.workflow import build_approval_target_from_rows
+from flipcheck_engine.runner import EngineMemoryError
 
 logger = logging.getLogger("flipcheck.worker")
 
@@ -130,7 +131,7 @@ class EngineWorker:
         presets: PresetPort,
         reaper: LeaseReaper,
         instance_id: str | None = None,
-        chunk_timeout_seconds: float = float(ENGINE_CHUNK_TIMEOUT_SECONDS),
+        chunk_timeout_seconds: float | None = None,
         poll_interval_seconds: float = 1.0,
         rss_watchdog_mb: float | None = None,
         on_rss_exceeded: Callable[[float], Any] | None = None,
@@ -142,7 +143,13 @@ class EngineWorker:
         self.presets = presets
         self.reaper = reaper
         self.instance_id = instance_id or f"worker-{uuid.uuid4().hex[:12]}"
-        self.chunk_timeout_seconds = chunk_timeout_seconds
+        if chunk_timeout_seconds is None:
+            raw_runner_timeout = os.environ.get("ENGINE_CHUNK_TIMEOUT_SECONDS")
+            runner_timeout = float(raw_runner_timeout) if raw_runner_timeout else float(ENGINE_CHUNK_TIMEOUT_SECONDS)
+            runner_grace = min(5.0, max(0.5, runner_timeout * 0.05))
+            self.chunk_timeout_seconds = runner_timeout + runner_grace + 1.0
+        else:
+            self.chunk_timeout_seconds = chunk_timeout_seconds
         self.poll_interval_seconds = poll_interval_seconds
         self.rss_watchdog_mb = _resolve_rss_watchdog_mb(rss_watchdog_mb)
         self.on_rss_exceeded = on_rss_exceeded
@@ -194,7 +201,13 @@ class EngineWorker:
             with self._engine_thread_lock:
                 self.engine.warm()
 
-        await asyncio.to_thread(_warm_locked)
+        try:
+            await asyncio.to_thread(_warm_locked)
+        except EngineMemoryError:
+            exit_on_rss = os.environ.get("FLIPCHECK_EXIT_ON_RSS", "1").strip().lower() in {"1", "true", "yes"}
+            if exit_on_rss:
+                os._exit(1)
+            raise
         if await self.acquire_advisory_lock():
             await self.reaper.reclaim_startup_leases()
 

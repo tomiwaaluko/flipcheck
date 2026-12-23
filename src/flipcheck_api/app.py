@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -38,6 +39,17 @@ from flipcheck_api.worker import EngineWorker
 logger = logging.getLogger("flipcheck.app")
 
 
+def _configure_application_logging() -> None:
+    package_logger = logging.getLogger("flipcheck")
+    if package_logger.level == logging.NOTSET or package_logger.level > logging.INFO:
+        package_logger.setLevel(logging.INFO)
+    root = logging.getLogger()
+    if not package_logger.handlers and not root.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        package_logger.addHandler(handler)
+
+
 class _BodyTooLarge(Exception):
     pass
 
@@ -49,6 +61,24 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"Duplicate JSON key: {key!r}")
         out[key] = value
     return out
+
+
+async def _seed_historical_cache_if_requested(db: Database) -> None:
+    if os.environ.get("SEED_HISTORICAL_CACHE", "").strip().lower() not in {"1", "true", "yes"}:
+        return
+
+    def _seed() -> dict[str, Any]:
+        from scripts.seed_cache import seed_historical_cache
+
+        return seed_historical_cache(db.dsn, schema=db.schema)
+
+    summary = await asyncio.to_thread(_seed)
+    logger.info(
+        "historical_cache_seeded rows_seen=%s engine_results_inserted=%s households_inserted=%s",
+        summary["rows_seen"],
+        summary["engine_results_inserted"],
+        summary["households_inserted"],
+    )
 
 
 class RequestGuardMiddleware:
@@ -190,6 +220,7 @@ def create_app(
     max_sse_per_ip: int = 5,
 ) -> FastAPI:
     """Create the unified Flipcheck FastAPI application."""
+    _configure_application_logging()
     resolved_db = db
     if resolved_db is None:
         dsn = database_url or os.environ.get("DATABASE_URL")
@@ -210,8 +241,14 @@ def create_app(
     else:
         resolved_trusted_hops = max(0, int(trusted_proxy_hops))
 
-    raw_ip_source = client_ip_source if client_ip_source is not None else os.environ.get("FLIPCHECK_CLIENT_IP_SOURCE", "x-forwarded-for")
+    raw_ip_source = client_ip_source if client_ip_source is not None else os.environ.get("FLIPCHECK_CLIENT_IP_SOURCE", "")
     resolved_client_ip_source = raw_ip_source.strip().lower()
+    if not resolved_client_ip_source:
+        resolved_client_ip_source = "direct"
+        logger.warning(
+            "client_ip_source_unset: FLIPCHECK_CLIENT_IP_SOURCE is unset; using the direct socket peer. "
+            "Set it explicitly after verifying how the hosting edge overwrites client-IP headers."
+        )
     if resolved_client_ip_source not in {"direct", "x-forwarded-for", "x-real-ip"}:
         raise ValueError("FLIPCHECK_CLIENT_IP_SOURCE must be one of: direct, x-forwarded-for, x-real-ip")
 
@@ -284,6 +321,7 @@ def create_app(
             await resolved_db.open()
             if os.environ.get("RUN_MIGRATIONS", "").strip().lower() in {"1", "true", "yes"}:
                 await resolved_db.apply_migrations()
+            await _seed_historical_cache_if_requested(resolved_db)
         if start_background_tasks:
             if reaper_holder["reaper"] is not None:
                 reaper_holder["reaper"].start()

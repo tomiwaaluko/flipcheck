@@ -9,9 +9,9 @@ from collections import defaultdict
 from typing import Annotated, AsyncIterator
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, Response
 
-from contracts.api import BODY, EventStream, NOT_FOUND, _responses
+from contracts.api import BODY, EventStream, NOT_FOUND, _responses, _zip_responses
 from contracts.schemas import (
     ApprovalPreviewRequest,
     ApprovalPreviewResponse,
@@ -21,6 +21,7 @@ from contracts.schemas import (
     ExecuteRequest,
     ExportBundle,
     FindingRow,
+    HouseholdSummaryResponse,
     RevisionCreateRequest,
     RunCreateRequest,
     RunResponse,
@@ -28,6 +29,7 @@ from contracts.schemas import (
     RunStepEvent,
 )
 from flipcheck_api.errors import ApiError
+from flipcheck_api.exporter import build_export_zip
 from flipcheck_api.workflow import WorkflowService
 
 logger = logging.getLogger("flipcheck.routes")
@@ -67,7 +69,7 @@ class SseConnectionTracker:
 
 def _client_ip(request: Request) -> str:
     direct_ip = request.client.host if (request.client and request.client.host) else "unknown"
-    source = str(getattr(request.app.state, "client_ip_source", "x-forwarded-for") or "x-forwarded-for").strip().lower()
+    source = str(getattr(request.app.state, "client_ip_source", "direct") or "direct").strip().lower()
     resolved = direct_ip
 
     if source == "x-real-ip":
@@ -80,7 +82,8 @@ def _client_ip(request: Request) -> str:
     elif source == "x-forwarded-for":
         trusted_hops = int(getattr(request.app.state, "trusted_proxy_hops", 0) or 0)
         if trusted_hops > 0:
-            forwarded = request.headers.get("x-forwarded-for", "")
+            forwarded_lines = request.headers.getlist("x-forwarded-for")
+            forwarded = ",".join(forwarded_lines)
             parts = [p.strip() for p in forwarded.split(",") if p.strip()]
             if len(parts) >= trusted_hops:
                 candidate = parts[-trusted_hops]
@@ -259,3 +262,23 @@ async def get_findings(request: Request, run_id: UUID) -> list[FindingRow]:
 @router.get("/runs/{run_id}/export", responses=_responses(200, NOT_FOUND))
 async def export_bundle(request: Request, run_id: UUID) -> ExportBundle:
     return await _workflow(request).export_bundle(run_id)
+
+
+@router.get("/runs/{run_id}/export.zip", response_class=Response, responses=_zip_responses(NOT_FOUND))
+async def export_bundle_zip(request: Request, run_id: UUID) -> Response:
+    """Download bundle.json, test_flipcheck_bundle.py, households.json and README.txt as one zip archive."""
+    workflow = _workflow(request)
+    bundle = await workflow.export_bundle(run_id)
+    households_payload = await workflow.household_export_payload(run_id)
+    payload = build_export_zip(bundle, households_payload)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="flipcheck-evidence-{run_id}.zip"'},
+    )
+
+
+@router.get("/runs/{run_id}/household-summary", responses=_responses(200, NOT_FOUND))
+async def get_household_summary(request: Request, run_id: UUID) -> HouseholdSummaryResponse:
+    """Per-engine household counts: tested/compared/differing households, not result pairs."""
+    return await _workflow(request).household_summary(run_id)
