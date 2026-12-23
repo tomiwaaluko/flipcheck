@@ -260,23 +260,32 @@ def create_app(
 
     inst_id = instance_id or f"flipcheck-{uuid.uuid4().hex[:10]}"
 
+    worker_holder: dict[str, EngineWorker | None] = {"worker": None}
+    reaper_holder: dict[str, LeaseReaper | None] = {"reaper": None}
+    workflow_holder: dict[str, WorkflowService | None] = {"workflow": None}
+
+    def _notify_reaper() -> None:
+        r = reaper_holder["reaper"]
+        if r is not None:
+            r.notify()
+
     resolved_spend_guard = spend_guard
     if resolved_spend_guard is None and resolved_db is not None:
-        resolved_spend_guard = SpendGuard(resolved_db)
+        resolved_spend_guard = SpendGuard(resolved_db, on_reserved=_notify_reaper)
 
     resolved_router = model_router
     if resolved_router is None and resolved_spend_guard is not None:
         resolved_router = ModelRouter.from_env(resolved_spend_guard)
-
-    worker_holder: dict[str, EngineWorker | None] = {"worker": None}
-    reaper_holder: dict[str, LeaseReaper | None] = {"reaper": None}
-    workflow_holder: dict[str, WorkflowService | None] = {"workflow": None}
 
     if resolved_db is not None and resolved_router is not None:
         def _notify_worker() -> None:
             w = worker_holder["worker"]
             if w is not None:
                 w.notify()
+
+        def _notify_job_queued() -> None:
+            _notify_worker()
+            _notify_reaper()
 
         wf = WorkflowService(
             resolved_db,
@@ -298,7 +307,8 @@ def create_app(
             export_rate_limiter=SlidingWindowRateLimiter(
                 max_requests=export_rate_limit, window_seconds=60, enabled=rate_limits_on
             ),
-            on_job_queued=_notify_worker,
+            on_job_queued=_notify_job_queued,
+            on_draft_started=_notify_reaper,
         )
         reaper = LeaseReaper(
             resolved_db,

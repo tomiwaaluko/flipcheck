@@ -347,6 +347,7 @@ class WorkflowService:
         execute_rate_limiter: SlidingWindowRateLimiter | None = None,
         export_rate_limiter: SlidingWindowRateLimiter | None = None,
         on_job_queued: Callable[[], None] | None = None,
+        on_draft_started: Callable[[], None] | None = None,
     ) -> None:
         self.db = db
         self.model_router = model_router
@@ -360,6 +361,7 @@ class WorkflowService:
         self.execute_rate_limiter = execute_rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=3600, enabled=True)
         self.export_rate_limiter = export_rate_limiter or SlidingWindowRateLimiter(max_requests=30, window_seconds=60, enabled=True)
         self.on_job_queued = on_job_queued
+        self.on_draft_started = on_draft_started
         self._completed_evidence_cache: OrderedDict[UUID, tuple[ExportBundle, HouseholdSummaryResponse, dict[str, Any], bytes]] = OrderedDict()
         self._evidence_cache_max_entries = 128
 
@@ -534,6 +536,9 @@ class WorkflowService:
                     "Idempotency-Key was already used with a different request payload.",
                 )
             return row_to_run_response(existing)
+
+        if self.on_draft_started is not None:
+            self.on_draft_started()
 
         try:
             return await self._execute_drafting(

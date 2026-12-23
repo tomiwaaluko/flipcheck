@@ -49,6 +49,7 @@ class SpendGuard:
         global_cap_usd: Decimal = GLOBAL_SPEND_CAP_USD,
         ttl_seconds: int = 120,
         on_global_alert: Callable[[Decimal, Decimal], Any] | None = None,
+        on_reserved: Callable[[], None] | None = None,
     ) -> None:
         self.db = db
         self.run_cap_usd = run_cap_usd
@@ -56,6 +57,7 @@ class SpendGuard:
         self.global_cap_usd = global_cap_usd
         self.ttl_seconds = ttl_seconds
         self.on_global_alert = on_global_alert
+        self.on_reserved = on_reserved
 
     def _maybe_alert_global(self, global_spent: Decimal) -> None:
         threshold = (self.global_cap_usd * GLOBAL_ALERT_RATIO).quantize(Decimal("0.000001"))
@@ -108,6 +110,11 @@ class SpendGuard:
         )
         if reservation.accepted:
             self._maybe_alert_global(reservation.global_spent)
+            if self.on_reserved is not None:
+                try:
+                    self.on_reserved()
+                except Exception:
+                    logger.exception("on_reserved callback failed")
         return reservation
 
     async def settle_spend(self, *, reservation_id: int, actual_usd: Decimal) -> None:

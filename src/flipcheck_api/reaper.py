@@ -1,4 +1,4 @@
-"""Periodic 30s lease reaper and startup reclamation for Flipcheck."""
+"""Event-driven lease reaper (active every 30s while work exists; idle sleep otherwise) and startup reclamation."""
 
 from __future__ import annotations
 
@@ -49,8 +49,16 @@ class LeaseReaper:
         self.on_job_reclaimed = on_job_reclaimed
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._wakeup = asyncio.Event()
+        self._active_work = False
+        self._last_had_active_work = False
         self._resume_semaphore = asyncio.Semaphore(max(1, max_concurrent_draft_resumes))
         self._resume_tasks: set[asyncio.Task[Any]] = set()
+
+    def notify(self) -> None:
+        """Wake the reaper because new DRAFTING, LEASED, or RESERVED work may exist."""
+        self._active_work = True
+        self._wakeup.set()
 
     def _dispatch_draft_resume(self, run_id: UUID, lease_owner: str, attempt: int) -> None:
         if self.on_draft_reclaimed is None:
@@ -233,6 +241,20 @@ class LeaseReaper:
             )
             timed_out = len(await spend_cur.fetchall())
 
+            # Check in the same transaction whether any non-expired work remains
+            # so the background loop can sleep with zero DB calls when completely idle.
+            active_cur = await conn.execute(
+                """
+                SELECT (
+                    EXISTS (SELECT 1 FROM runs WHERE status = 'DRAFTING')
+                    OR EXISTS (SELECT 1 FROM engine_jobs WHERE status = 'LEASED')
+                    OR EXISTS (SELECT 1 FROM spend_ledger WHERE status = 'RESERVED')
+                ) AS has_active_work
+                """
+            )
+            active_row = await active_cur.fetchone()
+            self._last_had_active_work = bool(active_row and active_row["has_active_work"])
+
         if reclaimed_jobs and self.on_job_reclaimed is not None:
             self.on_job_reclaimed()
         if reclaimed_drafts and self.on_draft_reclaimed is not None:
@@ -327,6 +349,8 @@ class LeaseReaper:
         expired_report = await self.reap_once()
         if reclaimed_jobs and self.on_job_reclaimed is not None:
             self.on_job_reclaimed()
+        if self._last_had_active_work or reclaimed_jobs:
+            self.notify()
 
         return ReapReport(
             reclaimed_draft_runs=expired_report.reclaimed_draft_runs,
@@ -339,10 +363,26 @@ class LeaseReaper:
     async def run_loop(self) -> None:
         self._stop_event.clear()
         while not self._stop_event.is_set():
+            self._wakeup.clear()
+            self._active_work = False
             try:
                 await self.reap_once()
+                had_active = self._last_had_active_work
             except Exception:
                 logger.exception("Error in reaper sweep")
+                had_active = True
+
+            if self._stop_event.is_set():
+                break
+
+            if not (had_active or self._active_work or self._wakeup.is_set()):
+                await self._wakeup.wait()
+                if self._stop_event.is_set():
+                    break
+
+            # Active work exists, a wakeup arrived during the sweep, or we just woke from idle.
+            # Wait interval_seconds before the next sweep (fresh leases have 300s / 120s TTLs).
+            self._wakeup.clear()
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
             except asyncio.TimeoutError:
@@ -355,6 +395,7 @@ class LeaseReaper:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        self._wakeup.set()
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

@@ -171,6 +171,10 @@ class Database:
         async with self.connection() as conn:
             await conn.execute(sql)
 
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     async def ping(self) -> bool:
         async with self.connection() as conn:
             cur = await conn.execute("SELECT 1 AS ok")

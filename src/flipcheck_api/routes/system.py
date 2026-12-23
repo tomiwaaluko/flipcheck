@@ -51,10 +51,8 @@ UPSTREAM_PACKAGES = [
 @router.get("/health", responses=_responses(200))
 async def health(request: Request) -> dict[str, str]:
     db = getattr(request.app.state, "db", None)
-    if db is not None:
-        ok = await db.ping()
-        if not ok:
-            raise HTTPException(status_code=503, detail="Database health check failed")
+    if db is not None and getattr(db, "is_closed", False):
+        raise HTTPException(status_code=503, detail="Database pool is closed")
 
     worker = getattr(request.app.state, "worker", None)
     if worker is not None:

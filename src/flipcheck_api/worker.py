@@ -391,14 +391,22 @@ class EngineWorker:
 
     async def process_one_job(self) -> bool:
         """Acquire ENGINE_LOCK_ID, claim one QUEUED job if available, and run it. Returns True if a job was processed."""
+        return (await self._step_once()) == "worked"
+
+    async def _step_once(self) -> str:
+        """Execute one worker iteration and return its outcome ('worked', 'idle', 'lock_busy', 'poisoned')."""
         if self._engine_poisoned:
-            return False
+            return "poisoned"
         if not await self.acquire_advisory_lock():
-            return False
+            return "lock_busy"
 
         job = await self._claim_next_job()
         if job is None:
-            return False
+            return "idle"
+
+        notify_reaper = getattr(self.reaper, "notify", None)
+        if callable(notify_reaper):
+            notify_reaper()
 
         job_id: UUID = job["id"]
         run_id: UUID = job["run_id"]
@@ -650,11 +658,11 @@ class EngineWorker:
                     status=StepStatus.COMPLETE.value,
                     payload={"findings_count": len(findings), "progress_total": total},
                 )
-            return True
+            return "worked"
 
         except LeaseLostError as exc:
             logger.warning("worker_lease_lost: %s", exc)
-            return True
+            return "worked"
         except Exception as exc:
             logger.exception("worker_job_error: job_id=%s run_id=%s", job_id, run_id)
             err_msg = str(exc)[:1000]
@@ -721,7 +729,7 @@ class EngineWorker:
             if self._exit_after_commit:
                 self._exit_after_commit = False
                 os._exit(1)
-            return True
+            return "worked"
 
     async def _load_historical_values(
         self,
@@ -787,6 +795,22 @@ class EngineWorker:
                 }
                 findings[idx] = f.model_copy(update={"engine_outputs": outputs})
 
+    async def _wait_retry_or_wakeup(self, timeout_seconds: float) -> None:
+        if self._stop_event.is_set() or self._wakeup.is_set():
+            return
+        wakeup_task = asyncio.create_task(self._wakeup.wait())
+        stop_task = asyncio.create_task(self._stop_event.wait())
+        try:
+            _done, pending = await asyncio.wait(
+                {wakeup_task, stop_task},
+                timeout=timeout_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+        finally:
+            await asyncio.gather(wakeup_task, stop_task, return_exceptions=True)
+
     async def run_loop(self) -> None:
         self._stop_event.clear()
         try:
@@ -794,18 +818,40 @@ class EngineWorker:
         except Exception:
             logger.exception("Error during worker warm_and_recover")
 
+        error_count = 0
         while not self._stop_event.is_set():
             self._wakeup.clear()
             try:
-                worked = await self.process_one_job()
-                if worked:
-                    continue
+                outcome = await self._step_once()
             except Exception:
                 logger.exception("Error in engine worker loop")
-            try:
-                await asyncio.wait_for(self._wakeup.wait(), timeout=self.poll_interval_seconds)
-            except asyncio.TimeoutError:
+                await self.release_advisory_lock()
+                error_count = min(error_count + 1, 6)
+                delay = min(60.0, self.poll_interval_seconds * (2 ** (error_count - 1)))
+                await self._wait_retry_or_wakeup(delay)
                 continue
+
+            if outcome == "worked":
+                error_count = 0
+                continue
+            if outcome == "poisoned":
+                await self.release_advisory_lock()
+                await self._stop_event.wait()
+                break
+            if outcome == "lock_busy":
+                error_count = 0
+                await self._wait_retry_or_wakeup(self.poll_interval_seconds)
+                continue
+
+            # outcome == "idle": release session lock so Neon scale-to-zero drops no active lock,
+            # then sleep purely on the wakeup event with zero periodic DB queries.
+            error_count = 0
+            await self.release_advisory_lock()
+            if self._stop_event.is_set():
+                break
+            if self._wakeup.is_set():
+                continue
+            await self._wakeup.wait()
 
     def start(self) -> asyncio.Task[None]:
         if self._task is None or self._task.done():
