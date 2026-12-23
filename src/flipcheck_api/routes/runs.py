@@ -265,9 +265,12 @@ async def get_findings(request: Request, run_id: UUID) -> list[FindingRow]:
     return await _workflow(request).get_findings(run_id)
 
 
-@router.get("/runs/{run_id}/export", responses=_responses(200, NOT_FOUND))
+@router.get(
+    "/runs/{run_id}/export",
+    responses=_responses(200, {**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 async def export_bundle(request: Request, run_id: UUID) -> ExportBundle:
-    return await _workflow(request).export_bundle(run_id)
+    return await _workflow(request).export_bundle(run_id, client_ip=_client_ip(request))
 
 
 @router.get(

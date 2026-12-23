@@ -360,7 +360,7 @@ class WorkflowService:
         self.execute_rate_limiter = execute_rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=3600, enabled=True)
         self.export_rate_limiter = export_rate_limiter or SlidingWindowRateLimiter(max_requests=30, window_seconds=60, enabled=True)
         self.on_job_queued = on_job_queued
-        self._completed_evidence_cache: OrderedDict[UUID, tuple[HouseholdSummaryResponse, dict[str, Any], bytes]] = OrderedDict()
+        self._completed_evidence_cache: OrderedDict[UUID, tuple[ExportBundle, HouseholdSummaryResponse, dict[str, Any], bytes]] = OrderedDict()
         self._evidence_cache_max_entries = 128
 
     def _run_checker(
@@ -1062,8 +1062,8 @@ class WorkflowService:
             )
             comp_row = await comp_cur.fetchone()
             app_cur = await conn.execute(
-                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
-                (run_id, run_row["approved_hash"]),
+                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s AND compilation_id = %s",
+                (run_id, run_row["approved_hash"], run_row["active_compilation_id"]),
             )
             app_row = await app_cur.fetchone()
             if comp_row is None or app_row is None:
@@ -1073,6 +1073,8 @@ class WorkflowService:
             run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
         )
         approval_hash = compute_approval_hash(target)
+        if approval_hash != run_row["approved_hash"]:
+            raise ApiError(404, "NOT_FOUND", f"Stored approval for run {run_id} no longer matches current target.")
         return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
 
     async def approve_run(self, run_id: UUID, body: ApprovalRequest) -> RunResponse:
@@ -1569,7 +1571,7 @@ class WorkflowService:
 
     async def _get_or_build_completed_evidence(
         self, run_id: UUID
-    ) -> tuple[HouseholdSummaryResponse, dict[str, Any], bytes]:
+    ) -> tuple[ExportBundle, HouseholdSummaryResponse, dict[str, Any], bytes]:
         cached = self._completed_evidence_cache.get(run_id)
         if cached is not None:
             self._completed_evidence_cache.move_to_end(run_id)
@@ -1579,7 +1581,7 @@ class WorkflowService:
         bundle = await self._build_completed_bundle_from_context(run_id, run_row, target)
         zip_bytes = build_export_zip(bundle, archive_payload)
 
-        entry = (summary, archive_payload, zip_bytes)
+        entry = (bundle, summary, archive_payload, zip_bytes)
         self._completed_evidence_cache[run_id] = entry
         self._completed_evidence_cache.move_to_end(run_id)
         while len(self._completed_evidence_cache) > self._evidence_cache_max_entries:
@@ -1588,20 +1590,19 @@ class WorkflowService:
 
     async def household_summary(self, run_id: UUID, *, client_ip: str = "unknown") -> HouseholdSummaryResponse:
         self.export_rate_limiter.check_and_record(client_ip)
-        summary, _archive_payload, _zip_bytes = await self._get_or_build_completed_evidence(run_id)
+        _bundle, summary, _archive_payload, _zip_bytes = await self._get_or_build_completed_evidence(run_id)
         return summary
 
     async def household_export_payload(self, run_id: UUID) -> dict[str, Any]:
-        _summary, archive_payload, _zip_bytes = await self._get_or_build_completed_evidence(run_id)
+        _bundle, _summary, archive_payload, _zip_bytes = await self._get_or_build_completed_evidence(run_id)
         return archive_payload
 
     async def export_zip_bytes(self, run_id: UUID, *, client_ip: str = "unknown") -> bytes:
         self.export_rate_limiter.check_and_record(client_ip)
-        _summary, _archive_payload, zip_bytes = await self._get_or_build_completed_evidence(run_id)
+        _bundle, _summary, _archive_payload, zip_bytes = await self._get_or_build_completed_evidence(run_id)
         return zip_bytes
 
-    async def export_bundle(self, run_id: UUID) -> ExportBundle:
-        run_row, _comp_row, _app_row, target, _is_preset, _include_historical = await self._load_completed_export_context(
-            run_id
-        )
-        return await self._build_completed_bundle_from_context(run_id, run_row, target)
+    async def export_bundle(self, run_id: UUID, *, client_ip: str = "unknown") -> ExportBundle:
+        self.export_rate_limiter.check_and_record(client_ip)
+        bundle, _summary, _archive_payload, _zip_bytes = await self._get_or_build_completed_evidence(run_id)
+        return bundle

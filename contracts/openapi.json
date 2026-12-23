@@ -2911,6 +2911,25 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "RATE_OR_QUEUE_LIMIT",
+            "headers": {
+              "X-AGPL-Source": {
+                "description": "URL to AGPL-3.0 Corresponding Source metadata",
+                "schema": {
+                  "default": "/api/source",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Export Bundle"

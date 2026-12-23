@@ -978,21 +978,23 @@ async def test_r2_5_completed_exports_are_cached_and_rate_limited(db):
         r_inc = await client.get(f"/runs/{inc_id}/household-summary")
         assert r_inc.status_code == 404
 
-        # First completed summary builds once; repeat summary + export.zip hit cache (no regeneration)
+        # First completed summary builds once; repeat summary + export.zip + export JSON hit cache (no regeneration)
         s1 = await client.get(f"/runs/{run_id}/household-summary")
         assert s1.status_code == 200
         z1 = await client.get(f"/runs/{run_id}/export.zip")
         assert z1.status_code == 200
-        s2 = await client.get(f"/runs/{run_id}/household-summary")
-        assert s2.status_code == 200
-        assert s2.json() == s1.json()
+        e1 = await client.get(f"/runs/{run_id}/export")
+        assert e1.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(z1.content)) as archive:
+            zip_bundle = json.loads(archive.read("bundle.json").decode("utf-8"))
+        assert e1.json() == zip_bundle
         assert core.generate_calls - calls_before_reads == 1
 
-        # 5th export/summary request within window triggers 429 with Retry-After
-        z2 = await client.get(f"/runs/{run_id}/export.zip")
-        assert z2.status_code == 429
-        assert z2.json()["code"] == "RATE_OR_QUEUE_LIMIT"
-        retry = z2.headers.get("retry-after")
+        # 5th export/summary request within window triggers 429 with Retry-After (on JSON export too)
+        e2 = await client.get(f"/runs/{run_id}/export")
+        assert e2.status_code == 429
+        assert e2.json()["code"] == "RATE_OR_QUEUE_LIMIT"
+        retry = e2.headers.get("retry-after")
         assert retry is not None and retry.isdigit() and 1 <= int(retry) <= 60
 
 
@@ -1045,3 +1047,40 @@ async def test_r2_1_server_exposes_locked_approval_target_before_execution(db):
         assert rev.status_code == 201
         after_rev = await client.get(f"/runs/{run_id}/approval")
         assert after_rev.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_r3_get_approval_fails_closed_on_mismatched_stored_approval_hash(db, monkeypatch):
+    import flipcheck_api.workflow as wf_module
+
+    app = build_test_app(db)
+    async with client_for(app) as client:
+        created = await create_run(client, "r3-mismatch", jurisdiction="NJ")
+        assert created.status_code == 201, created.text
+        run = created.json()
+        run_id = run["id"]
+        comp_id = run["active_compilation_id"]
+
+        preview = await client.post(
+            f"/runs/{run_id}/approval-preview",
+            json={"compilation_id": comp_id, "context_defaults": {"state_code": "NY"}},
+        )
+        assert preview.status_code == 200
+        approval_hash = preview.json()["approval_hash"]
+
+        approved = await client.post(
+            f"/runs/{run_id}/approve",
+            json={
+                "compilation_id": comp_id,
+                "approval_hash": approval_hash,
+                "context_defaults": {"state_code": "NY"},
+            },
+        )
+        assert approved.status_code == 200
+
+        # Simulate schema/target drift where recomputed hash differs from runs.approved_hash
+        # (both approvals and runs target columns are protected by DB immutability triggers).
+        monkeypatch.setattr(wf_module, "compute_approval_hash", lambda _target: "f" * 64)
+
+        locked = await client.get(f"/runs/{run_id}/approval")
+        assert locked.status_code == 404

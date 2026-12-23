@@ -257,7 +257,10 @@ def get_findings(run_id: UUID) -> list[FindingRow]:
     raise NotImplementedError
 
 
-@app.get("/runs/{run_id}/export", responses=_responses(200, NOT_FOUND))
+@app.get(
+    "/runs/{run_id}/export",
+    responses=_responses(200, {**NOT_FOUND, 429: "RATE_OR_QUEUE_LIMIT"}),
+)
 def export_bundle(run_id: UUID) -> ExportBundle:
     raise NotImplementedError
 
