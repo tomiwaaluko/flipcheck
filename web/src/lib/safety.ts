@@ -22,6 +22,35 @@ export function safeHttpsHref(raw: string | null | undefined): string | null {
   return raw!.trim();
 }
 
+export interface LinkSegment {
+  text: string;
+  /** Set only for a validated https:// URL; plain text otherwise. */
+  href: string | null;
+}
+
+/**
+ * Splits free text into plain pieces and https:// links so a caller can render
+ * each piece as a React text node or an anchor. Nothing is ever parsed as HTML,
+ * and anything that is not a valid https URL stays plain text.
+ */
+export function splitHttpsLinks(text: string): LinkSegment[] {
+  const segments: LinkSegment[] = [];
+  const pattern = /https:\/\/[^\s<>"'`]+/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    // Sentence punctuation and closing brackets directly after a URL belong to the sentence.
+    const candidate = match[0].replace(/[.,;:!?)\]}]+$/, "");
+    if (!isHttpsUrl(candidate)) continue;
+    const start = match.index;
+    if (start > cursor) segments.push({ text: text.slice(cursor, start), href: null });
+    segments.push({ text: candidate, href: candidate });
+    cursor = start + candidate.length;
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor), href: null });
+  return segments;
+}
+
 export function formatUsd(value: string | number | null | undefined, digits = 4): string {
   const num = typeof value === "number" ? value : Number(value ?? 0);
   if (!Number.isFinite(num)) return "$0.0000";

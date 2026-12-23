@@ -10,6 +10,8 @@ import type {
   ExecuteRequest,
   ExportBundle,
   FindingRow,
+  HouseholdSummaryResponse,
+  PresetExtrasResponse,
   PresetResponse,
   RevisionCreateRequest,
   RunCreateRequest,
@@ -23,13 +25,49 @@ export class ApiClientError extends Error {
   code: string;
   details: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
+  retryAfterSeconds: number | null;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: Record<string, unknown> = {},
+    retryAfterSeconds: number | null = null
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/**
+ * Reads a `Retry-After` header given in whole seconds. Browsers hide this header on
+ * cross-origin responses unless the server exposes it, so callers need a fallback.
+ */
+export function parseRetryAfterSeconds(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d{1,6}$/.test(trimmed)) return null;
+  return Number(trimmed);
+}
+
+async function toApiError(res: Response): Promise<ApiClientError> {
+  let parsed: Partial<ApiErrorBody> | null = null;
+  try {
+    parsed = (await res.json()) as Partial<ApiErrorBody>;
+  } catch {
+    parsed = null;
+  }
+  return new ApiClientError(
+    res.status,
+    parsed?.code || `HTTP_${res.status}`,
+    parsed?.message || `Request failed with status ${res.status}`,
+    parsed?.details || {},
+    parseRetryAfterSeconds(res.headers?.get?.("Retry-After"))
+  );
 }
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -44,21 +82,20 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
 
   if (!res.ok) {
-    let parsed: Partial<ApiErrorBody> | null = null;
-    try {
-      parsed = (await res.json()) as Partial<ApiErrorBody>;
-    } catch {
-      parsed = null;
-    }
-    throw new ApiClientError(
-      res.status,
-      parsed?.code || `HTTP_${res.status}`,
-      parsed?.message || `Request failed with status ${res.status}`,
-      parsed?.details || {}
-    );
+    throw await toApiError(res);
   }
 
   return (await res.json()) as T;
+}
+
+/** Resolves to `null` when the server answers 404, so optional data can be left out cleanly. */
+export async function nullIfNotFound<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (err) {
+    if (err instanceof ApiClientError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export const flipcheckApi = {
@@ -136,6 +173,24 @@ export const flipcheckApi = {
 
   exportBundle(runId: string): Promise<ExportBundle> {
     return apiFetch<ExportBundle>(`/runs/${encodeURIComponent(runId)}/export`);
+  },
+
+  async exportZip(runId: string): Promise<Blob> {
+    const res = await fetch(`${getApiBaseUrl()}/runs/${encodeURIComponent(runId)}/export.zip`, {
+      headers: { Accept: "application/zip" },
+    });
+    if (!res.ok) {
+      throw await toApiError(res);
+    }
+    return res.blob();
+  },
+
+  getHouseholdSummary(runId: string): Promise<HouseholdSummaryResponse> {
+    return apiFetch<HouseholdSummaryResponse>(`/runs/${encodeURIComponent(runId)}/household-summary`);
+  },
+
+  getPresetExtras(caseId: string): Promise<PresetExtrasResponse> {
+    return apiFetch<PresetExtrasResponse>(`/presets/${encodeURIComponent(caseId)}/extras`);
   },
 };
 

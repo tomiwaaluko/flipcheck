@@ -245,6 +245,33 @@ export interface ExportBundle {
   exported_at: string;
 }
 
+export interface HouseholdVersionSummary {
+  engine_version: string;
+  role: "current" | "saved_older";
+  households_compared: number;
+  households_differing: number;
+}
+
+export interface HouseholdSummaryResponse {
+  run_id: string;
+  households_tested: number;
+  versions: HouseholdVersionSummary[];
+}
+
+export interface SuggestedPresetRevision {
+  note: string;
+  approval_text: string;
+  rule: unknown;
+}
+
+export interface PresetExtrasResponse {
+  case_id: string;
+  disclosure: string;
+  has_saved_older_results: boolean;
+  older_engine_version: string | null;
+  suggested_revision: SuggestedPresetRevision | null;
+}
+
 export interface UpstreamPackageOffer {
   name: string;
   version: string;
