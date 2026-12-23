@@ -1,0 +1,241 @@
+"""Unit tests for flipcheck_core.boundary, flipcheck_core.scorer, and approval_hash sensitivity."""
+
+from __future__ import annotations
+
+from conftest import case_to_approval_target, case_to_run_request
+from contracts.schemas import DataOrigin, EngineJobRequest, ReviewLabel, compute_approval_hash, compute_household_fingerprint
+from flipcheck_core.boundary import declared_enum_values, generate_households, surface_open_questions
+from flipcheck_core.scorer import build_findings, values_match
+
+R12_RULE = [
+    "if",
+    [
+        "le",
+        ["var", "ms_ccpp_countable_income"],
+        [
+            "div",
+            [
+                "coalesce",
+                ["if", ["eq", ["var", "spm_unit_size"], 2], 52034.45, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 3], 64277.85, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 4], 76521.25, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 5], 88764.65, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 6], 101008.05, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 7], 103303.69, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 8], 105599.33, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 9], 107894.96, None],
+                ["if", ["eq", ["var", "spm_unit_size"], 10], 110190.60, None],
+            ],
+            12,
+        ],
+    ],
+    True,
+    False,
+]
+
+R12_CLAUSES = [
+    {
+        "id": "C1",
+        "type": "threshold",
+        "quote": "Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size",
+        "fields": ["ms_ccpp_countable_income", "spm_unit_size"],
+    }
+]
+
+
+def test_r12_preset_generates_252_households_and_custom_caps_at_100():
+    target = case_to_approval_target(
+        "R12",
+        clauses=R12_CLAUSES,
+        rule=R12_RULE,
+        context_defaults={"state_code": "MS", "household_shape": "single_unit"},
+    )
+    preset_households = generate_households(target, is_preset=True)
+    assert len(preset_households) == 252
+    assert all(hh.inputs["state_code"] == "MS" for hh in preset_households)
+    assert all("household_shape" not in hh.inputs for hh in preset_households)
+
+    # Computed thresholds (table / 12) include 52034.45 / 12 (~4336.204166...) and +/- 1
+    incomes = {hh.inputs["ms_ccpp_countable_income"] for hh in preset_households}
+    expected_limit = 52034.45 / 12
+    assert any(abs(val - expected_limit) < 1e-6 for val in incomes)
+    assert any(abs(val - (expected_limit + 1.0)) < 1e-6 for val in incomes)
+    assert all(len(compute_household_fingerprint(hh.inputs, target.input_fields)) == 64 for hh in preset_households)
+
+    # Default 1-arg call respects EngineJobRequest custom limit (<= 100)
+    custom_households = generate_households(target)
+    assert 18 <= len(custom_households) <= 100
+    EngineJobRequest(
+        run_id="11111111-1111-4111-8111-111111111111",
+        approval_hash=compute_approval_hash(target),
+        engine_version="2.239.23",
+        period=target.period,
+        output_variable=target.output_variable,
+        input_fields=target.input_fields,
+        is_preset=False,
+        households=tuple(custom_households),
+    )
+
+
+def test_r05_separate_filing_status_and_20_households():
+    target = case_to_approval_target(
+        "R05",
+        clauses=[
+            {
+                "id": "C1",
+                "type": "calculation",
+                "quote": "enter $50 ($25 if married, filing separately).",
+                "fields": ["nj_property_tax_credit_eligible", "nj_taking_property_tax_deduction", "filing_status"],
+            }
+        ],
+        rule=[
+            "if",
+            ["or", ["not", ["var", "nj_property_tax_credit_eligible"]], ["var", "nj_taking_property_tax_deduction"]],
+            0.0,
+            ["if", ["eq", ["var", "filing_status"], "SEPARATE"], 25.0, 50.0],
+        ],
+        context_defaults={"state_code": "NJ"},
+    )
+    households = generate_households(target)
+    assert len(households) == 20
+    assert all(hh.inputs["state_code"] == "NJ" for hh in households)
+    statuses = {hh.inputs["filing_status"] for hh in households}
+    assert {"SEPARATE", "SINGLE", "JOINT", "HEAD_OF_HOUSEHOLD", "SURVIVING_SPOUSE"} <= statuses
+
+    engine_vals = {
+        hh.id: (
+            0.0
+            if (not hh.inputs["nj_property_tax_credit_eligible"] or hh.inputs["nj_taking_property_tax_deduction"])
+            else (25.0 if hh.inputs["filing_status"] == "SEPARATE" else 50.0)
+        )
+        for hh in households
+    }
+    findings = build_findings(target, households, engine_vals)
+    assert findings
+    assert all(f.review_label is ReviewLabel.MATCH for f in findings)
+    assert any(
+        {f.expected_left, f.expected_right} == {25.0, 50.0} and f.changed_field == "filing_status"
+        for f in findings
+    )
+
+
+def test_r16_parses_colon_enum_values_and_handles_null_joint_branch():
+    req = case_to_run_request("R16")
+    filing_spec = next(f for f in req.input_fields if f.name == "filing_status")
+    assert declared_enum_values(filing_spec) == ["SINGLE", "JOINT", "SEPARATE", "HEAD_OF_HOUSEHOLD", "SURVIVING_SPOUSE"]
+
+    target = case_to_approval_target(
+        "R16",
+        clauses=[
+            {
+                "id": "C1",
+                "type": "threshold",
+                "quote": "You can claim a $1,000 exemption if you were 65 or older on the last day of the tax year",
+                "fields": ["age", "filing_status"],
+            }
+        ],
+        rule=["if", ["eq", ["var", "filing_status"], "JOINT"], None, ["if", ["ge", ["var", "age"], 65], 1000.0, 0.0]],
+        context_defaults={"state_code": "NJ"},
+    )
+    households = generate_households(target)
+    assert len(households) > 0
+    assert all(hh.inputs["filing_status"] != "JOINT" for hh in households)
+    assert {"SINGLE", "SEPARATE"} <= {hh.inputs["filing_status"] for hh in households}
+    assert {64, 65} <= {hh.inputs["age"] for hh in households}
+
+
+def test_r23_constant_rule_produces_households_and_findings():
+    target = case_to_approval_target(
+        "R23",
+        clauses=[
+            {
+                "id": "C1",
+                "type": "effective_date",
+                "quote": "Supplemental Assistance for Personal Needs (SAPN) payments, established by Indiana PL 294-2001, became effective July 1, 2002.",
+                "fields": [],
+            }
+        ],
+        rule=False,
+        context_defaults={"state_code": "IN"},
+    )
+    households = generate_households(target)
+    assert len(households) >= 2
+    assert all(hh.inputs["state_code"] == "IN" for hh in households)
+
+    # Matching constant engine
+    match_findings = build_findings(target, households, {hh.id: False for hh in households})
+    assert len(match_findings) >= 1
+    assert all(f.review_label is ReviewLabel.MATCH for f in match_findings)
+
+    # Mismatch on one household -> NEEDS_REVIEW
+    engine_vals = {hh.id: False for hh in households}
+    engine_vals[households[0].id] = True
+    review_findings = build_findings(target, households, engine_vals)
+    assert any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in review_findings)
+
+
+def test_surface_open_questions_and_one_sided_null_branch_handling():
+    draft_rule = ["if", ["le", ["var", "ms_ccpp_countable_income"], 4000], True, None]
+    questions = surface_open_questions(draft_rule, clauses=R12_CLAUSES)
+    assert len(questions) == 1
+    assert questions[0].resolved_value is None
+    assert "C1" in questions[0].affected_clause_ids
+
+    # Even if an approved rule still has a one-sided null branch, generate_households keeps known entries.
+    target = case_to_approval_target("R12", clauses=R12_CLAUSES, rule=draft_rule, context_defaults={"state_code": "MS"})
+    households = generate_households(target)
+    assert len(households) >= 2
+    assert all(hh.inputs["ms_ccpp_countable_income"] <= 4000 for hh in households)
+
+
+def test_scorer_skips_rejected_households_and_isolates_single_mismatches():
+    target = case_to_approval_target(
+        "R12",
+        clauses=R12_CLAUSES,
+        rule=["if", ["le", ["var", "ms_ccpp_countable_income"], 4000.0], True, False],
+        context_defaults={"state_code": "MS"},
+    )
+    households = generate_households(target)
+    # Simulate engine rejecting ALL households with income > 4000 (absent from engine_values)
+    # AND disagreeing on one remaining household.
+    non_rejected = [hh for hh in households if hh.inputs["ms_ccpp_countable_income"] <= 4000.0]
+    rejected = [hh for hh in households if hh.inputs["ms_ccpp_countable_income"] > 4000.0]
+    assert non_rejected and rejected
+
+    engine_vals = {hh.id: True for hh in non_rejected}
+    engine_vals[non_rejected[0].id] = False
+    findings = build_findings(target, households, engine_vals)
+
+    rejected_inputs = {tuple(sorted(hh.inputs.items())) for hh in rejected}
+    for f in findings:
+        assert tuple(sorted(f.left_inputs.items())) not in rejected_inputs
+        assert tuple(sorted(f.right_inputs.items())) not in rejected_inputs
+    assert any(f.review_label is ReviewLabel.NEEDS_REVIEW for f in findings)
+    assert all(f.data_origin is DataOrigin.LIVE_ENGINE for f in findings)
+
+
+def test_values_match_protocol_rules():
+    assert values_match(100.0, 101.0, "float") is True
+    assert values_match(100.0, 101.5, "float") is False
+    assert values_match(True, 1, "bool") is False
+    assert values_match("SEPARATE", {"_enum_name": "SEPARATE"}, "enum") is True
+
+
+def test_approval_hash_sensitivity_to_target_and_period_edits():
+    base = case_to_approval_target("R12", clauses=R12_CLAUSES, rule=R12_RULE, context_defaults={"state_code": "MS"})
+    h_base = compute_approval_hash(base)
+
+    diff_period = case_to_approval_target(
+        "R12", clauses=R12_CLAUSES, rule=R12_RULE, context_defaults={"state_code": "MS"}, period="2025-10"
+    )
+    diff_state = case_to_approval_target(
+        "R12", clauses=R12_CLAUSES, rule=R12_RULE, context_defaults={"state_code": "NJ"}
+    )
+    edited_threshold = ["if", ["le", ["var", "ms_ccpp_countable_income"], 4336.2], True, False]
+    diff_rule = case_to_approval_target(
+        "R12", clauses=R12_CLAUSES, rule=edited_threshold, context_defaults={"state_code": "MS"}
+    )
+
+    assert compute_approval_hash(diff_period) != h_base
+    assert compute_approval_hash(diff_state) != h_base
+    assert compute_approval_hash(diff_rule) != h_base
