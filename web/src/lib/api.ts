@@ -156,6 +156,10 @@ export const flipcheckApi = {
     });
   },
 
+  getApproval(runId: string): Promise<ApprovalPreviewResponse> {
+    return apiFetch<ApprovalPreviewResponse>(`/runs/${encodeURIComponent(runId)}/approval`);
+  },
+
   executeRun(runId: string, body: ExecuteRequest): Promise<EngineJobResponse> {
     return apiFetch<EngineJobResponse>(`/runs/${encodeURIComponent(runId)}/execute`, {
       method: "POST",

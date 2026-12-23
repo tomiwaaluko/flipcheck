@@ -51,6 +51,8 @@ interface ExecutionFindingsPanelProps {
    * (or when the server could not say). Null hides the comparison option.
    */
   olderComparison?: { version: string | null } | null;
+  /** False when the rule or state on screen does not match the server's approved_hash. */
+  approvalMatchesScreen?: boolean;
 }
 
 function householdsLabel(count: number): string {
@@ -115,6 +117,7 @@ export function ExecutionFindingsPanel({
   onDownloadZip,
   householdSummary = null,
   olderComparison = null,
+  approvalMatchesScreen = true,
 }: ExecutionFindingsPanelProps) {
   const [includeHistorical, setIncludeHistorical] = useState<boolean>(true);
   const [filterLabel, setFilterLabel] = useState<"ALL" | ReviewLabel>("ALL");
@@ -179,6 +182,7 @@ export function ExecutionFindingsPanel({
 
   const canExecute =
     Boolean(run.approved_hash) &&
+    approvalMatchesScreen &&
     run.status !== "QUEUED_ENGINE" &&
     run.status !== "RUNNING_ENGINE" &&
     run.status !== "COMPLETE";
@@ -255,6 +259,12 @@ export function ExecutionFindingsPanel({
         {!run.approved_hash && run.status === "AWAITING_APPROVAL" ? (
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
             Testing is locked. Approve the rule in step 3 first — this makes sure the computer can only test a rule a person has read and approved.
+          </p>
+        ) : null}
+
+        {run.approved_hash && !approvalMatchesScreen && run.status === "AWAITING_APPROVAL" ? (
+          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            Testing is locked because the rule or state shown on screen does not match the server&rsquo;s current approval. Preview and approve what is on screen first.
           </p>
         ) : null}
 

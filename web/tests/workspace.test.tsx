@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FlipcheckWorkspace } from "@/components/FlipcheckWorkspace";
 import type { ExportBundle, PresetExtrasResponse } from "@/lib/types";
@@ -14,6 +14,7 @@ import {
   makeCompilation,
   makeJob,
   makeRun,
+  makeStep,
 } from "./fixtures";
 
 const api = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ const api = vi.hoisted(() => ({
   createRevision: vi.fn(),
   previewApproval: vi.fn(),
   approveRun: vi.fn(),
+  getApproval: vi.fn(),
   executeRun: vi.fn(),
   getJob: vi.fn(),
   getFindings: vi.fn(),
@@ -95,6 +97,7 @@ beforeEach(() => {
   api.getHouseholdSummary.mockRejectedValue(notFound());
   api.getCompilation.mockResolvedValue(DECIDED_COMPILATION);
   api.previewApproval.mockResolvedValue({ approval_hash: APPROVED_HASH, target: TARGET });
+  api.getApproval.mockRejectedValue(notFound());
 });
 
 afterEach(() => {
@@ -350,5 +353,143 @@ describe("engine warm-up on the custom-rule tab (F11)", () => {
     expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
     expect(screen.queryByText("The rules engine is starting")).not.toBeInTheDocument();
     expect(api.getEngineVariables).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reload and on-screen approval safety (R2-1)", () => {
+  it("shows the server-locked non-default state_code on reload before execution", async () => {
+    const nyHash = "d".repeat(64);
+    const nyTarget: ExportBundle["target"] = {
+      ...TARGET,
+      jurisdiction: "NJ",
+      context_defaults: { state_code: "NY" },
+    };
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", jurisdiction: "NJ", approved_hash: nyHash }));
+    api.getApproval.mockResolvedValue({ approval_hash: nyHash, target: nyTarget });
+    api.previewApproval.mockResolvedValue({
+      approval_hash: "e".repeat(64),
+      target: { ...TARGET, jurisdiction: "NJ", context_defaults: { state_code: "NJ" } },
+    });
+
+    render(<FlipcheckWorkspace />);
+
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NY");
+    expect(screen.getAllByText(/Approved and locked/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Approved — ready to test")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeEnabled();
+
+    // Changing state_code on screen immediately clears the lock and disables Run the tests
+    fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "NJ" } });
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+    expect(screen.getByText("Waiting for approval")).toBeInTheDocument();
+    expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+  });
+
+  it("never shows Approved and locked or enables Run the tests when server approval cannot be confirmed", async () => {
+    const nyHash = "d".repeat(64);
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ status: "AWAITING_APPROVAL", jurisdiction: "NJ", approved_hash: nyHash }));
+    api.getApproval.mockRejectedValue(notFound());
+    api.previewApproval.mockResolvedValue({
+      approval_hash: "e".repeat(64),
+      target: { ...TARGET, jurisdiction: "NJ", context_defaults: { state_code: "NJ" } },
+    });
+
+    render(<FlipcheckWorkspace />);
+
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Approved — ready to test")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run the tests/ })).toBeDisabled();
+  });
+});
+
+describe("stale run sync and polling guards (R2-4)", () => {
+  it("ignores in-flight polling results after clicking Start over with a new rule", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let resolveStaleRun!: (val: ReturnType<typeof makeRun>) => void;
+      let resolveStaleJob!: (val: ReturnType<typeof makeJob>) => void;
+      const staleRunPromise = new Promise<ReturnType<typeof makeRun>>((r) => {
+        resolveStaleRun = r;
+      });
+      const staleJobPromise = new Promise<ReturnType<typeof makeJob>>((r) => {
+        resolveStaleJob = r;
+      });
+
+      openUrl(`?run=${RUN_ID}`);
+      api.getRun.mockResolvedValueOnce(makeRun({ status: "RUNNING_ENGINE", approved_hash: APPROVED_HASH }));
+      api.getJob.mockResolvedValueOnce(makeJob({ status: "LEASED", progress_done: 40, progress_total: 252 }));
+
+      render(<FlipcheckWorkspace />);
+      expect(await screen.findByRole("button", { name: /Tests running/ })).toBeDisabled();
+
+      // Queue stale poll responses
+      api.getRun.mockReturnValueOnce(staleRunPromise);
+      api.getJob.mockReturnValueOnce(staleJobPromise);
+
+      // Trigger the 1200ms polling tick
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(api.getRun).toHaveBeenCalledTimes(2);
+
+      // User resets the workspace while the poll is in flight
+      fireEvent.click(screen.getByRole("button", { name: /Start over with a new rule/ }));
+      expect(await screen.findByText(/1\. Start with an example, or paste an official rule/)).toBeInTheDocument();
+
+      // Resolve the stale poll response -> must NOT restore the old run
+      await act(async () => {
+        resolveStaleJob(makeJob({ status: "COMPLETE", progress_done: 252, progress_total: 252 }));
+        resolveStaleRun(makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText(/1\. Start with an example, or paste an official rule/)).toBeInTheDocument();
+      expect(screen.queryByText(/Current check/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores in-flight syncRunAndArtifacts results after clicking Start over with a new rule", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    let resolveSyncRun!: (val: ReturnType<typeof makeRun>) => void;
+    const syncRunPromise = new Promise<ReturnType<typeof makeRun>>((r) => {
+      resolveSyncRun = r;
+    });
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValueOnce(makeRun({ status: "DRAFTING", active_compilation_id: null }));
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("The rule is still being drafted")).toBeInTheDocument();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    // Trigger SSE CHECK_AST event -> kicks off syncRunAndArtifacts(RUN_ID)
+    api.getRun.mockReturnValueOnce(syncRunPromise);
+    act(() => {
+      capturedOnEvent!(makeStep({ step_type: "CHECK_AST", step_index: 2 }));
+    });
+
+    // User clicks Start over while syncRunAndArtifacts is awaiting getRun
+    fireEvent.click(screen.getByRole("button", { name: /Start over with a new rule/ }));
+    expect(await screen.findByText(/1\. Start with an example, or paste an official rule/)).toBeInTheDocument();
+
+    // Stale sync finishes -> must NOT overwrite the start page with the old run
+    await act(async () => {
+      resolveSyncRun(makeRun({ status: "AWAITING_APPROVAL", active_compilation_id: COMPILATION_ID }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(/1\. Start with an example, or paste an official rule/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current check/)).not.toBeInTheDocument();
   });
 });

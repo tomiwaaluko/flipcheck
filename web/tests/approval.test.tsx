@@ -187,14 +187,45 @@ describe("hand-written correction button (D5)", () => {
   });
 });
 
-describe("approval state after a page reload (D1)", () => {
-  it("shows the lock from the server's approved hash even without a preview in memory", () => {
-    renderPanel({ run: makeRun({ approved_hash: "c".repeat(64) }) });
+describe("approval state after a page reload (D1, R2-1)", () => {
+  it("shows the lock when the server approval matches the rule and state on screen, and breaks it on state edit", () => {
+    const comp = makeCompilation();
+    const hash = "c".repeat(64);
+    renderPanel({
+      run: makeRun({ approved_hash: hash, jurisdiction: "NJ" }),
+      compilation: comp,
+      initialStateCode: "NY",
+      approvalPreview: {
+        approval_hash: hash,
+        target: {
+          schema_version: "2026-12-22.v3",
+          compilation_id: comp.id,
+          clauses: comp.clauses,
+          rule: comp.rule,
+          open_questions: comp.open_questions,
+          context_defaults: { state_code: "NY" },
+          output_variable: { name: "ms_ccpp_income_eligible", entity: "spm_unit", type: "bool", definition: "Eligible" },
+          input_fields: INPUT_FIELDS,
+          rule_text: "Rule text",
+          sources: SOURCES,
+          period: "2026-10",
+          jurisdiction: "NJ",
+        },
+      },
+    });
+    expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NY");
     expect(screen.getAllByText(/Approved and locked/).length).toBeGreaterThan(0);
     expect(screen.getByText(/fingerprint cccccccccccc/)).toBeInTheDocument();
     // Changing the state afterwards means the shown state is no longer what was approved.
     fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "NJ" } });
     expect(screen.getByText(/Approval no longer matches this rule/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Approved and locked/ })).not.toBeInTheDocument();
+  });
+
+  it("never shows Approved and locked when server approval cannot be confirmed for the screen state", () => {
+    renderPanel({ run: makeRun({ approved_hash: "c".repeat(64) }), approvalPreview: null });
+    expect(screen.queryByText(/Approved and locked/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Could not confirm the approved state from the server/)).toBeInTheDocument();
   });
 
   it("starts from the state that was approved", () => {

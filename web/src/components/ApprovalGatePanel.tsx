@@ -82,6 +82,8 @@ interface ApprovalGatePanelProps {
   suggestedRevision?: SuggestedPresetRevision | null;
   /** State that was confirmed when this run was approved, when the page was reloaded afterwards. */
   initialStateCode?: string | null;
+  onUnsavedEditsChange?: (dirty: boolean) => void;
+  onStateCodeChange?: (stateCode: string) => void;
 }
 
 const CLAUSE_TYPES: ClauseType[] = [
@@ -121,6 +123,8 @@ export function ApprovalGatePanel({
   onTestStaleExecute,
   suggestedRevision = null,
   initialStateCode = null,
+  onUnsavedEditsChange,
+  onStateCodeChange,
 }: ApprovalGatePanelProps) {
   const [draftClauses, setDraftClauses] = useState<ClauseSpec[]>(compilation.clauses);
   const [draftQuestions, setDraftQuestions] = useState<OpenQuestion[]>(compilation.open_questions);
@@ -135,7 +139,6 @@ export function ApprovalGatePanel({
   const [showAblation, setShowAblation] = useState<boolean>(false);
 
   const [stateCode, setStateCode] = useState<string>(initialStateCode || run.jurisdiction);
-  const [stateEdited, setStateEdited] = useState<boolean>(false);
   const [reviewerLabel, setReviewerLabel] = useState<string>("human_reviewer");
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
   const [acceptOpenItems, setAcceptOpenItems] = useState<boolean>(false);
@@ -150,7 +153,14 @@ export function ApprovalGatePanel({
     setHasUnsavedEdits(false);
     setAcceptOpenItems(false);
     setSuggestionLoaded(false);
-  }, [compilation]);
+    onUnsavedEditsChange?.(false);
+  }, [compilation, onUnsavedEditsChange]);
+
+  useEffect(() => {
+    const nextState = initialStateCode || run.jurisdiction;
+    setStateCode(nextState);
+    onStateCodeChange?.(nextState);
+  }, [initialStateCode, run.jurisdiction, onStateCodeChange]);
 
   const parsedDraftRule = useMemo(() => {
     try {
@@ -175,18 +185,22 @@ export function ApprovalGatePanel({
     approvalPreview?.target.compilation_id === compilation.id &&
     String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
 
-  // The server clears approved_hash whenever a revision is saved, so a non-empty hash means the
-  // saved rule is approved. After a page reload there may be no preview in memory; then the lock
-  // holds until the person changes the state field.
+  // Never claim the rule is locked unless we have the server's verified approval target
+  // matching the exact revision and state currently displayed on screen.
   const isLocked =
     Boolean(run.approved_hash) &&
     !hasUnsavedEdits &&
-    (approvalPreview
-      ? previewMatchesState && approvalPreview.approval_hash === run.approved_hash
-      : !stateEdited);
+    Boolean(approvalPreview) &&
+    previewMatchesState &&
+    approvalPreview?.approval_hash === run.approved_hash;
 
   const isRunImmutable =
     run.status === "QUEUED_ENGINE" || run.status === "RUNNING_ENGINE" || run.status === "COMPLETE";
+
+  function markUnsavedEdits(dirty: boolean) {
+    setHasUnsavedEdits(dirty);
+    onUnsavedEditsChange?.(dirty);
+  }
 
   function handleAnswerQuestion(qIdx: number, val: Scalar) {
     setDraftQuestions((prev) => prev.map((q, idx) => (idx === qIdx ? { ...q, resolved_value: val } : q)));
@@ -194,12 +208,12 @@ export function ApprovalGatePanel({
       const updatedAst = resolveNullBranchesInAst(parsedDraftRule.value, val);
       setRuleJsonText(JSON.stringify(updatedAst, null, 2));
     }
-    setHasUnsavedEdits(true);
+    markUnsavedEdits(true);
   }
 
   function handleClauseChange(idx: number, patch: Partial<ClauseSpec>) {
     setDraftClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
-    setHasUnsavedEdits(true);
+    markUnsavedEdits(true);
   }
 
   /**
@@ -219,7 +233,7 @@ export function ApprovalGatePanel({
       }
     }
     setSuggestionLoaded(true);
-    setHasUnsavedEdits(true);
+    markUnsavedEdits(true);
   }
 
   async function handleSaveRevisionClick() {
@@ -302,7 +316,9 @@ export function ApprovalGatePanel({
                 {hasUnsavedEdits
                   ? "Unsaved edits: save your revision, then approve again"
                   : run.approved_hash
-                    ? "Approval no longer matches this rule: preview and approve again"
+                    ? approvalPreview
+                      ? "Approval no longer matches this rule: preview and approve again"
+                      : "Could not confirm the approved state from the server: preview and approve again"
                     : lastLockedHash
                       ? "Approval cleared by an edit: approval required"
                       : "Not approved yet: preview and lock before testing"}
@@ -608,7 +624,7 @@ export function ApprovalGatePanel({
                   value={ruleJsonText}
                   onChange={(e) => {
                     setRuleJsonText(e.target.value);
-                    setHasUnsavedEdits(true);
+                    markUnsavedEdits(true);
                   }}
                   className="w-full rounded-md border border-slate-300 bg-slate-950 p-2.5 font-mono text-xs text-slate-100"
                 />
@@ -789,8 +805,9 @@ export function ApprovalGatePanel({
                   disabled={isRunImmutable || busy}
                   value={stateCode}
                   onChange={(e) => {
-                    setStateCode(e.target.value.toUpperCase());
-                    setStateEdited(true);
+                    const next = e.target.value.toUpperCase();
+                    setStateCode(next);
+                    onStateCodeChange?.(next);
                   }}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
                 />

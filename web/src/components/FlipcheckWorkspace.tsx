@@ -99,7 +99,21 @@ async function recoverRunDetails(run: RunResponse, compilation: CompilationRespo
   let preview: ApprovalPreviewResponse | null = null;
   let stateCode: string | null = null;
 
-  if (run.status === "COMPLETE") {
+  if (run.approved_hash) {
+    try {
+      const approval = await flipcheckApi.getApproval(run.id);
+      if (approval && approval.approval_hash === run.approved_hash) {
+        request = requestFromApprovalTarget(approval.target, run);
+        preview = approval;
+        const approvedState = approval.target.context_defaults?.state_code;
+        stateCode = typeof approvedState === "string" && approvedState ? approvedState : null;
+      }
+    } catch {
+      // Fall through to older-server / local fallbacks.
+    }
+  }
+
+  if (!preview && run.status === "COMPLETE") {
     try {
       const bundle = await flipcheckApi.exportBundle(run.id);
       request = requestFromApprovalTarget(bundle.target, run);
@@ -109,7 +123,7 @@ async function recoverRunDetails(run: RunResponse, compilation: CompilationRespo
     } catch {
       // Fall through to the other sources.
     }
-  } else if (compilation && compilation.checker_valid && compilation.rule !== null) {
+  } else if (!preview && compilation && compilation.checker_valid && compilation.rule !== null) {
     try {
       // A preview stores nothing on the server; it only echoes what would be approved.
       const candidate = await flipcheckApi.previewApproval(run.id, {
@@ -164,6 +178,8 @@ export function FlipcheckWorkspace() {
   const [compilation, setCompilation] = useState<CompilationResponse | null>(null);
   const [approvalPreview, setApprovalPreview] = useState<ApprovalPreviewResponse | null>(null);
   const [approvedStateCode, setApprovedStateCode] = useState<string | null>(null);
+  const [screenStateCode, setScreenStateCode] = useState<string | null>(null);
+  const [screenUnsavedEdits, setScreenUnsavedEdits] = useState<boolean>(false);
   const [lastLockedHash, setLastLockedHash] = useState<string | null>(null);
   const [steps, setSteps] = useState<RunStepEvent[]>([]);
   const [job, setJob] = useState<EngineJobResponse | null>(null);
@@ -188,8 +204,14 @@ export function FlipcheckWorkspace() {
 
   const runStatusRef = useRef<string | null>(null);
   runStatusRef.current = run?.status ?? null;
+  const activeRunIdRef = useRef<string | null>(null);
+  activeRunIdRef.current = run?.id ?? null;
   const activeRequestRef = useRef<RunCreateRequest | null>(null);
   activeRequestRef.current = activeRequest;
+  const compilationRef = useRef<CompilationResponse | null>(null);
+  compilationRef.current = compilation;
+  const approvalPreviewRef = useRef<ApprovalPreviewResponse | null>(null);
+  approvalPreviewRef.current = approvalPreview;
   const restoreSeqRef = useRef(0);
   const requestedOriginsRef = useRef<Set<string>>(new Set());
   const engineRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -286,6 +308,8 @@ export function FlipcheckWorkspace() {
     setCompilation(null);
     setApprovalPreview(null);
     setApprovedStateCode(null);
+    setScreenStateCode(null);
+    setScreenUnsavedEdits(false);
     setLastLockedHash(null);
     setSteps([]);
     setJob(null);
@@ -324,6 +348,8 @@ export function FlipcheckWorkspace() {
         setCompilation(comp);
         setApprovalPreview(details.preview);
         setApprovedStateCode(details.stateCode);
+        setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+        setScreenUnsavedEdits(false);
         setJob(latestJob);
         setFindings(latestFindings);
         setRun(latestRun);
@@ -388,17 +414,24 @@ export function FlipcheckWorkspace() {
 
   const syncRunAndArtifacts = useCallback(
     async (runId: string) => {
+      const seq = restoreSeqRef.current;
+      const isStale = () => restoreSeqRef.current !== seq || activeRunIdRef.current !== runId;
+
       const latestRun = await flipcheckApi.getRun(runId);
+      if (isStale()) return;
       setRun(latestRun);
+
       let comp: CompilationResponse | null = null;
       if (latestRun.active_compilation_id) {
         comp = await flipcheckApi.getCompilation(runId, latestRun.active_compilation_id);
+        if (isStale()) return;
         recordCompilation(comp);
         setCompilation(comp);
       }
       if (JOB_RUN_STATUSES.has(latestRun.status)) {
         try {
           const latestJob = await flipcheckApi.getJob(runId);
+          if (isStale()) return;
           setJob(latestJob);
         } catch {
           // Job may not exist if run failed during drafting
@@ -406,10 +439,24 @@ export function FlipcheckWorkspace() {
       }
       if (latestRun.status === "COMPLETE") {
         const f = await flipcheckApi.getFindings(runId);
+        if (isStale()) return;
         setFindings(f);
       }
-      if (!activeRequestRef.current && comp) {
+      if (!latestRun.approved_hash) {
+        setApprovalPreview(null);
+        setApprovedStateCode(null);
+      } else if (approvalPreviewRef.current?.approval_hash !== latestRun.approved_hash) {
+        const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
+        if (isStale()) return;
+        if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
+        if (details.preview) {
+          setApprovalPreview(details.preview);
+          setApprovedStateCode(details.stateCode);
+          setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+        }
+      } else if (!activeRequestRef.current && comp) {
         const details = await recoverRunDetails(latestRun, comp);
+        if (isStale()) return;
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
       }
     },
@@ -420,11 +467,13 @@ export function FlipcheckWorkspace() {
   useEffect(() => {
     if (!run?.id) return;
     const runId = run.id;
+    let cancelled = false;
 
     const unsubscribe = subscribeRunEvents(
       runId,
       {
         onEvent: (ev) => {
+          if (cancelled || activeRunIdRef.current !== runId) return;
           setSteps((prev) => {
             if (prev.some((s) => s.step_index === ev.step_index)) {
               return prev.map((s) => (s.step_index === ev.step_index ? ev : s));
@@ -446,6 +495,7 @@ export function FlipcheckWorkspace() {
           }
         },
         onStatusChange: (status, evId) => {
+          if (cancelled || activeRunIdRef.current !== runId) return;
           setSseState(status);
           if (evId !== null) setLastEventId(evId);
         },
@@ -457,6 +507,7 @@ export function FlipcheckWorkspace() {
     );
 
     return () => {
+      cancelled = true;
       unsubscribe();
     };
     // Intentionally re-subscribe only when run.id or manual reconnect key changes
@@ -469,6 +520,9 @@ export function FlipcheckWorkspace() {
     const drafting = run.status === "DRAFTING";
     if (!drafting && run.status !== "QUEUED_ENGINE" && run.status !== "RUNNING_ENGINE") return;
     const runId = run.id;
+    const seq = restoreSeqRef.current;
+    let cancelled = false;
+    const isStale = () => cancelled || restoreSeqRef.current !== seq || activeRunIdRef.current !== runId;
 
     const timer = setInterval(
       () => {
@@ -476,6 +530,7 @@ export function FlipcheckWorkspace() {
           try {
             if (drafting) {
               const latestRun = await flipcheckApi.getRun(runId);
+              if (isStale()) return;
               if (latestRun.status !== "DRAFTING") {
                 await syncRunAndArtifacts(runId);
               }
@@ -485,10 +540,12 @@ export function FlipcheckWorkspace() {
               flipcheckApi.getJob(runId),
               flipcheckApi.getRun(runId),
             ]);
+            if (isStale()) return;
             setJob(latestJob);
             setRun(latestRun);
             if (latestRun.status === "COMPLETE") {
               const f = await flipcheckApi.getFindings(runId);
+              if (isStale()) return;
               setFindings(f);
             }
           } catch {
@@ -499,13 +556,17 @@ export function FlipcheckWorkspace() {
       drafting ? 2000 : 1200
     );
 
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [run?.id, run?.status, syncRunAndArtifacts]);
 
   // Who wrote the first draft: read the drafted revision itself, so the live feed never guesses.
   useEffect(() => {
     if (!run?.id) return;
     const runId = run.id;
+    let cancelled = false;
     for (const step of steps) {
       if (step.step_type !== "DRAFT_LLM") continue;
       const compilationId = step.payload?.compilation_id;
@@ -513,11 +574,16 @@ export function FlipcheckWorkspace() {
       requestedOriginsRef.current.add(compilationId);
       flipcheckApi
         .getCompilation(runId, compilationId)
-        .then((comp) => recordCompilation(comp))
+        .then((comp) => {
+          if (!cancelled && activeRunIdRef.current === runId) recordCompilation(comp);
+        })
         .catch(() => {
           // Wording stays neutral ("saved walkthrough data") when the origin cannot be read.
         });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [run?.id, steps, recordCompilation]);
 
   // Extra facts about an example: its disclosure, whether older saved results exist, and any hand-written correction
@@ -611,18 +677,25 @@ export function FlipcheckWorkspace() {
     open_questions: OpenQuestion[];
   }) {
     if (!run) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     setGateBusy(true);
     setGateError(null);
     try {
-      const updatedComp = await flipcheckApi.createRevision(run.id, payload);
+      const updatedComp = await flipcheckApi.createRevision(targetRunId, payload);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       recordCompilation(updatedComp);
       setCompilation(updatedComp);
       setApprovalPreview(null);
       setApprovedStateCode(null);
-      const updatedRun = await flipcheckApi.getRun(run.id);
+      setScreenUnsavedEdits(false);
+      const updatedRun = await flipcheckApi.getRun(targetRunId);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setRun(updatedRun);
     } catch (err) {
-      setGateError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setGateError(formatError(err));
+      }
     } finally {
       setGateBusy(false);
     }
@@ -630,16 +703,22 @@ export function FlipcheckWorkspace() {
 
   async function handlePreviewApproval(compilationId: string, stateCode: string) {
     if (!run) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     setGateBusy(true);
     setGateError(null);
     try {
-      const prev = await flipcheckApi.previewApproval(run.id, {
+      const prev = await flipcheckApi.previewApproval(targetRunId, {
         compilation_id: compilationId,
         context_defaults: { state_code: stateCode },
       });
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setApprovalPreview(prev);
+      setScreenStateCode(stateCode);
     } catch (err) {
-      setGateError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setGateError(formatError(err));
+      }
     } finally {
       setGateBusy(false);
     }
@@ -652,19 +731,26 @@ export function FlipcheckWorkspace() {
     reviewerLabel: string
   ) {
     if (!run) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     setGateBusy(true);
     setGateError(null);
     try {
-      const approvedRun = await flipcheckApi.approveRun(run.id, {
+      const approvedRun = await flipcheckApi.approveRun(targetRunId, {
         compilation_id: compilationId,
         approval_hash: approvalHash,
         context_defaults: { state_code: stateCode },
         reviewer_label: reviewerLabel,
       });
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setRun(approvedRun);
       setLastLockedHash(approvedRun.approved_hash);
+      setApprovedStateCode(stateCode);
+      setScreenStateCode(stateCode);
     } catch (err) {
-      setGateError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setGateError(formatError(err));
+      }
     } finally {
       setGateBusy(false);
     }
@@ -672,34 +758,44 @@ export function FlipcheckWorkspace() {
 
   async function handleTestStaleExecute(staleHash: string) {
     if (!run) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     setGateBusy(true);
     setGateError(null);
     try {
-      await flipcheckApi.executeRun(run.id, {
+      await flipcheckApi.executeRun(targetRunId, {
         approval_hash: staleHash,
         include_seeded_historical: false,
       });
     } catch (err) {
-      setGateError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setGateError(formatError(err));
+      }
     } finally {
       setGateBusy(false);
     }
   }
 
   async function handleExecute(includeSeededHistorical: boolean) {
-    if (!run || !run.approved_hash) return;
+    if (!run || !run.approved_hash || !approvedMatchesScreen) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     setExecBusy(true);
     setExecError(null);
     try {
-      const startedJob = await flipcheckApi.executeRun(run.id, {
+      const startedJob = await flipcheckApi.executeRun(targetRunId, {
         approval_hash: run.approved_hash,
         include_seeded_historical: includeSeededHistorical,
       });
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setJob(startedJob);
-      const latestRun = await flipcheckApi.getRun(run.id);
+      const latestRun = await flipcheckApi.getRun(targetRunId);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setRun(latestRun);
     } catch (err) {
-      setExecError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setExecError(formatError(err));
+      }
     } finally {
       setExecBusy(false);
     }
@@ -707,19 +803,25 @@ export function FlipcheckWorkspace() {
 
   async function handleRefreshJob() {
     if (!run) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
     try {
       const [latestJob, latestRun] = await Promise.all([
-        flipcheckApi.getJob(run.id),
-        flipcheckApi.getRun(run.id),
+        flipcheckApi.getJob(targetRunId),
+        flipcheckApi.getRun(targetRunId),
       ]);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setJob(latestJob);
       setRun(latestRun);
       if (latestRun.status === "COMPLETE") {
-        const f = await flipcheckApi.getFindings(run.id);
+        const f = await flipcheckApi.getFindings(targetRunId);
+        if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
         setFindings(f);
       }
     } catch (err) {
-      setExecError(formatError(err));
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setExecError(formatError(err));
+      }
     }
   }
 
@@ -778,6 +880,16 @@ export function FlipcheckWorkspace() {
         ? { version: null }
         : null;
   const runStopped = run ? run.status === "FAILED" || run.status === "HALTED_SPEND_CAP" : false;
+  const effectiveScreenState = (screenStateCode ?? approvedStateCode ?? run?.jurisdiction ?? "").trim().toUpperCase();
+  const approvedMatchesScreen = Boolean(
+    run?.approved_hash &&
+      compilation &&
+      !screenUnsavedEdits &&
+      approvalPreview &&
+      approvalPreview.approval_hash === run.approved_hash &&
+      approvalPreview.target.compilation_id === compilation.id &&
+      String(approvalPreview.target.context_defaults.state_code ?? "") === effectiveScreenState
+  );
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -865,6 +977,7 @@ export function FlipcheckWorkspace() {
               onRerunLive={() => void handleRerunLive()}
               rerunDisabled={setupBusy || !activeRequest}
               compilationOrigins={compilationOrigins}
+              approvalVerified={approvedMatchesScreen}
             />
 
             {!run ? (
@@ -972,6 +1085,8 @@ export function FlipcheckWorkspace() {
                     onTestStaleExecute={handleTestStaleExecute}
                     suggestedRevision={presetExtras?.suggested_revision ?? null}
                     initialStateCode={approvedStateCode}
+                    onUnsavedEditsChange={setScreenUnsavedEdits}
+                    onStateCodeChange={setScreenStateCode}
                   />
                 ) : null}
 
@@ -992,6 +1107,7 @@ export function FlipcheckWorkspace() {
                     onDownloadZip={handleDownloadZip}
                     householdSummary={householdSummary}
                     olderComparison={olderComparison}
+                    approvalMatchesScreen={approvedMatchesScreen}
                   />
                 ) : null}
               </div>

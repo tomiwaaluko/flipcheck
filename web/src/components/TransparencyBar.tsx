@@ -14,6 +14,8 @@ interface TransparencyBarProps {
   rerunDisabled?: boolean;
   /** Who wrote each saved revision, keyed by revision id, as recorded by the server. */
   compilationOrigins?: Record<string, SourceOrigin>;
+  /** False when the rule or state on screen does not match the server's approved_hash. */
+  approvalVerified?: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ export function TransparencyBar({
   onRerunLive,
   rerunDisabled,
   compilationOrigins = {},
+  approvalVerified = true,
 }: TransparencyBarProps) {
   const draftStep = [...steps].reverse().find((s) => s.step_type === "DRAFT_LLM");
   // A step that only loaded saved data carries a placeholder in model_id, not a model that ran.
@@ -66,7 +69,7 @@ export function TransparencyBar({
           ? "none called now — saved model draft"
           : "none called for this saved walkthrough"
       : "not used yet";
-  const approved = Boolean(run?.approved_hash);
+  const approved = Boolean(run?.approved_hash) && approvalVerified;
   const spendNum = run ? Number(run.total_cost_usd) : 0;
   const spendPct = Math.min(100, Math.round(((Number.isFinite(spendNum) ? spendNum : 0) / RUN_SPEND_CAP_USD) * 100));
 
