@@ -21,9 +21,10 @@ export function HonestyBanner() {
             <span className="mr-1.5 inline-block rounded bg-amber-200 px-1.5 py-0.5 font-semibold uppercase tracking-wide text-amber-950">
               No accuracy claim
             </span>
-            Pre-registered autonomous held-out benchmark ended <strong>INCONCLUSIVE</strong>; repaired autonomous
-            reader scored <strong>1/12</strong> vs. 8/12 gate (replayed in WP10g). Every rule clause requires human
-            approval before testing.
+            The frozen pre-registered test ended <strong>INCONCLUSIVE</strong>. A later repaired run (not
+            pre-registered, not adjudicated) exposed <strong>1 of 12</strong> defects in each of 3 runs; the gate
+            required <strong>8 of 12</strong> in at least 2 runs. Independent replay matched those figures. A person
+            must approve every rule clause before testing.
           </p>
         </div>
         {heldoutHref ? (
@@ -33,7 +34,7 @@ export function HonestyBanner() {
             rel="noopener noreferrer"
             className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-900 underline decoration-amber-600 underline-offset-2 hover:text-amber-950"
           >
-            Held-out Benchmark
+            Read the held-out benchmark report
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         ) : null}

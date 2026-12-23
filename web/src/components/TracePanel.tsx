@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Activity, AlertCircle, CheckCircle2, Clock, RefreshCw } from "lucide-react";
+import { friendlyStepStatus } from "@/lib/copy";
 import { formatUsd } from "@/lib/safety";
 import type { RunStepEvent, StepType } from "@/lib/types";
 
@@ -13,62 +14,94 @@ interface TracePanelProps {
 }
 
 const STEP_LABELS: Record<StepType, string> = {
-  INDEX_SENTENCES: "Index Official Text into Numbered Sentences",
-  DRAFT_LLM: "Single-Call Structured Clause & AST Compilation",
-  CHECK_AST: "Deterministic AST, Quote & Coverage Verification",
-  REVISION: "Human Revision Recorded",
-  APPROVAL_GATE: "Cryptographic Human Approval Gate",
-  GENERATE_BOUNDARIES: "Deterministic Boundary Household Synthesis",
-  ENGINE_CHUNK: "PolicyEngine 2.239.23 Chunk Evaluation",
-  COMPLETE: "Run & Findings Complete",
-  ERROR: "Step Error",
+  INDEX_SENTENCES: "Number the official text",
+  DRAFT_LLM: "Draft quoted rule clauses",
+  CHECK_AST: "Check quotes, logic, and coverage",
+  REVISION: "Save the person's revision",
+  APPROVAL_GATE: "Lock the approved rule",
+  GENERATE_BOUNDARIES: "Create cutoff test households",
+  ENGINE_CHUNK: "Run a batch in PolicyEngine",
+  COMPLETE: "Finish and prepare findings",
+  ERROR: "Step failed",
 };
+
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
 
 function summarizePayload(step: RunStepEvent): string {
   const p = step.payload ?? {};
   if (step.step_type === "INDEX_SENTENCES") {
-    return `${p.source_count ?? "?"} source(s), ${p.rule_text_bytes ?? "?"} bytes indexed`;
+    const count = Number(p.source_count ?? 0);
+    return count > 0 ? `${plural(count, "official source")} indexed` : "Official text indexed";
   }
   if (step.step_type === "DRAFT_LLM") {
-    const cached = p.cached_preset ? ` · cached tour (${String(p.cached_preset)})` : "";
-    return `${p.clause_count ?? 0} clauses drafted · abstain=${String(Boolean(p.abstain))}${cached}`;
+    const count = Number(p.clause_count ?? 0);
+    const abstain = Boolean(p.abstain) ? "the model declined to draft" : "the model produced a draft";
+    const cached = p.cached_preset ? " · saved walkthrough data" : "";
+    return `${plural(count, "quoted clause")} drafted · ${abstain}${cached}`;
   }
   if (step.step_type === "CHECK_AST") {
-    return `checker_valid=${String(p.checker_valid)} · unmapped=${p.unmapped_count ?? 0}`;
+    const valid = Boolean(p.checker_valid);
+    const unmapped = Number(p.unmapped_count ?? 0);
+    const coverage = unmapped > 0 ? `${plural(unmapped, "part")} of the text still needs review` : "no uncovered text reported";
+    return `${valid ? "Automatic checks passed" : "Automatic checks need attention"} · ${coverage}`;
   }
   if (step.step_type === "REVISION") {
-    return `Revision #${p.revision ?? "?"} saved · checker_valid=${String(p.checker_valid)}`;
+    const valid = Boolean(p.checker_valid);
+    return `Revision #${p.revision ?? "?"} saved · ${valid ? "automatic checks passed" : "automatic checks need attention"}`;
   }
   if (step.step_type === "APPROVAL_GATE") {
     if (p.action === "execute_queued") {
-      return `Execution queued (historical=${String(Boolean(p.include_seeded_historical))})`;
+      return Boolean(p.include_seeded_historical)
+        ? "Testing queued with saved historical comparison"
+        : "Testing queued";
     }
-    return `Locked hash ${String(p.approval_hash ?? "").slice(0, 12)}...`;
+    const hash = String(p.approval_hash ?? "");
+    return hash ? `Approval fingerprint locked (${hash.slice(0, 12)}…)` : "Approval fingerprint locked";
   }
   if (step.step_type === "GENERATE_BOUNDARIES") {
-    return `${p.households_count ?? "?"} boundary households · cached_hits=${p.cached_hits ?? 0}`;
+    const count = Number(p.households_count ?? 0);
+    const cached = Number(p.cached_hits ?? 0);
+    const reused = cached > 0 ? ` · ${plural(cached, "saved result")} reused` : "";
+    return `${plural(count, "cutoff test household")} created${reused}`;
   }
   if (step.step_type === "ENGINE_CHUNK") {
-    return `Chunk #${p.chunk_index ?? "?"}: evaluated ${p.evaluated ?? 0}, progress ${p.progress_done ?? 0}/${p.progress_total ?? 0}`;
+    const evaluated = Number(p.evaluated ?? 0);
+    const done = Number(p.progress_done ?? 0);
+    const total = Number(p.progress_total ?? 0);
+    return `Batch ${p.chunk_index ?? "?"} tested ${plural(evaluated, "household")} · ${done} of ${total} done`;
   }
   if (step.step_type === "COMPLETE") {
-    return `${p.findings_count ?? 0} counterexample pair(s) recorded across ${p.progress_total ?? 0} households`;
+    const findings = Number(p.findings_count ?? 0);
+    const total = Number(p.progress_total ?? 0);
+    return `${plural(findings, "household pair")} ready for review across ${plural(total, "test household")}`;
   }
   return "";
 }
 
 export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TracePanelProps) {
+  const sseLabel =
+    sseState === "connected"
+      ? "connected"
+      : sseState === "connecting"
+        ? "connecting"
+        : sseState === "reconnecting"
+          ? "reconnecting"
+          : sseState === "closed"
+            ? "closed"
+            : "waiting";
+
   return (
     <section
-      aria-label="Live SSE compilation and execution trace"
+      aria-label="Live progress of the rule check"
       className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="flex flex-col gap-2 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">2. Live Event Trace (SSE)</h2>
+          <h2 className="text-base font-semibold text-slate-900">2. Watch the check run</h2>
           <p className="text-xs text-slate-600">
-            Streams durable Postgres <code className="font-mono">run_steps</code> with{" "}
-            <code className="font-mono">Last-Event-ID</code> resume so reconnects never miss a step.
+            Each step is saved as it happens, so progress can resume after a refresh, reconnect, or worker crash.
           </p>
         </div>
 
@@ -84,9 +117,11 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
               }`}
               aria-hidden="true"
             />
-            SSE: {sseState}
+            Live feed: {sseLabel}
             {lastEventId !== null ? (
-              <span className="font-mono text-[11px] text-slate-500">· Last-Event-ID={lastEventId}</span>
+              <span className="font-mono text-[11px] text-slate-500" title="Technical event cursor">
+                · event {lastEventId}
+              </span>
             ) : null}
           </span>
           <button
@@ -95,13 +130,13 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
             className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Reconnect SSE
+            Reconnect live feed
           </button>
         </div>
       </div>
 
       {steps.length === 0 ? (
-        <p className="py-6 text-center text-xs text-slate-500">Waiting for first run step event...</p>
+        <p className="py-6 text-center text-xs text-slate-500">Waiting for the first step…</p>
       ) : (
         <ol className="mt-4 space-y-2.5">
           {steps.map((step) => {
@@ -134,8 +169,11 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
                     <span className="font-semibold text-slate-900">
                       {STEP_LABELS[step.step_type] ?? step.step_type}
                     </span>
-                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 border border-slate-200">
-                      {step.status}
+                    <span
+                      title={`Technical status: ${step.status}`}
+                      className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
+                    >
+                      {friendlyStepStatus(step.status)}
                     </span>
                   </div>
 
@@ -148,7 +186,10 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect }: TraceP
 
                 {summary ? <p className="mt-1 pl-6 text-slate-700">{summary}</p> : null}
                 {step.error_text ? (
-                  <p className="mt-1 pl-6 font-mono text-red-800">{step.error_text}</p>
+                  <p className="mt-1 pl-6 text-red-800">
+                    <span className="font-semibold">Technical detail:</span>{" "}
+                    <span className="font-mono">{step.error_text}</span>
+                  </p>
                 ) : null}
               </li>
             );

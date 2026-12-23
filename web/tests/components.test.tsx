@@ -111,7 +111,7 @@ describe("HonestyBanner and AGPL Source Offer", () => {
     };
 
     render(<AgplFooter sourceOffer={offer} sourceError={null} onRetry={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /AGPL-3\.0 Source Offer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /License & source code/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("abc1234")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Repository Source Archive/i })).toHaveAttribute(
@@ -140,7 +140,7 @@ describe("RuleSetupPanel honest empty presets state", () => {
         onStartRun={async () => {}}
       />
     );
-    expect(screen.getByText(/No recorded presets returned by the API yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No example rules are available yet/i)).toBeInTheDocument();
   });
 });
 
@@ -192,7 +192,7 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
     expect(screen.getByRole("button", { name: /C3 \$52,034\.45/i })).toBeInTheDocument();
     // The unresolved model question must be answered before approval can be previewed
     expect(screen.getByText(/Approval is blocked because 1 open question/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Preview Approval Hash/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();
   });
 
   it("allows approval preview once every open question is resolved and the checker is valid", () => {
@@ -223,7 +223,7 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
     );
 
     expect(screen.queryByText(/Approval is blocked/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Preview Approval Hash/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeEnabled();
   });
 
   it("marks unsaved edits after approval and blocks re-approval until saved", () => {
@@ -268,16 +268,17 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
       />
     );
 
-    expect(screen.getByText(/LOCKED · aaaaaaaaaaaa/i)).toBeInTheDocument();
-    // Changing the locked state_code context makes the visible lock stale even before clause edits.
-    fireEvent.change(screen.getByLabelText(/Locked state_code/i), { target: { value: "NJ" } });
-    expect(screen.getByText(/Lock target changed — preview & re-approve/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Locked state_code/i), { target: { value: "MS" } });
-    expect(screen.getByText(/LOCKED · aaaaaaaaaaaa/i)).toBeInTheDocument();
-    // Answer Q1 -> triggers unsaved edit state and disables Preview Approval until Save Revision
+    expect(screen.getAllByText(/Approved and locked/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/fingerprint aaaaaaaaaaaa/i)).toBeInTheDocument();
+    // Changing the locked state context makes the visible lock stale even before clause edits.
+    fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "NJ" } });
+    expect(screen.getByText(/Approval no longer matches this rule/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "MS" } });
+    expect(screen.getAllByText(/Approved and locked/i).length).toBeGreaterThan(0);
+    // Answer Q1 -> triggers unsaved edit state and disables approval preview until the revision is saved
     fireEvent.click(screen.getByRole("button", { name: "false" }));
-    expect(screen.getByText(/Unsaved edits — save revision & re-approve/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Preview Approval Hash/i })).toBeDisabled();
+    expect(screen.getByText(/Unsaved edits: save your revision/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();
   });
 });
 
@@ -362,7 +363,7 @@ describe("ExecutionFindingsPanel badges and disclosures", () => {
     expect(
       screen.getByText(/KNOWN, ALREADY-FIXED DEFECT · 1 hand-written post-hoc approval · not an accuracy result/i)
     ).toBeInTheDocument();
-    expect(screen.getByText(/Crash-recovered · Attempt #2/i)).toBeInTheDocument();
+    expect(screen.getByText(/Resumed after interruption · try 2/i)).toBeInTheDocument();
     expect(screen.getByText(/\$4,336\.20\/mo/i)).toBeInTheDocument();
     expect(screen.getByText(/\$4,337\.20\/mo/i)).toBeInTheDocument();
     expect(screen.getAllByText("NEEDS REVIEW").length).toBeGreaterThan(0);

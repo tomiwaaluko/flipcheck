@@ -1,3 +1,4 @@
+import { friendlyFieldLabel, humanizeIdentifier } from "./copy";
 import type { ClauseSpec, InputFieldSpec } from "./types";
 
 export interface ExtractedThreshold {
@@ -239,13 +240,26 @@ export function summarizeClauseCompilation(
   inputFields: InputFieldSpec[] = []
 ): string[] {
   if (rule === null || rule === undefined) {
-    return ["No compiled AST yet (rule is null)"];
+    return ["No structured rule logic is available yet"];
   }
 
   const thresholds = extractThresholdsFromAst(rule, inputFields);
   const quoteNums = extractNumbersFromQuote(clause.quote);
   const clauseFields = new Set(clause.fields);
   const summaries: string[] = [];
+  const friendlyByField = new Map(
+    inputFields.map((field) => [field.name, friendlyFieldLabel(field.name, field.definition)])
+  );
+  const fieldLabel = (name: string) => friendlyByField.get(name) ?? humanizeIdentifier(name);
+  const friendlyLogic = (text: string) => {
+    let display = text;
+    const names = Array.from(new Set(inputFields.map((field) => field.name))).sort((a, b) => b.length - a.length);
+    for (const name of names) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      display = display.replace(new RegExp(`(^|[^A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, "g"), `$1${fieldLabel(name)}`);
+    }
+    return display;
+  };
 
   for (const t of thresholds) {
     const matchesField = clauseFields.has(t.field);
@@ -267,13 +281,13 @@ export function summarizeClauseCompilation(
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
-        const condPart = cv.condition ? ` (${cv.condition})` : "";
+        const condPart = cv.condition ? ` (${friendlyLogic(cv.condition)})` : "";
         summaries.push(
-          `${t.field} ${t.operator} ${prefix}${rawFormatted} / ${cv.dividedBy} = ${prefix}${monthlyFormatted}/mo${condPart}`
+          `${fieldLabel(t.field)} ${t.operator} ${prefix}${rawFormatted} / ${cv.dividedBy} = ${prefix}${monthlyFormatted}/mo${condPart}`
         );
       } else {
-        const condPart = cv.condition ? ` (${cv.condition})` : "";
-        summaries.push(`${t.field} ${t.operator} ${prefix}${rawFormatted}${condPart}`);
+        const condPart = cv.condition ? ` (${friendlyLogic(cv.condition)})` : "";
+        summaries.push(`${fieldLabel(t.field)} ${t.operator} ${prefix}${rawFormatted}${condPart}`);
       }
     }
   }
@@ -282,7 +296,7 @@ export function summarizeClauseCompilation(
   const nulls = findNullBranches(rule);
   for (const nb of nulls) {
     if (nb.vars.some((v) => clauseFields.has(v)) || (clause.type === "exception" && clauseFields.size > 0)) {
-      summaries.push(`Branch "${nb.branchSide}" is UNDECIDED (null) when ${nb.conditionSummary}`);
+      summaries.push(`The "${nb.branchSide}" branch is undecided when ${friendlyLogic(nb.conditionSummary)}`);
     }
   }
 
@@ -295,7 +309,7 @@ export function summarizeClauseCompilation(
           minimumFractionDigits: Number.isInteger(qn) ? 0 : 2,
           maximumFractionDigits: 2,
         });
-        summaries.push(`Compiled literal value ${formatted} present in rule AST`);
+        summaries.push(`The number ${formatted} appears in the structured rule logic`);
       }
     }
   }

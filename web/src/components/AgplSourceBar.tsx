@@ -60,7 +60,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-sm hover:bg-slate-100"
         >
           <Code2 className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
-          AGPL-3.0 Source Offer (/api/source)
+          License & source code (AGPL-3.0)
         </button>
         {apiSourceHttps ? (
           <a
@@ -89,7 +89,9 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                   AGPL-3.0 Corresponding Source Offer
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Backend embeds PolicyEngine-US &amp; PolicyEngine-Core (AGPL-3.0-only). Every API response carries{" "}
+                  This app is open source. Because it builds on the AGPL-licensed PolicyEngine packages, the license
+                  requires offering the exact source code running here — this page is that offer. Technical detail:
+                  every API response carries{" "}
                   <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">X-AGPL-Source: /api/source</code>.
                 </p>
               </div>
@@ -106,13 +108,13 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
 
             {sourceError ? (
               <div className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
-                <p>Could not load live metadata from /api/source: {sourceError}</p>
+                <p>The source offer details could not be loaded. {sourceError}</p>
                 <button
                   type="button"
                   onClick={onRetry}
                   className="mt-2 rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-800 hover:bg-red-100"
                 >
-                  Retry /api/source
+                  Try again
                 </button>
               </div>
             ) : sourceOffer ? (
@@ -123,13 +125,13 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                     <dd className="font-mono font-semibold text-slate-900">{sourceOffer.license}</dd>
                   </div>
                   <div>
-                    <dt className="font-medium text-slate-500">Deployed Git SHA</dt>
+                    <dt className="font-medium text-slate-500">Exact build running (git SHA)</dt>
                     <dd className="font-mono text-slate-900">{sourceOffer.git_sha}</dd>
                   </div>
                 </dl>
 
                 <div className="space-y-1.5">
-                  <h3 className="font-semibold text-slate-900">Deployment &amp; Build Source</h3>
+                  <h3 className="font-semibold text-slate-900">Download the source of this exact deployment</h3>
                   <ul className="space-y-1 pl-1">
                     <li>
                       <SafeLinkOrText url={sourceOffer.repo_archive_url} label="Repository Source Archive" />
@@ -147,7 +149,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                 </div>
 
                 <div className="space-y-2">
-                  <h3 className="font-semibold text-slate-900">Pinned Upstream AGPL Packages</h3>
+                  <h3 className="font-semibold text-slate-900">Open-source packages this app builds on (pinned versions)</h3>
                   <div className="divide-y divide-slate-200 rounded-md border border-slate-200">
                     {sourceOffer.upstream_packages.map((pkg) => (
                       <div
@@ -169,7 +171,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                 </div>
               </div>
             ) : (
-              <p className="mt-4 text-xs text-slate-600">Loading AGPL-3.0 source metadata...</p>
+              <p className="mt-4 text-xs text-slate-600">Loading source offer details…</p>
             )}
           </div>
         </div>
@@ -184,12 +186,12 @@ export function AgplFooter({ sourceOffer, sourceError, onRetry }: AgplSourceModa
       <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-4 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="space-y-0.5">
           <p className="font-medium text-slate-800">
-            Flipcheck · Zero-login public verification workspace · AGPL-3.0 Corresponding Source Offer
+            Flipcheck — open source under the AGPL-3.0 license; the exact source of this deployment is offered here
           </p>
           <p>
             {sourceOffer
               ? `License: ${sourceOffer.license} · Build SHA: ${sourceOffer.git_sha} · Upstream: ${sourceOffer.upstream_packages.map((p) => `${p.name} ${p.version}`).join(", ")}`
-              : "Corresponding source metadata served from GET /api/source (X-AGPL-Source)."}
+              : "Source offer details are served by the API (GET /api/source)."}
           </p>
         </div>
         <AgplSourceControls sourceOffer={sourceOffer} sourceError={sourceError} onRetry={onRetry} />

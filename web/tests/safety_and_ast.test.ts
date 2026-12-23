@@ -87,7 +87,9 @@ describe("AST threshold extraction and null branch resolution", () => {
     };
     const lines = summarizeClauseCompilation(clause, r12Rule, inputFields);
     expect(lines.some((l) => l.includes("$52,034.45 / 12 = $4,336.20/mo"))).toBe(true);
-    expect(lines.some((l) => l.includes("spm_unit_size == 2"))).toBe(true);
+    // Field names are shown with their plain-language definitions instead of raw identifiers.
+    expect(lines.some((l) => l.includes("SPM unit size == 2"))).toBe(true);
+    expect(lines.some((l) => l.includes("spm_unit_size"))).toBe(false);
   });
 
   it("finds and resolves only top-level undecided null branches without touching coalesce sentinels", () => {

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Flipcheck — Human-Approved Regulatory Rule Verification",
+  title: "Flipcheck — test benefit and tax rules transparently",
   description:
-    "Compile official policy text into source-quoted clauses, approve every threshold and ambiguity, and verify against PolicyEngine.",
+    "Flipcheck reads official benefit and tax rule text, traces every number to its source, requires a person to approve the rule, and tests households around each cutoff in PolicyEngine.",
 };
 
 export default function RootLayout({

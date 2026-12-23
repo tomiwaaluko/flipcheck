@@ -3,6 +3,7 @@
 import React from "react";
 import { Cpu, DollarSign, RefreshCw, ShieldCheck } from "lucide-react";
 import { DAILY_SPEND_CAP_USD, GLOBAL_SPEND_CAP_USD, MAX_OUTPUT_TOKENS, RUN_SPEND_CAP_USD } from "@/lib/config";
+import { friendlyRunStatus } from "@/lib/copy";
 import { formatUsd } from "@/lib/safety";
 import type { RunResponse, RunStepEvent } from "@/lib/types";
 
@@ -38,32 +39,33 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
           {run ? (
             <>
               <span
+                title={`Technical status: ${run.status}`}
                 className={`inline-flex items-center rounded border px-2 py-0.5 font-semibold ${
                   statusTone[run.status] ?? "bg-slate-100 text-slate-800 border-slate-200"
                 }`}
               >
-                {run.status}
+                {friendlyRunStatus(run.status)}
               </span>
-              <span className="font-mono text-slate-600" title={run.id}>
-                Run {run.id.slice(0, 8)}
+              <span className="text-slate-600" title={`Check ID: ${run.id}`}>
+                Current check <span className="font-mono text-[11px] text-slate-500">{run.id.slice(0, 8)}</span>
               </span>
               <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
                 {run.jurisdiction} · {run.period}
               </span>
               {run.data_origin === "RECORDED_TRACE" ? (
                 <span className="inline-flex items-center gap-1.5 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-medium text-sky-900">
-                  Recorded compilation trace · engine execution remains live
+                  Saved walkthrough · testing still runs live
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-900">
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Live Engine Mode
+                  Live mode — drafted and tested live
                 </span>
               )}
             </>
           ) : (
             <span className="text-slate-600">
-              No active run yet — choose a preset or submit custom rule text to start.
+              No check is running yet. Start with an example rule below, or paste official rule text.
             </span>
           )}
         </div>
@@ -74,7 +76,7 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
             <span>
               Model:{" "}
               <strong className="font-mono text-slate-900">
-                {llmStep?.model_id ?? (run?.data_origin === "RECORDED_TRACE" ? "recorded_preset" : "not called yet")}
+                {llmStep?.model_id ?? (run?.data_origin === "RECORDED_TRACE" ? "saved walkthrough" : "not used yet")}
               </strong>
               {llmStep?.provider ? <span className="text-slate-500"> ({llmStep.provider})</span> : null}
             </span>
@@ -91,11 +93,11 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-medium text-slate-800">
-                  Spend: <span className="font-mono">{formatUsd(spendNum)}</span> /{" "}
-                  <span className="font-mono">${RUN_SPEND_CAP_USD.toFixed(2)}</span> run cap
+                  Model spend: <span className="font-mono">{formatUsd(spendNum)}</span> /{" "}
+                  <span className="font-mono">${RUN_SPEND_CAP_USD.toFixed(2)}</span> cap for this check
                 </span>
                 <span className="hidden text-[11px] text-slate-500 sm:inline">
-                  (${DAILY_SPEND_CAP_USD.toFixed(2)}/day · ${GLOBAL_SPEND_CAP_USD.toFixed(2)} global)
+                  (${DAILY_SPEND_CAP_USD.toFixed(2)}/day · ${GLOBAL_SPEND_CAP_USD.toFixed(2)} total)
                 </span>
               </div>
               <div
@@ -104,7 +106,7 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
                 aria-valuenow={spendPct}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-label="Run spend against $0.25 cap"
+                aria-label="Model spend against the 25 cent run cap"
               >
                 <div
                   className={`h-full transition-all ${spendPct >= 80 ? "bg-red-600" : "bg-blue-600"}`}
@@ -122,7 +124,7 @@ export function TransparencyBar({ run, steps, onRerunLive, rerunDisabled }: Tran
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-blue-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Re-draft Live
+              Run live model draft
             </button>
           ) : null}
         </div>

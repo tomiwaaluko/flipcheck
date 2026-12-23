@@ -10,6 +10,7 @@ import { RuleSetupPanel } from "@/components/RuleSetupPanel";
 import { TracePanel } from "@/components/TracePanel";
 import { TransparencyBar } from "@/components/TransparencyBar";
 import { ApiClientError, flipcheckApi, subscribeRunEvents } from "@/lib/api";
+import { friendlyApiError } from "@/lib/copy";
 import type {
   ApprovalPreviewResponse,
   ClauseSpec,
@@ -30,9 +31,14 @@ const TERMINAL_RUN_STATUSES = new Set(["COMPLETE", "FAILED", "HALTED_SPEND_CAP"]
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
-    return `${err.code} (${err.status}): ${err.message}`;
+    return friendlyApiError(err.code, err.message);
   }
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) {
+    if (err.message === "Failed to fetch" || err.message.includes("NetworkError")) {
+      return "The app could not reach the server. Check that the API is running, then try again.";
+    }
+    return err.message;
+  }
   return String(err);
 }
 
@@ -228,7 +234,7 @@ export function FlipcheckWorkspace() {
 
       if (mode === "tour" && created.data_origin !== "RECORDED_TRACE") {
         setSetupError(
-          "No pre-recorded compilation trace was cached on the server for this preset. The API fell back to a live model compile; the event trace and spend meter show that actual live origin."
+          "No saved walkthrough was available for this example, so Flipcheck drafted it live with the model instead. The status bar labels this honestly."
         );
       }
 
@@ -419,7 +425,7 @@ export function FlipcheckWorkspace() {
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900">Flipcheck</h1>
               <p className="text-xs text-slate-600">
-                Human-Approved Regulatory Rule Verification · Zero-Login Judge Workspace
+                Tests benefit and tax rules against an independent engine — a person approves every rule first
               </p>
             </div>
           </div>
@@ -432,7 +438,7 @@ export function FlipcheckWorkspace() {
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                New Rule / Preset
+                Start over with a new rule
               </button>
             ) : null}
             <AgplSourceControls

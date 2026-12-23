@@ -19,6 +19,7 @@ import {
   resolveNullBranchesInAst,
   summarizeClauseCompilation,
 } from "@/lib/ast";
+import { friendlyClauseType, friendlyFieldLabel, friendlySourceOrigin, humanizeIdentifier } from "@/lib/copy";
 import { segmentHighlightedText } from "@/lib/highlight";
 import { formatScalar, safeHttpsHref } from "@/lib/safety";
 import type {
@@ -133,6 +134,11 @@ export function ApprovalGatePanel({
     return findNullBranches(parsedDraftRule.value);
   }, [parsedDraftRule]);
 
+  const inputLabelByName = useMemo(
+    () => new Map(inputFields.map((field) => [field.name, friendlyFieldLabel(field.name, field.definition)])),
+    [inputFields]
+  );
+
   const previewMatchesState =
     approvalPreview?.target.compilation_id === compilation.id &&
     String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
@@ -163,7 +169,7 @@ export function ApprovalGatePanel({
   async function handleSaveRevisionClick() {
     setRuleParseError(null);
     if (!parsedDraftRule.ok) {
-      setRuleParseError(`Compiled Rule JSON error: ${parsedDraftRule.error}`);
+      setRuleParseError(`The advanced rule logic is not valid JSON: ${parsedDraftRule.error}`);
       return;
     }
     await onSaveRevision({
@@ -179,7 +185,7 @@ export function ApprovalGatePanel({
   const unresolvedQuestions = draftQuestions.filter((q) => q.resolved_value === null);
   const approvalBlockers: string[] = [];
   if (!compilation.checker_valid) {
-    approvalBlockers.push("deterministic checker is invalid; revise quotes/AST until it passes");
+    approvalBlockers.push("the automatic quote and logic checks have not passed");
   }
   if (unresolvedQuestions.length > 0) {
     approvalBlockers.push(
@@ -196,46 +202,46 @@ export function ApprovalGatePanel({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-slate-900">
-                3. Clause-by-Clause Human Approval Gate
+                3. Review the rule, then approve it
               </h2>
-              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">
-                Revision #{compilation.revision} ({compilation.source_origin})
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                Revision {compilation.revision} · {friendlySourceOrigin(compilation.source_origin)}
               </span>
               {compilation.checker_valid ? (
                 <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-900">
                   <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  AST &amp; Quotes Valid
+                  Quotes and logic passed automatic checks
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-950">
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  Needs Attention Before Approval
+                  Needs attention before approval
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-slate-600">
-              Verify every quoted rule clause against the compiled numeric thresholds, answer any open questions, and
-              lock the cryptographic <code className="font-mono">approval_hash</code>. Editing after approval clears the
-              lock.
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
+              Compare each quote with the numbers and branches Flipcheck compiled. Answer every unresolved question,
+              then lock your approval. Any later edit breaks the lock and must be approved again before testing.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {isLocked ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-mono text-xs font-semibold text-emerald-950">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-950">
                 <Lock className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                LOCKED · {run.approved_hash?.slice(0, 12)}…
+                Approved and locked
+                <span className="font-mono text-[11px] text-emerald-800">fingerprint {run.approved_hash?.slice(0, 12)}…</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950">
                 <Unlock className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
                 {hasUnsavedEdits
-                  ? "Unsaved edits — save revision & re-approve"
+                  ? "Unsaved edits: save your revision, then approve again"
                   : run.approved_hash
-                    ? "Lock target changed — preview & re-approve"
+                    ? "Approval no longer matches this rule: preview and approve again"
                     : lastLockedHash
-                      ? "Lock cleared by revision — re-approval required"
-                      : "Unapproved — preview & lock to enable execution"}
+                      ? "Approval cleared by an edit: approval required"
+                      : "Not approved yet: preview and lock before testing"}
               </span>
             )}
           </div>
@@ -246,7 +252,7 @@ export function ApprovalGatePanel({
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
           <div>
-            <p className="font-semibold">Gate Action Blocked</p>
+            <p className="font-semibold">The approval step could not continue</p>
             <p>{errorMsg}</p>
           </div>
         </div>
@@ -254,10 +260,10 @@ export function ApprovalGatePanel({
 
       {compilation.abstain ? (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
-          <p className="font-semibold">Model Abstained on Compilation</p>
+          <p className="font-semibold">The model did not draft a complete rule</p>
           <p className="mt-1">{compilation.abstain_reason || "No abstain reason provided."}</p>
           <p className="mt-1 text-amber-900">
-            You can resolve open questions or edit the clauses and rule AST on the right to save a human revision.
+            You can answer the unresolved questions or edit the clauses and structured rule logic, then save your revision.
           </p>
         </div>
       ) : null}
@@ -269,9 +275,9 @@ export function ApprovalGatePanel({
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <h3 className="text-sm font-semibold text-slate-900">
-                Left Pane · Official Source Text &amp; Highlighted Quotes
+                Official text and matched quotes
               </h3>
-              <span className="text-[11px] text-slate-500">Click any highlight to focus clause</span>
+              <span className="text-[11px] text-slate-500">Select a highlighted quote to inspect its clause</span>
             </div>
 
             <div className="mt-4 space-y-5">
@@ -283,7 +289,7 @@ export function ApprovalGatePanel({
                     <div className="flex flex-col gap-1 border-b border-slate-200 pb-2 sm:flex-row sm:items-center sm:justify-between">
                       <span className="text-xs font-semibold text-slate-900">{src.citation}</span>
                       <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                        <span>Accessed {src.accessed}</span>
+                        <span>Checked {src.accessed}</span>
                         {safeHref ? (
                           <a
                             href={safeHref}
@@ -334,16 +340,16 @@ export function ApprovalGatePanel({
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-950">
-                Unmapped Sentences &amp; Coverage Warnings ({compilation.unmapped_sentences.length} unmapped)
+                Parts of the official text not yet matched ({compilation.unmapped_sentences.length})
               </h3>
             </div>
             <p className="mt-1 text-[11px] text-amber-900">
-              Coverage gaps are surfaced as warnings so nothing in the law is silently skipped.
+              These gaps are shown so no part of the official text is silently skipped.
             </p>
 
             {compilation.unmapped_sentences.length === 0 && compilation.checker_warnings.length === 0 ? (
               <p className="mt-2 rounded bg-white/80 px-3 py-2 text-xs text-emerald-900">
-                All official sentences are covered by quoted clauses with zero checker warnings.
+                Every official sentence is matched to a quoted clause, with no automatic-check warnings.
               </p>
             ) : (
               <div className="mt-2 space-y-2 text-xs">
@@ -373,7 +379,7 @@ export function ApprovalGatePanel({
               <div className="flex items-center gap-2">
                 <HelpCircle className="h-4 w-4 text-blue-700" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Open Questions ({draftQuestions.length})
+                  Questions a person must answer ({draftQuestions.length})
                 </h3>
               </div>
               <span className="text-[11px] text-slate-500">
@@ -383,7 +389,7 @@ export function ApprovalGatePanel({
 
             {draftQuestions.length === 0 ? (
               <p className="mt-3 text-xs text-slate-600">
-                No undecided branches flagged. Confirm thresholds below and preview approval.
+                No unresolved branches were flagged. Check the numbers below, then preview approval.
               </p>
             ) : (
               <div className="mt-3 space-y-3">
@@ -395,8 +401,7 @@ export function ApprovalGatePanel({
                       onChange={(e) => setApplyToNullBranches(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-slate-300"
                     />
-                    Also fill undecided (<code className="font-mono">null</code>) branch in compiled rule AST when
-                    answering
+                    Use each answer for the matching undecided branch in the structured rule logic
                   </label>
                 ) : null}
 
@@ -454,7 +459,7 @@ export function ApprovalGatePanel({
                         disabled={isRunImmutable || busy}
                         value={q.resolved_value === null ? "" : String(q.resolved_value)}
                         onChange={(e) => handleAnswerQuestion(qIdx, parseScalarInput(e.target.value))}
-                        placeholder="or type number / string..."
+                        placeholder="or type another answer…"
                         className="w-40 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs"
                       />
                       <span className="ml-auto font-mono text-[11px] text-slate-600">
@@ -471,28 +476,30 @@ export function ApprovalGatePanel({
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
               <h3 className="text-sm font-semibold text-slate-900">
-                Right Pane · Clauses &amp; Compiled Numeric Thresholds ({draftClauses.length})
+                Rule clauses and the numbers they produce ({draftClauses.length})
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAstEditor((v) => !v)}
                 className="text-xs font-medium text-blue-700 underline"
               >
-                {showAstEditor ? "Hide Rule AST" : "Edit Rule AST / Thresholds"}
+                {showAstEditor ? "Hide advanced rule logic" : "Edit advanced rule logic"}
               </button>
             </div>
 
             {parsedDraftRule.ok ? (
-              <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-800">
-                <span className="font-semibold text-slate-700">Compiled Rule Expression: </span>
-                <code className="font-mono break-all">{formatAstInline(parsedDraftRule.value)}</code>
-              </div>
+              <details className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-800">
+                <summary className="cursor-pointer font-semibold text-slate-700">
+                  Technical rule logic (advanced)
+                </summary>
+                <code className="mt-2 block font-mono break-all">{formatAstInline(parsedDraftRule.value)}</code>
+              </details>
             ) : null}
 
             {showAstEditor ? (
               <div className="mt-3 space-y-1.5">
                 <label htmlFor="rule-ast-editor" className="block text-xs font-medium text-slate-700">
-                  Rule AST JSON (edit any numeric threshold or branch, then Save Revision)
+                  Advanced rule logic JSON (edit a number or branch, then save your revision)
                 </label>
                 <textarea
                   id="rule-ast-editor"
@@ -531,15 +538,16 @@ export function ApprovalGatePanel({
                         <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
                           {clause.id}
                         </span>
-                        <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-700">
-                          {clause.type}
+                        <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                          {friendlyClauseType(clause.type)}
                         </span>
                         {clause.fields.map((f) => (
                           <span
                             key={f}
-                            className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                            title={`Technical field: ${f}`}
+                            className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700"
                           >
-                            {f}
+                            {inputLabelByName.get(f) ?? humanizeIdentifier(f)}
                           </span>
                         ))}
                       </div>
@@ -561,7 +569,7 @@ export function ApprovalGatePanel({
                     {isEditing ? (
                       <div className="mt-2 space-y-2 border-t border-slate-200 pt-2">
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-700">Type</label>
+                          <label className="block text-[11px] font-medium text-slate-700">Clause role</label>
                           <select
                             value={clause.type}
                             onChange={(e) =>
@@ -571,13 +579,13 @@ export function ApprovalGatePanel({
                           >
                             {CLAUSE_TYPES.map((ct) => (
                               <option key={ct} value={ct}>
-                                {ct}
+                                {friendlyClauseType(ct)}
                               </option>
                             ))}
                           </select>
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-700">Exact Quote</label>
+                          <label className="block text-[11px] font-medium text-slate-700">Exact quote</label>
                           <textarea
                             rows={2}
                             value={clause.quote}
@@ -593,7 +601,7 @@ export function ApprovalGatePanel({
                         </blockquote>
                         <div className="rounded border border-blue-100 bg-blue-50/70 p-2">
                           <p className="text-[10px] font-semibold uppercase tracking-wide text-blue-900">
-                            Compiled Thresholds &amp; Branches
+                            Numbers and branches compiled from this quote
                           </p>
                           {compiledLines.length > 0 ? (
                             <ul className="mt-1 space-y-1 font-mono text-[11px] text-blue-950">
@@ -603,7 +611,7 @@ export function ApprovalGatePanel({
                             </ul>
                           ) : (
                             <p className="mt-1 text-[11px] text-slate-600">
-                              Structural / provenance clause ({clause.type})
+                              This clause carries context or provenance rather than a numeric limit ({friendlyClauseType(clause.type)})
                             </p>
                           )}
                         </div>
@@ -618,8 +626,8 @@ export function ApprovalGatePanel({
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                 <span className="text-[11px] text-slate-600">
                   {hasUnsavedEdits
-                    ? "Changes pending — save a human revision before previewing approval."
-                    : "Revision synced with server."}
+                    ? "Changes are not saved yet. Save your revision before previewing approval."
+                    : "This revision matches what the server has saved."}
                 </span>
                 <button
                   type="button"
@@ -627,7 +635,7 @@ export function ApprovalGatePanel({
                   onClick={() => void handleSaveRevisionClick()}
                   className="rounded-md border border-slate-800 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  Save Revision
+                  Save my revision
                 </button>
               </div>
             ) : null}
@@ -641,21 +649,23 @@ export function ApprovalGatePanel({
               onClick={() => setShowAblation((v) => !v)}
               className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-800"
             >
-              <span>Ablation View: Why Pure Autonomous AI Failed Held-Out R12</span>
+              <span>Why the fully automatic approach was not trusted</span>
               {showAblation ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
             {showAblation ? (
               <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-700">
                 <p>
-                  <strong>Autonomous Reader (Arm F):</strong> Abstained on R12 because Chapter 3 priority populations
-                  were unstated in the input schema, leaving the <code className="font-mono">else</code> branch{" "}
-                  <code className="font-mono">null</code>. Across 39 automatic repair calls, 0 rules changed
-                  semantically.
+                  In the post-hoc analysis of the repaired run, the fully automatic structured reader refused to decide
+                  this example because the official text referred to priority groups that were not defined in the
+                  available household facts. Across 39 automatic repair calls, 0 rules changed semantically.
                 </p>
                 <p>
-                  <strong>Single-Prompt Baseline (Arm O):</strong> Flagged 104 of 712 households; 97 of 104 vanished
-                  once <code className="font-mono">state_code</code> was supplied (defaulting to CA instead of MS), and
-                  the remaining 7 were never adjudicated.
+                  A separate one-prompt approach flagged 104 of 712 households. Once the state was supplied, 97 of
+                  those 104 flags disappeared; the remaining 7 were never adjudicated. That is why Flipcheck puts a
+                  person between the model draft and any engine test.
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Technical names in the report: structured reader arm F; one-prompt baseline arm O; this example R12.
                 </p>
               </div>
             ) : null}
@@ -664,12 +674,12 @@ export function ApprovalGatePanel({
           {/* Context Defaults & Cryptographic Lock Controls */}
           <div className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-semibold text-slate-900">
-              Confirm Jurisdiction Lock &amp; Approve Target
+              Confirm the state and lock your approval
             </h3>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="approve-state-code" className="block text-xs font-medium text-slate-700">
-                  Locked <code className="font-mono">state_code</code>
+                  State used in every test <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
                 </label>
                 <input
                   id="approve-state-code"
@@ -685,7 +695,7 @@ export function ApprovalGatePanel({
               </div>
               <div>
                 <label htmlFor="approve-reviewer-label" className="block text-xs font-medium text-slate-700">
-                  Reviewer Label
+                  Your reviewer name or label
                 </label>
                 <input
                   id="approve-reviewer-label"
@@ -700,16 +710,23 @@ export function ApprovalGatePanel({
 
             {approvalPreview ? (
               <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
-                <p className="font-semibold text-slate-800">Server-Computed Approval Hash</p>
+                <p className="font-semibold text-slate-800">Approval fingerprint</p>
                 <p className="mt-1 break-all font-mono text-[11px] text-slate-900">
                   {approvalPreview.approval_hash}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-600">
-                  Covers schema <code className="font-mono">{approvalPreview.target.schema_version}</code> ·
-                  compilation <code className="font-mono">{approvalPreview.target.compilation_id.slice(0, 8)}</code> ·{" "}
-                  {approvalPreview.target.clauses.length} clauses · {approvalPreview.target.open_questions.length} open
-                  questions · state_code={String(approvalPreview.target.context_defaults.state_code)}
+                  This fingerprint covers the quoted clauses, rule logic, answers, state, effective period, rule text,
+                  sources, and test target. If any of them change, testing stays locked until approval happens again.
                 </p>
+                <details className="mt-1 text-[11px] text-slate-600">
+                  <summary className="cursor-pointer font-medium">Technical fingerprint details</summary>
+                  <p className="mt-1">
+                    schema <code className="font-mono">{approvalPreview.target.schema_version}</code> · revision{" "}
+                    <code className="font-mono">{approvalPreview.target.compilation_id.slice(0, 8)}</code> ·{" "}
+                    {approvalPreview.target.clauses.length} clauses · {approvalPreview.target.open_questions.length}{" "}
+                    questions · state_code={String(approvalPreview.target.context_defaults.state_code)}
+                  </p>
+                </details>
               </div>
             ) : null}
 
@@ -717,8 +734,8 @@ export function ApprovalGatePanel({
               <div className="mt-4 space-y-2">
                 {approvalBlockers.length > 0 ? (
                   <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                    Approval is blocked because {approvalBlockers.join(" and ")}. Answer every open question, save the
-                    resulting revision, then preview the approval hash.
+                    Approval is blocked because {approvalBlockers.join(" and ")}. Answer every question, save the
+                    revision, then preview the approval fingerprint.
                   </p>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
@@ -728,7 +745,7 @@ export function ApprovalGatePanel({
                   onClick={() => void onPreviewApproval(compilation.id, normalizedState)}
                   className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
                 >
-                  Preview Approval Hash
+                  Preview approval fingerprint
                 </button>
                 <button
                   type="button"
@@ -753,7 +770,7 @@ export function ApprovalGatePanel({
                   className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
                 >
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  {isLocked ? "Approved & Locked" : "Approve & Lock Clauses"}
+                  {isLocked ? "Approved and locked" : "Approve and lock this rule"}
                 </button>
 
                 {lastLockedHash && !run.approved_hash && onTestStaleExecute ? (
@@ -763,7 +780,7 @@ export function ApprovalGatePanel({
                     onClick={() => void onTestStaleExecute(lastLockedHash)}
                     className="ml-auto rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 hover:bg-amber-100"
                   >
-                    Verify Stale Hash Lock (409)
+                    Test that edits break the lock
                   </button>
                 ) : null}
                 </div>

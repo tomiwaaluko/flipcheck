@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { LIVE_ENGINE_VERSION } from "@/lib/config";
+import { friendlyDataOrigin, friendlyFieldLabel, friendlyJobStatus, humanizeIdentifier } from "@/lib/copy";
 import { formatFieldValue, formatScalar } from "@/lib/safety";
 import type {
   EngineJobResponse,
@@ -154,18 +155,22 @@ export function ExecutionFindingsPanel({
     <div className="space-y-6">
       {/* Screen 4: Durable Engine Execution */}
       <section
-        aria-label="Boundary generation and durable engine execution"
+        aria-label="Testing households around rule cutoffs"
         className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
       >
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              4. Boundary Generation &amp; Durable Engine Execution
+              4. Test households on both sides of each cutoff
             </h2>
-            <p className="text-xs text-slate-600">
-              Evaluates adjacent boundary households in{" "}
-              <code className="font-mono">policyengine-us=={LIVE_ENGINE_VERSION}</code> (single concurrency with
-              Postgres row-level checkpoints for crash recovery).
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+              Flipcheck builds pairs of households that differ by a single fact — one just below a cutoff in the
+              approved rule, one just above — and computes the answer for each in PolicyEngine, an independent
+              open-source benefit rules engine. If the run is interrupted, it resumes where it stopped instead of
+              starting over.
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Engine version <code className="font-mono">policyengine-us {LIVE_ENGINE_VERSION}</code>
             </p>
           </div>
 
@@ -179,7 +184,7 @@ export function ExecutionFindingsPanel({
                   disabled={!canExecute || busy}
                   className="h-3.5 w-3.5 rounded border-slate-300"
                 />
-                Include seeded 2.239.12 archive
+                Also compare with saved results from the older version (2.239.12)
               </label>
             ) : null}
 
@@ -191,17 +196,17 @@ export function ExecutionFindingsPanel({
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {run.status === "COMPLETE"
-                ? "Execution Complete"
+                ? "Tests complete"
                 : run.status === "QUEUED_ENGINE" || run.status === "RUNNING_ENGINE"
-                  ? "Engine Running..."
-                  : "Execute on PolicyEngine"}
+                  ? "Tests running…"
+                  : "Run the tests"}
             </button>
           </div>
         </div>
 
         {!run.approved_hash && run.status === "AWAITING_APPROVAL" ? (
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            Execution is locked until you preview and approve the current revision in Step 3.
+            Testing is locked. Approve the rule in step 3 first — this makes sure the computer can only test a rule a person has read and approved.
           </p>
         ) : null}
 
@@ -215,24 +220,25 @@ export function ExecutionFindingsPanel({
           <div className="mt-4 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-slate-900">Job Status:</span>
-                <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono font-semibold text-slate-900">
-                  {job.status}
+                <span className="font-semibold text-slate-900">Test run:</span>
+                <span
+                  title={`Technical status: ${job.status}`}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-900"
+                >
+                  {friendlyJobStatus(job.status)}
                 </span>
-                <span className="font-mono text-slate-600">Engine {job.engine_version}</span>
+                <span className="text-slate-600">Engine {job.engine_version}</span>
                 {job.queue_position !== null && job.status === "QUEUED" ? (
                   <span className="rounded bg-indigo-100 px-2 py-0.5 font-medium text-indigo-900">
-                    Queue position #{job.queue_position}
+                    #{job.queue_position} in line
                   </span>
                 ) : null}
                 {job.attempt > 1 ? (
                   <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 font-medium text-amber-950">
                     <ServerCrash className="h-3.5 w-3.5" aria-hidden="true" />
-                    Crash-recovered · Attempt #{job.attempt}
+                    Resumed after interruption · try {job.attempt}
                   </span>
-                ) : (
-                  <span className="font-mono text-slate-500">Attempt #{job.attempt}</span>
-                )}
+                ) : null}
               </div>
 
               <button
@@ -241,17 +247,17 @@ export function ExecutionFindingsPanel({
                 className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                Refresh Job
+                Refresh progress
               </button>
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px] text-slate-700">
                 <span>
-                  Evaluated <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> boundary
+                  Tested <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> cutoff
                   households
                   {latestGenStep && Number(latestGenStep.payload.cached_hits ?? 0) > 0
-                    ? ` (${String(latestGenStep.payload.cached_hits)} skipped via Postgres checkpoint cache)`
+                    ? ` — ${String(latestGenStep.payload.cached_hits)} already done, resumed from checkpoint`
                     : ""}
                 </span>
                 <span className="font-mono">{progressPct}%</span>
@@ -277,20 +283,28 @@ export function ExecutionFindingsPanel({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-4 text-[11px] text-slate-600">
-              <span>Job ID: <code className="font-mono">{job.job_id.slice(0, 8)}</code></span>
-              <span>Heartbeat: <code className="font-mono">{job.heartbeat_at ?? "pending"}</code></span>
-              <span>Target variable: <code className="font-mono">{outputVariable.name}</code></span>
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+              <span>
+                Testing: <strong className="text-slate-800">{friendlyFieldLabel(outputVariable.name, outputVariable.definition)}</strong>
+              </span>
+              <details>
+                <summary className="cursor-pointer font-medium">Technical details</summary>
+                <p className="mt-1 font-mono">
+                  job={job.job_id.slice(0, 8)} · heartbeat={job.heartbeat_at ?? "pending"} · target={outputVariable.name}
+                  {job.attempt > 1 ? ` · attempt=${job.attempt}` : ""}
+                </p>
+              </details>
             </div>
 
             {job.error_text ? (
-              <p className="rounded border border-red-200 bg-red-50 p-2 font-mono text-red-900">
-                {job.error_text}
-              </p>
+              <div className="rounded border border-red-200 bg-red-50 p-2 text-red-900">
+                <p className="font-semibold">The test run reported an error:</p>
+                <p className="mt-0.5 font-mono">{job.error_text}</p>
+              </div>
             ) : null}
           </div>
         ) : (
-          <p className="mt-3 text-xs text-slate-500">No engine execution job started for this run yet.</p>
+          <p className="mt-3 text-xs text-slate-500">Tests have not started yet. When the rule is approved, press “Run the tests” above.</p>
         )}
       </section>
 
@@ -302,11 +316,14 @@ export function ExecutionFindingsPanel({
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              5. Review Findings &amp; Safe Test Export
+              5. What did the tests find?
             </h2>
-            <p className="text-xs text-slate-600">
-              Current-release mismatches are labeled <strong>NEEDS REVIEW</strong> (never &ldquo;bug found&rdquo;).
-              Export downloads the schema-validated <code className="font-mono">bundle.json</code> returned by the API.
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+              When the engine&rsquo;s answer differs from the approved rule, the row is marked{" "}
+              <strong>NEEDS REVIEW</strong>. That means a person should investigate — it is{" "}
+              <strong>not</strong> proof of a bug in the engine, the rule reading, or the household setup. Rows can
+              also match, or match only because a defect in an older engine version was already fixed (disclosed
+              below when relevant).
             </p>
           </div>
 
@@ -317,7 +334,7 @@ export function ExecutionFindingsPanel({
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Download bundle.json
+            Download evidence file
           </button>
         </div>
 
@@ -338,12 +355,19 @@ export function ExecutionFindingsPanel({
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
             <div>
               <p className="font-semibold">
-                Downloaded verified bundle for {lastExportMeta.findings.length} finding pair(s)
+                Downloaded a verified evidence file covering {lastExportMeta.findings.length} household pair(s)
               </p>
-              <p className="font-mono text-[11px]">
-                approval_hash={lastExportMeta.approval_hash.slice(0, 16)}… · engines=
-                {lastExportMeta.engine_versions.join(", ")} · exported_at={lastExportMeta.exported_at}
+              <p className="text-[11px]">
+                The file contains the approved rule, the approval fingerprint, the test households, and every engine
+                answer — enough for anyone to check the results independently.
               </p>
+              <details className="mt-1 text-[11px]">
+                <summary className="cursor-pointer font-medium">Technical details</summary>
+                <p className="mt-0.5 font-mono">
+                  approval_hash={lastExportMeta.approval_hash.slice(0, 16)}… · engines=
+                  {lastExportMeta.engine_versions.join(", ")} · exported_at={lastExportMeta.exported_at}
+                </p>
+              </details>
             </div>
           </div>
         ) : null}
@@ -351,8 +375,8 @@ export function ExecutionFindingsPanel({
         {findings.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-500">
             {run.status === "COMPLETE"
-              ? "No counterexample findings were produced for this run."
-              : "Findings will appear here once the engine run completes."}
+              ? "The tests finished. Every household pair was consistent with the approved rule or its labeled comparisons — nothing needs review."
+              : "Results will appear here when the tests finish."}
           </p>
         ) : (
           <div className="mt-4 space-y-4">
@@ -411,13 +435,13 @@ export function ExecutionFindingsPanel({
               <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                   <tr>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5">Pair / Changed Fact</th>
-                    <th className="px-3 py-2.5">Household A vs B</th>
-                    <th className="px-3 py-2.5">Expected (Rule)</th>
-                    <th className="px-3 py-2.5">Engine {LIVE_ENGINE_VERSION}</th>
-                    {hasHistoricalColumn ? <th className="px-3 py-2.5">Engine 2.239.12 (Seeded)</th> : null}
-                    <th className="px-3 py-2.5">Source Quote</th>
+                    <th className="px-3 py-2.5">Result</th>
+                    <th className="px-3 py-2.5">What changed</th>
+                    <th className="px-3 py-2.5">The two households</th>
+                    <th className="px-3 py-2.5">What the approved rule says</th>
+                    <th className="px-3 py-2.5">What the engine computed</th>
+                    {hasHistoricalColumn ? <th className="px-3 py-2.5">Older version 2.239.12 (saved)</th> : null}
+                    <th className="px-3 py-2.5">Official quote</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
@@ -427,7 +451,7 @@ export function ExecutionFindingsPanel({
                     const rightChanged = formatFieldValue(row.right_inputs[row.changed_field], changedUnit);
                     const otherInputs = Object.entries(row.left_inputs)
                       .filter(([k]) => k !== row.changed_field)
-                      .map(([k, v]) => `${k}=${formatScalar(v)}`)
+                      .map(([k, v]) => `${humanizeIdentifier(k)}: ${formatScalar(v)}`)
                       .join(", ");
 
                     return (
@@ -435,12 +459,14 @@ export function ExecutionFindingsPanel({
                         <td className="px-3 py-3">
                           <div className="space-y-1">
                             <ReviewBadge label={row.review_label} />
-                            <div className="font-mono text-[10px] text-slate-500">{row.data_origin}</div>
+                            <div className="text-[10px] text-slate-500">{friendlyDataOrigin(row.data_origin)}</div>
                           </div>
                         </td>
                         <td className="px-3 py-3">
                           <div className="font-mono font-semibold text-slate-900">{row.pair_id}</div>
-                          <div className="font-mono text-[11px] text-slate-600">{row.changed_field}</div>
+                          <div className="text-[11px] text-slate-700" title={`Technical field: ${row.changed_field}`}>
+                            {humanizeIdentifier(row.changed_field)}
+                          </div>
                         </td>
                         <td className="px-3 py-3">
                           <div className="font-mono font-semibold text-slate-900">
