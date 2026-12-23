@@ -184,7 +184,7 @@ class LazyEngineAdapter:
     ) -> Sequence[HouseholdResultLike]:
         from flipcheck_engine.runner import evaluate_chunk as _evaluate_chunk
 
-        return _evaluate_chunk(request, households)
+        return _evaluate_chunk(request, households, exit_on_timeout=False, exit_on_rss_exceeded=False)
 
 
 class OptionalPresetAdapter:
@@ -241,6 +241,9 @@ class DefaultEngineVariablesAdapter:
                 input_fields=[],
             )
         if hasattr(_runner, "get_engine_variables"):
+            sig = inspect.signature(_runner.get_engine_variables)
+            if "wait_for_lock" in sig.parameters:
+                return _runner.get_engine_variables(wait_for_lock=False)
             return _runner.get_engine_variables()
         return EngineVariablesResponse(
             engine_version=LIVE_ENGINE_VERSION,

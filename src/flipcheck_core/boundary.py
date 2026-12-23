@@ -201,26 +201,7 @@ def computed_thresholds(
     return found
 
 
-def surface_open_questions(
-    rule: Any,
-    clauses: Sequence[ClauseSpec | Mapping[str, Any]] | None = None,
-    existing: Sequence[OpenQuestion | Mapping[str, Any]] | None = None,
-) -> list[OpenQuestion]:
-    """Detect ``null`` branches in ``rule`` and surface them as ``OpenQuestion`` entries.
-
-    Preserves any existing open questions and appends synthesized questions for
-    undecided ``null`` branches that lack an existing prompt.
-    """
-
-    parsed_existing: list[OpenQuestion] = [
-        q if isinstance(q, OpenQuestion) else OpenQuestion.model_validate(q) for q in (existing or [])
-    ]
-    clause_objs: list[ClauseSpec] = [
-        c if isinstance(c, ClauseSpec) else ClauseSpec.model_validate(c) for c in (clauses or [])
-    ]
-    covered_clauses: set[str] = {cid for q in parsed_existing for cid in q.affected_clause_ids}
-    seen_ids = {q.id for q in parsed_existing}
-
+def find_undecided_null_branches(rule: Any) -> list[tuple[set[str], str]]:
     null_branches: list[tuple[set[str], str]] = []
 
     def walk(node: Any, cond_vars: set[str]) -> None:
@@ -245,6 +226,29 @@ def surface_open_questions(
             walk(child, cond_vars)
 
     walk(rule, set())
+    return null_branches
+
+
+def surface_open_questions(
+    rule: Any,
+    clauses: Sequence[ClauseSpec | Mapping[str, Any]] | None = None,
+    existing: Sequence[OpenQuestion | Mapping[str, Any]] | None = None,
+) -> list[OpenQuestion]:
+    """Detect ``null`` branches in ``rule`` and surface them as ``OpenQuestion`` entries.
+
+    Preserves any existing open questions and appends synthesized questions for
+    undecided ``null`` branches that lack an existing prompt.
+    """
+
+    parsed_existing: list[OpenQuestion] = [
+        q if isinstance(q, OpenQuestion) else OpenQuestion.model_validate(q) for q in (existing or [])
+    ]
+    clause_objs: list[ClauseSpec] = [
+        c if isinstance(c, ClauseSpec) else ClauseSpec.model_validate(c) for c in (clauses or [])
+    ]
+    seen_ids = {q.id for q in parsed_existing}
+
+    null_branches = find_undecided_null_branches(rule)
 
     synthesized: list[OpenQuestion] = []
     unmatched_existing = list(parsed_existing)
@@ -257,16 +261,12 @@ def surface_open_questions(
         matched_idx = None
         if matching_set:
             for idx_q, q in enumerate(unmatched_existing):
-                if set(q.affected_clause_ids) & matching_set:
+                if q.resolved_value is None and set(q.affected_clause_ids) & matching_set:
                     matched_idx = idx_q
                     break
-        elif unmatched_existing:
-            matched_idx = 0
 
         if matched_idx is not None:
             unmatched_existing.pop(matched_idx)
-            continue
-        if parsed_existing and matching_clauses and matching_set <= covered_clauses and len(parsed_existing) >= len(null_branches):
             continue
 
         while f"Q_AUTO_{auto_idx}" in seen_ids:
@@ -286,7 +286,6 @@ def surface_open_questions(
                 affected_clause_ids=matching_clauses[:64],
             )
         )
-        covered_clauses.update(matching_clauses)
 
     return [*parsed_existing, *synthesized]
 

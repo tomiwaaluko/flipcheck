@@ -57,9 +57,8 @@ class LeaseReaper:
             return
         callback = self.on_draft_reclaimed
         sig = inspect.signature(callback)
-        accepts_lease_args = (
-            "lease_owner" in sig.parameters and "attempt" in sig.parameters
-        ) or (
+        accepts_lease_keywords = "lease_owner" in sig.parameters and "attempt" in sig.parameters
+        accepts_lease_positionally = (
             sum(
                 1
                 for p in sig.parameters.values()
@@ -71,7 +70,9 @@ class LeaseReaper:
         async def _runner() -> None:
             async with self._resume_semaphore:
                 try:
-                    if accepts_lease_args:
+                    if accepts_lease_keywords:
+                        await callback(run_id, lease_owner=lease_owner, attempt=attempt)
+                    elif accepts_lease_positionally:
                         await callback(run_id, lease_owner, attempt)
                     else:
                         await callback(run_id)

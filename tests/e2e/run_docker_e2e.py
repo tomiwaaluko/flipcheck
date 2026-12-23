@@ -450,9 +450,17 @@ def run_e2e(*, keep_image: bool = False) -> dict[str, Any]:
             )
 
             t_vars = time.monotonic()
-            r_vars = client.get("/engine/variables", timeout=120.0)
+            vars_deadline = t_vars + 120.0
+            while True:
+                r_vars = client.get("/engine/variables", timeout=10.0)
+                if r_vars.status_code == 200:
+                    break
+                assert r_vars.status_code == 503, r_vars.text
+                assert r_vars.json()["code"] == "ENGINE_UNAVAILABLE", r_vars.text
+                if time.monotonic() >= vars_deadline:
+                    raise RuntimeError(f"engine variables did not become available: {r_vars.text[:300]}")
+                time.sleep(0.5)
             measurements["engine_variables_seconds"] = round(time.monotonic() - t_vars, 2)
-            assert r_vars.status_code == 200
             vars_json = r_vars.json()
             assert vars_json["engine_version"] == LIVE_ENGINE_VERSION
             assert len(vars_json["output_variables"]) > 1000

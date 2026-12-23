@@ -7,8 +7,6 @@ import contextlib
 import json
 import logging
 import os
-import signal
-import sys
 import threading
 import uuid
 from typing import Any, Callable
@@ -116,6 +114,10 @@ def _group_chunks(
     return chunks
 
 
+async def _lock_run_for_update(conn: psycopg.AsyncConnection[dict[str, Any]], run_id: UUID) -> None:
+    await conn.execute("SELECT 1 FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+
+
 class EngineWorker:
     """Executes queued engine jobs one at a time under ENGINE_LOCK_ID + threading.Lock."""
 
@@ -148,11 +150,20 @@ class EngineWorker:
 
         self._engine_thread_lock = threading.Lock()
         self._engine_poisoned = False
+        self._exit_after_commit = False
         self._lock_conn: psycopg.AsyncConnection[dict[str, Any]] | None = None
         self._has_advisory_lock = False
         self._wakeup = asyncio.Event()
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+
+    @property
+    def requires_restart(self) -> bool:
+        return self._engine_poisoned
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     def notify(self) -> None:
         self._wakeup.set()
@@ -189,28 +200,36 @@ class EngineWorker:
 
     async def _claim_next_job(self) -> dict[str, Any] | None:
         async with self.db.transaction() as conn:
+            candidate_cur = await conn.execute(
+                """
+                SELECT id, run_id
+                FROM engine_jobs
+                WHERE status = 'QUEUED' AND attempt < %s
+                ORDER BY created_at ASC, id ASC
+                LIMIT 1
+                """,
+                (MAX_ATTEMPTS,),
+            )
+            candidate = await candidate_cur.fetchone()
+            if candidate is None:
+                return None
+
+            await _lock_run_for_update(conn, candidate["run_id"])
             cur = await conn.execute(
                 """
-                WITH candidate AS (
-                    SELECT id
-                    FROM engine_jobs
-                    WHERE status = 'QUEUED' AND attempt < %s
-                    ORDER BY created_at ASC, id ASC
-                    LIMIT 1
-                    FOR UPDATE SKIP LOCKED
-                )
-                UPDATE engine_jobs j
+                UPDATE engine_jobs
                 SET status = 'LEASED',
                     lease_owner = %s,
                     lease_expires_at = NOW() + make_interval(secs => %s),
                     heartbeat_at = NOW(),
-                    attempt = j.attempt + 1,
+                    attempt = attempt + 1,
                     updated_at = NOW()
-                FROM candidate
-                WHERE j.id = candidate.id
-                RETURNING j.*
+                WHERE id = %s
+                  AND status = 'QUEUED'
+                  AND attempt < %s
+                RETURNING *
                 """,
-                (MAX_ATTEMPTS, self.instance_id, LEASE_TTL_SECONDS),
+                (self.instance_id, LEASE_TTL_SECONDS, candidate["id"], MAX_ATTEMPTS),
             )
             job = await cur.fetchone()
             if job is None:
@@ -261,12 +280,8 @@ class EngineWorker:
                 self.on_engine_timeout()
             except Exception:
                 logger.exception("on_engine_timeout callback failed")
-            return
         if os.environ.get("FLIPCHECK_EXIT_ON_TIMEOUT", "").strip().lower() in {"1", "true", "yes"}:
-            if hasattr(signal, "SIGTERM") and sys.platform != "win32":
-                os.kill(os.getpid(), signal.SIGTERM)
-            else:
-                os._exit(1)
+            self._exit_after_commit = True
 
     async def _evaluate_chunk_locked(
         self, request: EngineJobRequest, households: list[HouseholdInputRow]
@@ -285,19 +300,21 @@ class EngineWorker:
 
         try:
             return await asyncio.wait_for(asyncio.to_thread(_call), timeout=self.chunk_timeout_seconds)
-        except asyncio.TimeoutError as exc:
-            logger.critical(
-                "engine_chunk_timeout_poisoned: run_id=%s timeout_s=%.1f",
-                request.run_id,
-                self.chunk_timeout_seconds,
-            )
-            self._handle_engine_poisoned()
-            raise TimeoutError(
-                f"Engine chunk exceeded {self.chunk_timeout_seconds:.1f}s timeout; worker poisoned for restart."
-            ) from exc
         except Exception as exc:
             if exc.__class__.__name__ == "EngineTimeoutError":
+                if getattr(exc, "restart_required", True):
+                    self._handle_engine_poisoned()
+                raise
+            if isinstance(exc, TimeoutError):
+                logger.critical(
+                    "engine_chunk_timeout_poisoned: run_id=%s timeout_s=%.1f",
+                    request.run_id,
+                    self.chunk_timeout_seconds,
+                )
                 self._handle_engine_poisoned()
+                raise TimeoutError(
+                    f"Engine chunk exceeded {self.chunk_timeout_seconds:.1f}s timeout; worker poisoned for restart."
+                ) from exc
             raise
 
     async def _load_execution_context(
@@ -457,6 +474,8 @@ class EngineWorker:
                         logger.critical("rss_watchdog_exceeded: rss_mb=%.1f limit=%.1f", rss_mb, self.rss_watchdog_mb)
                         if self.on_rss_exceeded is not None:
                             self.on_rss_exceeded(rss_mb)
+                        if os.environ.get("FLIPCHECK_EXIT_ON_RSS", "").strip().lower() in {"1", "true", "yes"}:
+                            self._exit_after_commit = True
                         raise RuntimeError(f"RSS watchdog triggered at {rss_mb:.1f} MB")
 
                     chunk_rows = [hh for hh, _fp in chunk]
@@ -481,6 +500,7 @@ class EngineWorker:
 
                     done = min(total, done + len(chunk))
                     async with self.db.transaction() as conn:
+                        await _lock_run_for_update(conn, run_id)
                         fence_cur = await conn.execute(
                             """
                             UPDATE engine_jobs
@@ -545,6 +565,7 @@ class EngineWorker:
                 await self._attach_historical_outputs(target, households, fp_by_id, findings)
 
             async with self.db.transaction() as conn:
+                await _lock_run_for_update(conn, run_id)
                 for f in findings:
                     left_fp = compute_household_fingerprint(f.left_inputs, target.input_fields)
                     right_fp = compute_household_fingerprint(f.right_inputs, target.input_fields)
@@ -627,6 +648,7 @@ class EngineWorker:
             if self._engine_poisoned:
                 await self.release_advisory_lock()
             async with self.db.transaction() as conn:
+                await _lock_run_for_update(conn, run_id)
                 if attempt >= MAX_ATTEMPTS:
                     fence_cur = await conn.execute(
                         """
@@ -683,6 +705,9 @@ class EngineWorker:
                             status=StepStatus.FAILED.value,
                             error_text=f"Retryable engine error (attempt {attempt}/{MAX_ATTEMPTS}): {err_msg}"[:1000],
                         )
+            if self._exit_after_commit:
+                self._exit_after_commit = False
+                os._exit(1)
             return True
 
     async def _load_historical_values(

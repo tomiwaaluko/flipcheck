@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import time
 from dataclasses import dataclass
@@ -203,7 +202,7 @@ def estimate_prompt_tokens(system_prompt: str, user_prompt: str) -> int:
         + len(user_prompt.encode("utf-8"))
         + _SCHEMA_OVERHEAD_BYTES
     )
-    return max(1, math.ceil(total_bytes * 0.75) + 1024)
+    return max(1, total_bytes + 1024)
 
 
 def estimate_call_cost_usd(
@@ -215,8 +214,9 @@ def estimate_call_cost_usd(
 ) -> Decimal:
     """Compute conservative upper-bound reservation cost (HLD section 6).
 
-    Values (prompt_tokens + max_output_tokens) at the model's output token rate so
-    a billed call never exceeds its reservation and triggers spurious ESTIMATE_OVERRUN.
+    Input and maximum-output tokens are priced separately at their tiered rates;
+    prompt tokens remain an upper-bound estimate and output is reserved at the
+    configured maximum, so a billed call never exceeds its reservation.
     """
     key = (provider.strip().lower(), model_id.strip().lower())
     rates = MODEL_PRICING.get(key)
@@ -225,12 +225,15 @@ def estimate_call_cost_usd(
     est_prompt_tokens = estimate_prompt_tokens(system_prompt, user_prompt)
     total_chars = len(system_prompt) + len(user_prompt)
     if (est_prompt_tokens > 200_000 or total_chars > 220_000) and "output_over_272k" in rates:
+        in_rate = rates.get("input_over_272k", rates["input"])
         out_rate = rates["output_over_272k"]
     elif (est_prompt_tokens > 60_000 or total_chars > 80_000) and "output_over_100k" in rates:
+        in_rate = rates.get("input_over_100k", rates["input"])
         out_rate = rates["output_over_100k"]
     else:
+        in_rate = rates["input"]
         out_rate = rates["output"]
-    raw = (Decimal(est_prompt_tokens + max_output_tokens) * out_rate) / ONE_MILLION
+    raw = (Decimal(est_prompt_tokens) * in_rate + Decimal(max_output_tokens) * out_rate) / ONE_MILLION
     quantized = raw.quantize(QUANT_6, rounding=ROUND_CEILING)
     return max(QUANT_6, quantized)
 

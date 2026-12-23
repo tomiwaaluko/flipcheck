@@ -14,6 +14,7 @@ from contracts.schemas import (
     SourceOfferResponse,
     UpstreamPackageOffer,
 )
+from flipcheck_api.errors import ApiError
 
 router = APIRouter()
 
@@ -46,6 +47,27 @@ async def health(request: Request) -> dict[str, str]:
         ok = await db.ping()
         if not ok:
             raise HTTPException(status_code=503, detail="Database health check failed")
+
+    worker = getattr(request.app.state, "worker", None)
+    if worker is not None:
+        requires_restart = bool(getattr(worker, "requires_restart", False))
+        running = bool(getattr(worker, "is_running", False))
+        expected = bool(getattr(request.app.state, "expect_worker_running", False))
+        worker_ok = not requires_restart and (running or not expected)
+        if not worker_ok:
+            raise ApiError(
+                503,
+                "SERVICE_UNAVAILABLE",
+                "Engine worker is unavailable.",
+                details={
+                    "worker": {
+                        "ok": False,
+                        "running": running,
+                        "expected": expected,
+                        "requires_restart": requires_restart,
+                    }
+                },
+            )
     return {"status": "ok"}
 
 
@@ -77,4 +99,12 @@ async def list_presets(request: Request) -> list[PresetResponse]:
 @router.get("/engine/variables", responses=_responses(200))
 async def list_engine_variables(request: Request) -> EngineVariablesResponse:
     engine_variables = request.app.state.engine_variables
-    return await asyncio.to_thread(engine_variables.get_engine_variables)
+    try:
+        return await asyncio.to_thread(engine_variables.get_engine_variables)
+    except Exception as exc:
+        raise ApiError(
+            503,
+            "ENGINE_UNAVAILABLE",
+            "Engine variable metadata is unavailable.",
+            headers={"Retry-After": "5"},
+        ) from exc

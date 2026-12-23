@@ -94,9 +94,20 @@ class HouseholdResult:
 class EngineTimeoutError(TimeoutError):
     """Raised when chunk evaluation exceeds ``ENGINE_CHUNK_TIMEOUT_SECONDS``."""
 
-    def __init__(self, message: str, partial_results: tuple[HouseholdResult, ...] = ()) -> None:
+    def __init__(
+        self,
+        message: str,
+        partial_results: tuple[HouseholdResult, ...] = (),
+        *,
+        restart_required: bool = False,
+    ) -> None:
         super().__init__(message)
         self.partial_results = partial_results
+        self.restart_required = restart_required
+
+
+class EngineUnavailableError(RuntimeError):
+    """Raised when engine metadata cannot be read without waiting for warm-up."""
 
 
 class EngineMemoryError(MemoryError):
@@ -471,7 +482,7 @@ def _build_engine_variables(variable_definitions: dict[str, Any]) -> EngineVaria
     )
 
 
-def get_engine_variables() -> EngineVariablesResponse:
+def get_engine_variables(*, wait_for_lock: bool = True) -> EngineVariablesResponse:
     """Return supported output variables and input fields from the warm engine."""
 
     global _ENGINE_VARIABLES_CACHE
@@ -479,13 +490,29 @@ def get_engine_variables() -> EngineVariablesResponse:
     if _ENGINE_VARIABLES_CACHE is not None:
         return _ENGINE_VARIABLES_CACHE
     if _ENGINE_TAINTED:
-        raise EngineTimeoutError("engine worker thread is tainted after an earlier timeout; restart required")
-    with _ENGINE_LOCK:
+        raise EngineTimeoutError(
+            "engine worker thread is tainted after an earlier timeout; restart required",
+            restart_required=True,
+        )
+
+    def _load_locked() -> EngineVariablesResponse:
+        global _ENGINE_VARIABLES_CACHE
         if _ENGINE_VARIABLES_CACHE is not None:
             return _ENGINE_VARIABLES_CACHE
         _, variable_definitions = _ensure_warm_locked()
         _ENGINE_VARIABLES_CACHE = _build_engine_variables(variable_definitions)
         return _ENGINE_VARIABLES_CACHE
+
+    if wait_for_lock:
+        with _ENGINE_LOCK:
+            return _load_locked()
+
+    if not _ENGINE_LOCK.acquire(blocking=False):
+        raise EngineUnavailableError("PolicyEngine warm-up is in progress")
+    try:
+        return _load_locked()
+    finally:
+        _ENGINE_LOCK.release()
 
 
 def warm(
@@ -496,7 +523,10 @@ def warm(
     """Import and initialize ``policyengine-us==2.239.23`` once in-process."""
 
     if _ENGINE_TAINTED:
-        raise EngineTimeoutError("engine worker thread is tainted after an earlier timeout; restart required")
+        raise EngineTimeoutError(
+            "engine worker thread is tainted after an earlier timeout; restart required",
+            restart_required=True,
+        )
     with _ENGINE_LOCK:
         _ensure_warm_locked()
     check_rss_watchdog(
@@ -530,7 +560,10 @@ def evaluate_chunk(
     if not households:
         return []
     if _ENGINE_TAINTED:
-        raise EngineTimeoutError("engine worker thread is tainted after an earlier timeout; restart required")
+        raise EngineTimeoutError(
+            "engine worker thread is tainted after an earlier timeout; restart required",
+            restart_required=True,
+        )
 
     check_rss_watchdog(
         max_rss_bytes=max_rss_bytes,
@@ -551,7 +584,8 @@ def evaluate_chunk(
     acquired = _ENGINE_LOCK.acquire(timeout=resolved_timeout)
     if not acquired:
         raise EngineTimeoutError(
-            f"timed out waiting {resolved_timeout:.1f}s for exclusive engine lock"
+            f"timed out waiting {resolved_timeout:.1f}s for exclusive engine lock",
+            restart_required=True,
         )
 
     keep_lock_held = False
@@ -638,6 +672,7 @@ def evaluate_chunk(
                 f"engine chunk exceeded {resolved_timeout:.1f}s timeout "
                 f"({len(partial)}/{len(indexed_rows)} households completed)",
                 partial_results=partial,
+                restart_required=worker_thread.is_alive(),
             )
 
         if worker_error:

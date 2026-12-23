@@ -57,6 +57,7 @@ from contracts.schemas import (
     compute_approval_hash,
     compute_request_hash,
 )
+from flipcheck_core.boundary import find_undecided_null_branches
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
 from flipcheck_api.exporter import validate_bundle_payload
@@ -384,6 +385,11 @@ class WorkflowService:
             prefix = "compile error" if is_compile_error(exc, self.core) else "checker error"
             warnings.append(f"{prefix}: {str(exc)[:300]}")
 
+        if payload.rule is not None:
+            null_branch_count = len(find_undecided_null_branches(payload.rule))
+            if null_branch_count:
+                warnings.append(f"{null_branch_count} undecided null branch(es) remain in the compiled rule")
+
         unresolved_count = sum(1 for q in payload.open_questions if q.resolved_value is None)
         if unresolved_count:
             warnings.append(f"{unresolved_count} open question(s) await human resolution")
@@ -400,6 +406,8 @@ class WorkflowService:
             if field.name in seen_fields:
                 raise ApiError(422, "VALIDATION_ERROR", f"duplicate input field {field.name}")
             seen_fields.add(field.name)
+        if is_cached_preset:
+            return
 
         try:
             engine_vars = await asyncio.to_thread(self.engine_variables.get_engine_variables)
@@ -409,6 +417,7 @@ class WorkflowService:
                     503,
                     "ENGINE_UNAVAILABLE",
                     "Engine variable metadata is unavailable; cannot validate custom run target.",
+                    headers={"Retry-After": "5"},
                 ) from exc
             return
 
@@ -418,6 +427,7 @@ class WorkflowService:
                     503,
                     "ENGINE_UNAVAILABLE",
                     "Engine variable metadata is empty; cannot validate custom run target.",
+                    headers={"Retry-After": "5"},
                 )
             return
 
@@ -442,8 +452,6 @@ class WorkflowService:
         )
         use_recorded = bool(request.use_cached_preset and matched_preset is not None and recorded_payload is not None)
 
-        await self._validate_run_target(request, is_cached_preset=use_recorded)
-
         # Fast idempotency check
         async with self.db.connection() as conn:
             cur = await conn.execute("SELECT * FROM runs WHERE idempotency_key = %s", (idempotency_key,))
@@ -456,6 +464,8 @@ class WorkflowService:
                     "Idempotency-Key was already used with a different request payload.",
                 )
             return row_to_run_response(existing)
+
+        await self._validate_run_target(request, is_cached_preset=use_recorded)
 
         if not use_recorded:
             self.run_rate_limiter.check_and_record(client_ip)
@@ -511,15 +521,23 @@ class WorkflowService:
                 )
             return row_to_run_response(existing)
 
-        return await self._execute_drafting(
-            run_id=run_id,
-            request=request,
-            use_recorded=use_recorded,
-            recorded_payload=recorded_payload,
-            matched_preset=matched_preset,
-            lease_owner=self.instance_id,
-            attempt=1,
-        )
+        try:
+            return await self._execute_drafting(
+                run_id=run_id,
+                request=request,
+                use_recorded=use_recorded,
+                recorded_payload=recorded_payload,
+                matched_preset=matched_preset,
+                lease_owner=self.instance_id,
+                attempt=1,
+            )
+        except LeaseLostError:
+            async with self.db.connection() as conn:
+                cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+                current = await cur.fetchone()
+            if current is not None:
+                return row_to_run_response(current)
+            raise
 
     async def _assert_drafting_lease(
         self,
@@ -971,6 +989,8 @@ class WorkflowService:
         rule = _loads_if_str(comp_row["rule_ast_json"])
         if rule is None:
             raise ApiError(422, "VALIDATION_ERROR", "A non-null compiled rule is required before approval.")
+        if not comp_row["checker_valid"]:
+            raise ApiError(422, "VALIDATION_ERROR", "Compilation checker errors must be resolved before approval.")
         pseudo = RunCreateRequest(
             case_id=run_row["case_id"],
             rule_text=run_row["rule_text"],
@@ -1135,7 +1155,6 @@ class WorkflowService:
             ):
                 job_row = existing_job
             else:
-                self.execute_rate_limiter.check_and_record(client_ip)
                 await conn.execute("SELECT pg_advisory_xact_lock(%s)", (EXECUTE_QUEUE_LOCK_ID,))
                 q_cur = await conn.execute(
                     "SELECT COUNT(*) AS cnt FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED')"
@@ -1147,6 +1166,7 @@ class WorkflowService:
                         "MAX_QUEUED_JOBS_EXCEEDED",
                         f"Maximum queued/running jobs ({MAX_QUEUED_JOBS}) reached.",
                     )
+                self.execute_rate_limiter.check_and_record(client_ip)
 
                 pseudo_req = RunCreateRequest(
                     case_id=run_row["case_id"],

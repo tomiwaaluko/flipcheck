@@ -299,6 +299,46 @@ CREATE TABLE IF NOT EXISTS findings (
     FOREIGN KEY (run_id, approval_hash) REFERENCES approvals (run_id, approval_hash) ON DELETE CASCADE
 );
 
+CREATE OR REPLACE FUNCTION guard_complete_run_child_write() RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    child_run_id UUID;
+    run_status TEXT;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        child_run_id := NEW.run_id;
+    ELSE
+        child_run_id := OLD.run_id;
+    END IF;
+
+    SELECT status INTO run_status FROM runs WHERE id = child_run_id;
+    IF run_status = 'COMPLETE' THEN
+        RAISE EXCEPTION '% of a COMPLETE run is immutable', TG_ARGV[0];
+    END IF;
+
+    IF TG_OP = 'UPDATE' AND NEW.run_id IS DISTINCT FROM OLD.run_id THEN
+        SELECT status INTO run_status FROM runs WHERE id = NEW.run_id;
+        IF run_status = 'COMPLETE' THEN
+            RAISE EXCEPTION '% of a COMPLETE run is immutable', TG_ARGV[0];
+        END IF;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER findings_complete_run_immutable
+    BEFORE INSERT OR UPDATE OR DELETE ON findings
+    FOR EACH ROW EXECUTE FUNCTION guard_complete_run_child_write('findings');
+
+CREATE OR REPLACE TRIGGER engine_jobs_complete_run_immutable
+    BEFORE INSERT OR UPDATE OR DELETE ON engine_jobs
+    FOR EACH ROW EXECUTE FUNCTION guard_complete_run_child_write('engine_jobs');
+
 CREATE TABLE IF NOT EXISTS spend_ledger (
     id BIGSERIAL PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,

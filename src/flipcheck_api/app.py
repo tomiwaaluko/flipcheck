@@ -183,6 +183,7 @@ def create_app(
     reaper_interval_seconds: float = REAPER_INTERVAL_SECONDS,
     instance_id: str | None = None,
     trusted_proxy_hops: int | None = None,
+    client_ip_source: str | None = None,
     sse_poll_interval: float = 1.0,
     sse_max_polls: int = 60,
     max_sse_connections: int = 20,
@@ -208,6 +209,11 @@ def create_app(
             resolved_trusted_hops = 0
     else:
         resolved_trusted_hops = max(0, int(trusted_proxy_hops))
+
+    raw_ip_source = client_ip_source if client_ip_source is not None else os.environ.get("FLIPCHECK_CLIENT_IP_SOURCE", "x-forwarded-for")
+    resolved_client_ip_source = raw_ip_source.strip().lower()
+    if resolved_client_ip_source not in {"direct", "x-forwarded-for", "x-real-ip"}:
+        raise ValueError("FLIPCHECK_CLIENT_IP_SOURCE must be one of: direct, x-forwarded-for, x-real-ip")
 
     resolved_core: CorePort = core or LazyCoreAdapter()
     resolved_engine: EnginePort = engine or LazyEngineAdapter()
@@ -283,9 +289,11 @@ def create_app(
                 reaper_holder["reaper"].start()
             if worker_holder["worker"] is not None:
                 worker_holder["worker"].start()
+                app_instance.state.expect_worker_running = True
         try:
             yield
         finally:
+            app_instance.state.expect_worker_running = False
             if worker_holder["worker"] is not None:
                 await worker_holder["worker"].stop()
             if reaper_holder["reaper"] is not None:
@@ -330,7 +338,10 @@ def create_app(
     app.state.workflow = workflow_holder["workflow"]
     app.state.reaper = reaper_holder["reaper"]
     app.state.worker = worker_holder["worker"]
+    app.state.expect_worker_running = False
     app.state.trusted_proxy_hops = resolved_trusted_hops
+    app.state.client_ip_source = resolved_client_ip_source
+    app.state.client_ip_log_remaining = 5
     app.state.sse_poll_interval = sse_poll_interval
     app.state.sse_max_polls = sse_max_polls
     app.state.sse_tracker = SseConnectionTracker(

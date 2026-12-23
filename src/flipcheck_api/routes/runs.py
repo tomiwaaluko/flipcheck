@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 from collections import defaultdict
 from typing import Annotated, AsyncIterator
 from uuid import UUID
@@ -28,6 +29,8 @@ from contracts.schemas import (
 )
 from flipcheck_api.errors import ApiError
 from flipcheck_api.workflow import WorkflowService
+
+logger = logging.getLogger("flipcheck.routes")
 
 router = APIRouter()
 
@@ -64,18 +67,38 @@ class SseConnectionTracker:
 
 def _client_ip(request: Request) -> str:
     direct_ip = request.client.host if (request.client and request.client.host) else "unknown"
-    trusted_hops = int(getattr(request.app.state, "trusted_proxy_hops", 0) or 0)
-    if trusted_hops <= 0:
-        return direct_ip
-    forwarded = request.headers.get("x-forwarded-for", "")
-    parts = [p.strip() for p in forwarded.split(",") if p.strip()]
-    if len(parts) < trusted_hops:
-        return direct_ip
-    candidate = parts[-trusted_hops]
-    try:
-        return str(ipaddress.ip_address(candidate))
-    except ValueError:
-        return direct_ip
+    source = str(getattr(request.app.state, "client_ip_source", "x-forwarded-for") or "x-forwarded-for").strip().lower()
+    resolved = direct_ip
+
+    if source == "x-real-ip":
+        candidate = request.headers.get("x-real-ip", "").strip()
+        if candidate:
+            try:
+                resolved = str(ipaddress.ip_address(candidate))
+            except ValueError:
+                resolved = direct_ip
+    elif source == "x-forwarded-for":
+        trusted_hops = int(getattr(request.app.state, "trusted_proxy_hops", 0) or 0)
+        if trusted_hops > 0:
+            forwarded = request.headers.get("x-forwarded-for", "")
+            parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+            if len(parts) >= trusted_hops:
+                candidate = parts[-trusted_hops]
+                try:
+                    resolved = str(ipaddress.ip_address(candidate))
+                except ValueError:
+                    resolved = direct_ip
+
+    remaining = getattr(request.app.state, "client_ip_log_remaining", 0)
+    if remaining > 0:
+        request.app.state.client_ip_log_remaining = remaining - 1
+        logger.info(
+            "client_ip_resolved source=%s client_ip=%s peer=%s",
+            source,
+            resolved,
+            direct_ip,
+        )
+    return resolved
 
 
 def _workflow(request: Request) -> WorkflowService:
