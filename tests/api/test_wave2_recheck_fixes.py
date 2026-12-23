@@ -852,3 +852,93 @@ async def test_r2_8_reaper_queries_order_candidates_deterministically(db):
     # Verify SQL text explicitly specifies ORDER BY run_id, id
     reaper_src = (Path(__file__).resolve().parents[2] / "src" / "flipcheck_api" / "reaper.py").read_text(encoding="utf-8")
     assert reaper_src.count("ORDER BY run_id ASC, id ASC") >= 2 or reaper_src.count("ORDER BY run_id, id") >= 2
+
+
+@pytest.mark.asyncio
+async def test_r2_7_ca_preset_with_include_seeded_historical_does_not_emit_phantom_older_version(db):
+    document = get_preset_document("CA_MEDICAID_1619B")
+    assert document is not None
+    assert document.seeded_historical_results == []
+    await asyncio.to_thread(seed_historical_cache, os.environ["TEST_DATABASE_URL"], schema=db.schema)
+
+    class CaBoolEngine(FakeEngine):
+        def evaluate_chunk(self, request, households):
+            from flipcheck_engine.runner import HouseholdResult
+
+            return [
+                HouseholdResult(
+                    household_id=row.id,
+                    value=bool(float(row.inputs.get("ssi", 0)) > 0 or row.inputs.get("receives_ssi")),
+                    error=None,
+                )
+                for row in households
+            ]
+
+    engine_variables = FakeEngineVariables(
+        EngineVariablesResponse(
+            engine_version="2.239.23",
+            output_variables=[document.request.output_variable],
+            input_fields=list(document.request.input_fields),
+        )
+    )
+    app = build_test_app(
+        db,
+        core=LazyCoreAdapter(),
+        engine=CaBoolEngine(),
+        presets=OptionalPresetAdapter(),
+        engine_variables=engine_variables,
+    )
+    async with client_for(app) as client:
+        req = document.request.model_dump(mode="json")
+        req["use_cached_preset"] = True
+        created = await client.post("/runs", json=req, headers={"Idempotency-Key": "r27-ca"})
+        assert created.status_code == 201, created.text
+        run = created.json()
+
+        preview = await client.post(
+            f"/runs/{run['id']}/approval-preview",
+            json={"compilation_id": run["active_compilation_id"], "context_defaults": {"state_code": "CA"}},
+        )
+        assert preview.status_code == 200, preview.text
+        approval_hash = preview.json()["approval_hash"]
+
+        approved = await client.post(
+            f"/runs/{run['id']}/approve",
+            json={
+                "compilation_id": run["active_compilation_id"],
+                "approval_hash": approval_hash,
+                "context_defaults": {"state_code": "CA"},
+            },
+        )
+        assert approved.status_code == 200, approved.text
+
+        queued = await client.post(
+            f"/runs/{run['id']}/execute",
+            json={"approval_hash": approval_hash, "include_seeded_historical": True},
+        )
+        assert queued.status_code == 202, queued.text
+
+    worker = app.state.worker
+    try:
+        assert await worker.process_one_job() is True
+    finally:
+        await worker.release_advisory_lock()
+
+    async with client_for(app) as client:
+        summary_resp = await client.get(f"/runs/{run['id']}/household-summary")
+        assert summary_resp.status_code == 200, summary_resp.text
+        summary = summary_resp.json()
+        assert [v["engine_version"] for v in summary["versions"]] == ["2.239.23"]
+        assert all(v["role"] != "saved_older" for v in summary["versions"])
+
+        zip_resp = await client.get(f"/runs/{run['id']}/export.zip")
+        assert zip_resp.status_code == 200, zip_resp.text
+
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as archive:
+        households_payload = json.loads(archive.read("households.json").decode("utf-8"))
+        bundle_payload = json.loads(archive.read("bundle.json").decode("utf-8"))
+
+    assert bundle_payload["engine_versions"] == ["2.239.23"]
+    assert [v["engine_version"] for v in households_payload["versions"]] == ["2.239.23"]
+    for hh in households_payload["households"]:
+        assert [r["engine_version"] for r in hh["results"]] == ["2.239.23"]

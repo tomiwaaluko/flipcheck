@@ -1195,7 +1195,9 @@ class WorkflowService:
                     period=run_row["period"],
                 )
                 matched_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"])
-                honored_historical = bool(body.include_seeded_historical and matched_preset is not None)
+                honored_historical = bool(
+                    body.include_seeded_historical and self._preset_has_seeded_historical(matched_preset)
+                )
 
                 if existing_job is not None and existing_job["status"] == EngineJobStatus.FAILED.value:
                     job_cur = await conn.execute(
@@ -1394,15 +1396,26 @@ class WorkflowService:
             jurisdiction=target.jurisdiction,
             period=target.period,
         )
-        is_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"]) is not None
+        matched_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"])
+        is_preset = matched_preset is not None
         include_historical = False
-        if is_preset:
+        if self._preset_has_seeded_historical(matched_preset):
             for step in gate_steps:
                 payload = _loads_if_str(step["payload_json"]) or {}
                 if payload.get("action") == "execute_queued":
                     include_historical = bool(payload.get("include_seeded_historical", False))
                     break
         return run_row, comp_row, app_row, target, is_preset, include_historical
+
+    def _preset_has_seeded_historical(self, matched_preset: PresetResponse | None) -> bool:
+        if matched_preset is None:
+            return False
+        getter = getattr(self.presets, "get_preset_document", None)
+        if callable(getter):
+            document = getter(matched_preset.case_id)
+            if document is not None:
+                return bool(getattr(document, "seeded_historical_results", None))
+        return True
 
     async def _build_household_evidence(
         self, run_id: UUID
@@ -1417,11 +1430,11 @@ class WorkflowService:
             for household in households
         }
 
-        versions: list[tuple[str, str]] = [(LIVE_ENGINE_VERSION, "current")]
+        query_versions = [LIVE_ENGINE_VERSION]
         if include_historical:
-            versions.append(("2.239.12", "saved_older"))
+            query_versions.append("2.239.12")
 
-        results_by_version: dict[str, dict[str, Any]] = {version: {} for version, _role in versions}
+        results_by_version: dict[str, dict[str, Any]] = {version: {} for version in query_versions}
         all_fps = sorted(set(fp_by_id.values()))
         if all_fps:
             async with self.db.connection() as conn:
@@ -1434,13 +1447,17 @@ class WorkflowService:
                       AND output_var_name = %s
                       AND household_fingerprint = ANY(%s)
                     """,
-                    ([version for version, _role in versions], target.period, target.output_variable.name, all_fps),
+                    (query_versions, target.period, target.output_variable.name, all_fps),
                 )
                 for row in await cur.fetchall():
                     if row["engine_version"] in results_by_version:
                         results_by_version[row["engine_version"]][row["household_fingerprint"]] = _loads_if_str(
                             row["output_json"]
                         )
+
+        versions: list[tuple[str, str]] = [(LIVE_ENGINE_VERSION, "current")]
+        if include_historical and results_by_version.get("2.239.12"):
+            versions.append(("2.239.12", "saved_older"))
 
         archive_households: list[dict[str, Any]] = []
         counters: dict[str, dict[str, int]] = {
