@@ -230,6 +230,12 @@ def approve_run(run_id: UUID, body: ApprovalRequest) -> RunResponse:
     raise NotImplementedError
 
 
+@app.get("/runs/{run_id}/approval", responses=_responses(200, NOT_FOUND))
+def get_approval(run_id: UUID) -> ApprovalPreviewResponse:
+    """Returns the currently locked approval target and hash, if approved."""
+    raise NotImplementedError
+
+
 @app.post(
     "/runs/{run_id}/execute",
     status_code=202,

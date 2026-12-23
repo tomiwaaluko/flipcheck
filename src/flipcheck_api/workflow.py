@@ -1047,6 +1047,34 @@ class WorkflowService:
         approval_hash = compute_approval_hash(target)
         return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
 
+    async def get_approval(self, run_id: UUID) -> ApprovalPreviewResponse:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} has no active approval.")
+
+            comp_cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, run_row["active_compilation_id"]),
+            )
+            comp_row = await comp_cur.fetchone()
+            app_cur = await conn.execute(
+                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
+                (run_id, run_row["approved_hash"]),
+            )
+            app_row = await app_cur.fetchone()
+            if comp_row is None or app_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Approval artifacts for run {run_id} not found.")
+
+        target = build_approval_target_from_rows(
+            run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
+        )
+        approval_hash = compute_approval_hash(target)
+        return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
+
     async def approve_run(self, run_id: UUID, body: ApprovalRequest) -> RunResponse:
         async with self.db.transaction() as conn:
             run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))

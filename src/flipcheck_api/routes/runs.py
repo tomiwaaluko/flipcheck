@@ -234,6 +234,12 @@ async def approve_run(request: Request, run_id: UUID, body: ApprovalRequest) -> 
     return await _workflow(request).approve_run(run_id, body)
 
 
+@router.get("/runs/{run_id}/approval", responses=_responses(200, NOT_FOUND))
+async def get_approval(request: Request, run_id: UUID) -> ApprovalPreviewResponse:
+    """Returns the currently locked approval target and hash, if approved."""
+    return await _workflow(request).get_approval(run_id)
+
+
 @router.post(
     "/runs/{run_id}/execute",
     status_code=202,

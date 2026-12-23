@@ -994,3 +994,54 @@ async def test_r2_5_completed_exports_are_cached_and_rate_limited(db):
         assert z2.json()["code"] == "RATE_OR_QUEUE_LIMIT"
         retry = z2.headers.get("retry-after")
         assert retry is not None and retry.isdigit() and 1 <= int(retry) <= 60
+
+
+@pytest.mark.asyncio
+async def test_r2_1_server_exposes_locked_approval_target_before_execution(db):
+    app = build_test_app(db)
+    async with client_for(app) as client:
+        created = await create_run(client, "r21-srv", jurisdiction="NJ")
+        assert created.status_code == 201, created.text
+        run = created.json()
+        run_id = run["id"]
+        comp_id = run["active_compilation_id"]
+
+        before_approve = await client.get(f"/runs/{run_id}/approval")
+        assert before_approve.status_code == 404
+
+        preview = await client.post(
+            f"/runs/{run_id}/approval-preview",
+            json={"compilation_id": comp_id, "context_defaults": {"state_code": "NY"}},
+        )
+        assert preview.status_code == 200
+        approval_hash = preview.json()["approval_hash"]
+
+        approved = await client.post(
+            f"/runs/{run_id}/approve",
+            json={
+                "compilation_id": comp_id,
+                "approval_hash": approval_hash,
+                "context_defaults": {"state_code": "NY"},
+            },
+        )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "AWAITING_APPROVAL"
+
+        locked = await client.get(f"/runs/{run_id}/approval")
+        assert locked.status_code == 200, locked.text
+        assert locked.json()["approval_hash"] == approval_hash
+        assert locked.json()["target"]["jurisdiction"] == "NJ"
+        assert locked.json()["target"]["context_defaults"]["state_code"] == "NY"
+
+        rev = await client.post(
+            f"/runs/{run_id}/revisions",
+            json={
+                "base_compilation_id": comp_id,
+                "clauses": CLAUSES,
+                "rule": RULE,
+                "open_questions": [QUESTION],
+            },
+        )
+        assert rev.status_code == 201
+        after_rev = await client.get(f"/runs/{run_id}/approval")
+        assert after_rev.status_code == 404
