@@ -1,0 +1,1120 @@
+"""Durable PostgreSQL workflow orchestration for Flipcheck runs."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import time
+import uuid
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Callable
+from urllib.parse import urlparse
+from uuid import UUID
+
+import psycopg
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
+
+from contracts.schemas import (
+    ApprovalPreviewRequest,
+    ApprovalPreviewResponse,
+    ApprovalRequest,
+    ApprovalTarget,
+    CONTRACT_SCHEMA_VERSION,
+    ClauseSpec,
+    CompilationPayload,
+    CompilationResponse,
+    DataOrigin,
+    EngineJobResponse,
+    EngineJobStatus,
+    ExecuteRequest,
+    ExportBundle,
+    FindingRow,
+    InputFieldSpec,
+    LEASE_TTL_SECONDS,
+    LIVE_ENGINE_VERSION,
+    MAX_QUEUED_JOBS,
+    MAX_RULE_JSON_BYTES,
+    OpenQuestion,
+    OutputVariableSpec,
+    PresetResponse,
+    ReviewLabel,
+    RevisionCreateRequest,
+    RunCreateRequest,
+    RunResponse,
+    RunStatus,
+    RunStepEvent,
+    SourceExcerpt,
+    SourceOrigin,
+    StepStatus,
+    StepType,
+    UnmappedSentence,
+    check_declared_fields,
+    compute_approval_hash,
+    compute_request_hash,
+)
+from flipcheck_api.db import Database, append_run_step
+from flipcheck_api.errors import ApiError, SpendCapExceededError
+from flipcheck_api.model_router import ModelRouter
+from flipcheck_api.ports import (
+    CorePort,
+    EngineVariablesPort,
+    PresetPort,
+    invoke_compile_expression,
+    is_compile_error,
+)
+
+logger = logging.getLogger("flipcheck.workflow")
+
+LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "metadata.google.internal"})
+
+
+class SlidingWindowRateLimiter:
+    """Simple in-memory sliding-window per-IP rate limiter (used for /runs, /revisions, /execute)."""
+
+    def __init__(self, *, max_requests: int, window_seconds: int = 3600, enabled: bool = True) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.enabled = enabled
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check_and_record(self, key: str) -> None:
+        if not self.enabled or self.max_requests <= 0:
+            return
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        bucket = self._hits[key]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self.max_requests:
+            raise ApiError(
+                429,
+                "RATE_OR_QUEUE_LIMIT",
+                f"Rate limit exceeded: max {self.max_requests} requests per {self.window_seconds}s.",
+            )
+        bucket.append(now)
+
+
+def _iso(value: Any) -> str:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return str(value)
+
+
+def _loads_if_str(value: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _bounded_step_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = json.dumps(payload, ensure_ascii=True, default=str)
+    if len(raw.encode("utf-8")) <= MAX_RULE_JSON_BYTES:
+        return payload
+    return {"truncated": True, "summary": raw[:2000]}
+
+
+def validate_citation_urls(sources: list[SourceExcerpt], *, strict_https: bool) -> None:
+    """Enforce https:// and block loopback/private/metadata URLs in production (N8)."""
+    if not strict_https:
+        return
+    for src in sources:
+        parsed = urlparse(src.url)
+        if parsed.scheme.lower() != "https":
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                "Citation URLs must use https:// in production.",
+                {"url": src.url},
+            )
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host or host in LOOPBACK_HOSTNAMES or host.endswith(".localhost"):
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                "Citation URL host is not allowed (loopback/internal hostname).",
+                {"host": host},
+            )
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and (
+            ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast
+        ):
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                "Citation URL IP address is not allowed (private/loopback/link-local).",
+                {"host": host},
+            )
+
+
+def row_to_run_response(row: dict[str, Any]) -> RunResponse:
+    return RunResponse(
+        id=row["id"],
+        status=RunStatus(row["status"]),
+        case_id=row["case_id"],
+        jurisdiction=row["jurisdiction"],
+        period=row["period"],
+        active_compilation_id=row["active_compilation_id"],
+        approved_hash=row["approved_hash"],
+        total_cost_usd=Decimal(str(row["total_cost_usd"])),
+        data_origin=DataOrigin(row["data_origin"]),
+        preset_disclosure=row["preset_disclosure"],
+        created_at=_iso(row["created_at"]),
+        updated_at=_iso(row["updated_at"]),
+    )
+
+
+def row_to_compilation_response(row: dict[str, Any]) -> CompilationResponse:
+    return CompilationResponse(
+        id=row["id"],
+        run_id=row["run_id"],
+        revision=row["revision"],
+        source_origin=SourceOrigin(row["source_origin"]),
+        abstain=bool(row["abstain"]),
+        abstain_reason=row["abstain_reason"] or "",
+        clauses=[ClauseSpec.model_validate(c) for c in _loads_if_str(row["clauses_json"])],
+        rule=_loads_if_str(row["rule_ast_json"]),
+        open_questions=[OpenQuestion.model_validate(q) for q in _loads_if_str(row["open_questions_json"])],
+        unmapped_sentences=[UnmappedSentence.model_validate(u) for u in _loads_if_str(row["unmapped_json"])],
+        notes=row["notes"] or "",
+        checker_valid=bool(row["checker_valid"]),
+        checker_warnings=list(_loads_if_str(row["checker_warnings_json"])),
+        created_at=_iso(row["created_at"]),
+    )
+
+
+def row_to_step_event(row: dict[str, Any]) -> RunStepEvent:
+    return RunStepEvent(
+        step_index=row["step_index"],
+        step_type=StepType(row["step_type"]),
+        status=StepStatus(row["status"]),
+        model_id=row["model_id"],
+        provider=row["provider"],
+        input_tokens=row["input_tokens"],
+        output_tokens=row["output_tokens"],
+        cost_usd=Decimal(str(row["cost_usd"])),
+        latency_ms=row["latency_ms"],
+        payload=_loads_if_str(row["payload_json"]) or {},
+        error_text=row["error_text"],
+        created_at=_iso(row["created_at"]),
+    )
+
+
+def build_approval_target_from_rows(
+    run_row: dict[str, Any],
+    comp_row: dict[str, Any],
+    context_defaults: dict[str, Any],
+) -> ApprovalTarget:
+    return ApprovalTarget(
+        schema_version=CONTRACT_SCHEMA_VERSION,
+        compilation_id=comp_row["id"],
+        clauses=[ClauseSpec.model_validate(c) for c in _loads_if_str(comp_row["clauses_json"])],
+        rule=_loads_if_str(comp_row["rule_ast_json"]),
+        open_questions=[OpenQuestion.model_validate(q) for q in _loads_if_str(comp_row["open_questions_json"])],
+        context_defaults=context_defaults,
+        output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
+        input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
+        rule_text=run_row["rule_text"],
+        sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])],
+        period=run_row["period"],
+        jurisdiction=run_row["jurisdiction"],
+    )
+
+
+class WorkflowService:
+    """Implements the Flipcheck durable Postgres state machine and HTTP operations."""
+
+    def __init__(
+        self,
+        db: Database,
+        *,
+        model_router: ModelRouter,
+        core: CorePort,
+        presets: PresetPort,
+        engine_variables: EngineVariablesPort,
+        instance_id: str | None = None,
+        strict_https_citations: bool = False,
+        run_rate_limiter: SlidingWindowRateLimiter | None = None,
+        revision_rate_limiter: SlidingWindowRateLimiter | None = None,
+        execute_rate_limiter: SlidingWindowRateLimiter | None = None,
+        on_job_queued: Callable[[], None] | None = None,
+    ) -> None:
+        self.db = db
+        self.model_router = model_router
+        self.core = core
+        self.presets = presets
+        self.engine_variables = engine_variables
+        self.instance_id = instance_id or f"api-{uuid.uuid4().hex[:12]}"
+        self.strict_https_citations = strict_https_citations
+        self.run_rate_limiter = run_rate_limiter or SlidingWindowRateLimiter(max_requests=3, window_seconds=3600, enabled=False)
+        self.revision_rate_limiter = revision_rate_limiter or SlidingWindowRateLimiter(max_requests=30, window_seconds=60, enabled=True)
+        self.execute_rate_limiter = execute_rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=3600, enabled=False)
+        self.on_job_queued = on_job_queued
+
+    def _run_checker(
+        self,
+        payload: CompilationPayload,
+        sources: list[SourceExcerpt],
+        target_or_req: Any,
+    ) -> tuple[list[UnmappedSentence], bool, list[str]]:
+        warnings: list[str] = []
+        checker_valid = True
+        unmapped: list[UnmappedSentence] = []
+        try:
+            unmapped = list(self.core.check_compilation(payload, sources))
+        except Exception as exc:
+            checker_valid = False
+            warnings.append(f"checker error: {str(exc)[:300]}")
+
+        if payload.abstain:
+            if not payload.abstain_reason.strip():
+                warnings.append("abstain is true without a reason")
+        elif payload.rule is None:
+            checker_valid = False
+            warnings.append("rule is null and requires human completion")
+        else:
+            try:
+                invoke_compile_expression(self.core, payload.rule, target_or_req)
+            except Exception as exc:
+                checker_valid = False
+                prefix = "compile error" if is_compile_error(exc, self.core) else "compile check error"
+                warnings.append(f"{prefix}: {str(exc)[:300]}")
+
+        if unmapped:
+            warnings.append(f"{len(unmapped)} unmapped sentence(s) flagged for human review")
+
+        return unmapped, checker_valid, warnings[:100]
+
+    def _validate_run_target(self, request: RunCreateRequest) -> None:
+        validate_citation_urls(request.sources, strict_https=self.strict_https_citations)
+        engine_vars = self.engine_variables.get_engine_variables()
+        if engine_vars.output_variables or engine_vars.input_fields:
+            try:
+                check_declared_fields(request, engine_vars)
+            except ValueError as exc:
+                raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
+
+    async def create_run(
+        self,
+        request: RunCreateRequest,
+        *,
+        idempotency_key: str,
+        client_ip: str = "unknown",
+    ) -> RunResponse:
+        self._validate_run_target(request)
+        req_hash = compute_request_hash(request)
+
+        # Fast idempotency check
+        async with self.db.connection() as conn:
+            cur = await conn.execute("SELECT * FROM runs WHERE idempotency_key = %s", (idempotency_key,))
+            existing = await cur.fetchone()
+        if existing is not None:
+            if existing["request_hash"] != req_hash:
+                raise ApiError(
+                    409,
+                    "IDEMPOTENCY_KEY_CONFLICT",
+                    "Idempotency-Key was already used with a different request payload.",
+                )
+            return row_to_run_response(existing)
+
+        matched_preset = self.presets.match_preset(request, req_hash)
+        recorded_payload = (
+            self.presets.get_recorded_compilation(matched_preset.case_id)
+            if (request.use_cached_preset and matched_preset is not None)
+            else None
+        )
+        use_recorded = bool(request.use_cached_preset and matched_preset is not None and recorded_payload is not None)
+
+        if not use_recorded:
+            self.run_rate_limiter.check_and_record(client_ip)
+
+        data_origin = DataOrigin.RECORDED_TRACE if use_recorded else DataOrigin.LIVE_ENGINE
+        preset_disclosure = matched_preset.disclosure if matched_preset is not None else None
+        run_id = uuid.uuid4()
+
+        try:
+            async with self.db.transaction() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO runs (
+                        id, idempotency_key, request_hash, case_id, status,
+                        rule_text, sources_json, output_var_json, input_fields_json,
+                        jurisdiction, period, lease_owner, lease_expires_at,
+                        attempt, data_origin, preset_disclosure
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, 'DRAFTING',
+                        %s, %s, %s, %s,
+                        %s, %s, %s, NOW() + make_interval(secs => %s),
+                        1, %s, %s
+                    )
+                    """,
+                    (
+                        run_id,
+                        idempotency_key,
+                        req_hash,
+                        request.case_id,
+                        request.rule_text,
+                        Jsonb([s.model_dump(mode="json") for s in request.sources]),
+                        Jsonb(request.output_variable.model_dump(mode="json")),
+                        Jsonb([f.model_dump(mode="json") for f in request.input_fields]),
+                        request.jurisdiction,
+                        request.period,
+                        self.instance_id,
+                        LEASE_TTL_SECONDS,
+                        data_origin.value,
+                        preset_disclosure,
+                    ),
+                )
+        except UniqueViolation:
+            async with self.db.connection() as conn:
+                cur = await conn.execute("SELECT * FROM runs WHERE idempotency_key = %s", (idempotency_key,))
+                existing = await cur.fetchone()
+            assert existing is not None
+            if existing["request_hash"] != req_hash:
+                raise ApiError(
+                    409,
+                    "IDEMPOTENCY_KEY_CONFLICT",
+                    "Idempotency-Key was already used with a different request payload.",
+                )
+            return row_to_run_response(existing)
+
+        return await self._execute_drafting(
+            run_id=run_id,
+            request=request,
+            use_recorded=use_recorded,
+            recorded_payload=recorded_payload,
+            matched_preset=matched_preset,
+        )
+
+    async def _execute_drafting(
+        self,
+        *,
+        run_id: UUID,
+        request: RunCreateRequest,
+        use_recorded: bool,
+        recorded_payload: CompilationPayload | None,
+        matched_preset: PresetResponse | None,
+    ) -> RunResponse:
+        async with self.db.transaction() as conn:
+            await append_run_step(
+                conn,
+                run_id=run_id,
+                step_type=StepType.INDEX_SENTENCES.value,
+                status=StepStatus.COMPLETE.value,
+                payload={"source_count": len(request.sources), "rule_text_bytes": len(request.rule_text.encode("utf-8"))},
+            )
+
+        if use_recorded and recorded_payload is not None:
+            payload = recorded_payload
+            provider = "recorded_trace"
+            model_id = "recorded_preset"
+            in_tok = 0
+            out_tok = 0
+            cost_usd = Decimal("0")
+            latency_ms = 0
+        else:
+            system_prompt, user_prompt = self.core.build_compile_prompt(request)
+            try:
+                outcome = await self.model_router.compile_rule(
+                    run_id=run_id,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                )
+            except SpendCapExceededError as exc:
+                async with self.db.transaction() as conn:
+                    await conn.execute(
+                        """
+                        UPDATE runs
+                        SET status = 'HALTED_SPEND_CAP',
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            updated_at = NOW()
+                        WHERE id = %s
+                        """,
+                        (run_id,),
+                    )
+                    await append_run_step(
+                        conn,
+                        run_id=run_id,
+                        step_type=StepType.ERROR.value,
+                        status=StepStatus.FAILED.value,
+                        error_text=f"{exc.code}: {exc.message}"[:1000],
+                        payload={"reason": exc.reason},
+                    )
+                raise
+            except Exception as exc:
+                async with self.db.transaction() as conn:
+                    await conn.execute(
+                        """
+                        UPDATE runs
+                        SET status = 'FAILED',
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            updated_at = NOW()
+                        WHERE id = %s
+                        """,
+                        (run_id,),
+                    )
+                    await append_run_step(
+                        conn,
+                        run_id=run_id,
+                        step_type=StepType.ERROR.value,
+                        status=StepStatus.FAILED.value,
+                        error_text=str(exc)[:1000],
+                    )
+                raise
+
+            payload = outcome.payload
+            provider = outcome.provider
+            model_id = outcome.model_id
+            in_tok = outcome.input_tokens
+            out_tok = outcome.output_tokens
+            cost_usd = outcome.cost_usd
+            latency_ms = outcome.latency_ms
+
+        unmapped, checker_valid, warnings = self._run_checker(payload, request.sources, request)
+        effective_unmapped = payload.unmapped_sentences or unmapped
+        comp_id = uuid.uuid4()
+
+        async with self.db.transaction() as conn:
+            await append_run_step(
+                conn,
+                run_id=run_id,
+                step_type=StepType.DRAFT_LLM.value,
+                status=StepStatus.COMPLETE.value,
+                model_id=model_id,
+                provider=provider,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=cost_usd,
+                latency_ms=latency_ms,
+                payload=_bounded_step_payload(
+                    {
+                        "compilation_id": str(comp_id),
+                        "abstain": payload.abstain,
+                        "clause_count": len(payload.clauses),
+                        "cached_preset": matched_preset.case_id if (use_recorded and matched_preset) else None,
+                    }
+                ),
+            )
+            await conn.execute(
+                """
+                INSERT INTO compilations (
+                    id, run_id, revision, source_origin, abstain, abstain_reason,
+                    clauses_json, rule_ast_json, unmapped_json, open_questions_json,
+                    notes, checker_valid, checker_warnings_json
+                )
+                VALUES (%s, %s, 1, 'LLM_DRAFT', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    comp_id,
+                    run_id,
+                    payload.abstain,
+                    payload.abstain_reason,
+                    Jsonb([c.model_dump(mode="json") for c in payload.clauses]),
+                    Jsonb(payload.rule) if payload.rule is not None else None,
+                    Jsonb([u.model_dump(mode="json") for u in effective_unmapped]),
+                    Jsonb([q.model_dump(mode="json") for q in payload.open_questions]),
+                    payload.notes,
+                    checker_valid,
+                    Jsonb(warnings),
+                ),
+            )
+            await append_run_step(
+                conn,
+                run_id=run_id,
+                step_type=StepType.CHECK_AST.value,
+                status=StepStatus.COMPLETE.value,
+                payload=_bounded_step_payload(
+                    {
+                        "compilation_id": str(comp_id),
+                        "checker_valid": checker_valid,
+                        "warnings": warnings,
+                        "unmapped_count": len(effective_unmapped),
+                    }
+                ),
+            )
+            cur = await conn.execute(
+                """
+                UPDATE runs
+                SET status = 'AWAITING_APPROVAL',
+                    active_compilation_id = %s,
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    total_cost_usd = total_cost_usd + %s,
+                    updated_at = NOW()
+                WHERE id = %s
+                RETURNING *
+                """,
+                (comp_id, cost_usd, run_id),
+            )
+            updated = await cur.fetchone()
+            assert updated is not None
+        return row_to_run_response(updated)
+
+    async def resume_drafting_run(self, run_id: UUID) -> RunResponse:
+        """Resume a crashed DRAFTING run reclaimed by the reaper."""
+        async with self.db.connection() as conn:
+            cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            row = await cur.fetchone()
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+        request = RunCreateRequest(
+            case_id=row["case_id"],
+            rule_text=row["rule_text"],
+            sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(row["sources_json"])],
+            output_variable=OutputVariableSpec.model_validate(_loads_if_str(row["output_var_json"])),
+            input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(row["input_fields_json"])],
+            jurisdiction=row["jurisdiction"],
+            period=row["period"],
+            use_cached_preset=(row["data_origin"] == DataOrigin.RECORDED_TRACE.value),
+        )
+        matched_preset = self.presets.match_preset(request, row["request_hash"])
+        recorded_payload = (
+            self.presets.get_recorded_compilation(matched_preset.case_id)
+            if (row["data_origin"] == DataOrigin.RECORDED_TRACE.value and matched_preset is not None)
+            else None
+        )
+        return await self._execute_drafting(
+            run_id=run_id,
+            request=request,
+            use_recorded=(recorded_payload is not None),
+            recorded_payload=recorded_payload,
+            matched_preset=matched_preset,
+        )
+
+    async def get_run(self, run_id: UUID) -> RunResponse:
+        async with self.db.connection() as conn:
+            cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            row = await cur.fetchone()
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+        return row_to_run_response(row)
+
+    async def get_compilation(self, run_id: UUID, compilation_id: UUID) -> CompilationResponse:
+        async with self.db.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, compilation_id),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", f"Compilation {compilation_id} for run {run_id} not found.")
+        return row_to_compilation_response(row)
+
+    async def list_steps(self, run_id: UUID, *, after_step: int | None = None) -> tuple[RunStatus, list[RunStepEvent]]:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute("SELECT status FROM runs WHERE id = %s", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if after_step is not None:
+                cur = await conn.execute(
+                    "SELECT * FROM run_steps WHERE run_id = %s AND step_index > %s ORDER BY step_index ASC",
+                    (run_id, after_step),
+                )
+            else:
+                cur = await conn.execute(
+                    "SELECT * FROM run_steps WHERE run_id = %s ORDER BY step_index ASC",
+                    (run_id,),
+                )
+            rows = await cur.fetchall()
+        return RunStatus(run_row["status"]), [row_to_step_event(r) for r in rows]
+
+    async def create_revision(
+        self,
+        run_id: UUID,
+        body: RevisionCreateRequest,
+        *,
+        client_ip: str = "unknown",
+    ) -> CompilationResponse:
+        self.revision_rate_limiter.check_and_record(client_ip)
+
+        async with self.db.transaction() as conn:
+            cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+            run_row = await cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if run_row["status"] in (RunStatus.QUEUED_ENGINE.value, RunStatus.RUNNING_ENGINE.value):
+                raise ApiError(409, "CONFLICT", "Cannot revise a run while engine execution is queued or running.")
+            if run_row["active_compilation_id"] != body.base_compilation_id:
+                raise ApiError(
+                    409,
+                    "STALE_BASE_COMPILATION",
+                    "base_compilation_id does not match the run's active compilation.",
+                )
+
+            sources = [SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])]
+            pseudo_req = RunCreateRequest(
+                case_id=run_row["case_id"],
+                rule_text=run_row["rule_text"],
+                sources=sources,
+                output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
+                input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
+                jurisdiction=run_row["jurisdiction"],
+                period=run_row["period"],
+            )
+            payload = CompilationPayload(
+                clauses=body.clauses,
+                rule=body.rule,
+                open_questions=body.open_questions,
+            )
+            unmapped, checker_valid, warnings = self._run_checker(payload, sources, pseudo_req)
+
+            rev_cur = await conn.execute(
+                "SELECT COALESCE(MAX(revision), 0) + 1 AS next_rev FROM compilations WHERE run_id = %s",
+                (run_id,),
+            )
+            rev_row = await rev_cur.fetchone()
+            assert rev_row is not None
+            next_rev = int(rev_row["next_rev"])
+            comp_id = uuid.uuid4()
+
+            comp_cur = await conn.execute(
+                """
+                INSERT INTO compilations (
+                    id, run_id, revision, source_origin, abstain, abstain_reason,
+                    clauses_json, rule_ast_json, unmapped_json, open_questions_json,
+                    notes, checker_valid, checker_warnings_json
+                )
+                VALUES (%s, %s, %s, 'HUMAN_REVISION', FALSE, '', %s, %s, %s, %s, '', %s, %s)
+                RETURNING *
+                """,
+                (
+                    comp_id,
+                    run_id,
+                    next_rev,
+                    Jsonb([c.model_dump(mode="json") for c in body.clauses]),
+                    Jsonb(body.rule) if body.rule is not None else None,
+                    Jsonb([u.model_dump(mode="json") for u in unmapped]),
+                    Jsonb([q.model_dump(mode="json") for q in body.open_questions]),
+                    checker_valid,
+                    Jsonb(warnings),
+                ),
+            )
+            comp_row = await comp_cur.fetchone()
+            assert comp_row is not None
+
+            await conn.execute(
+                """
+                UPDATE runs
+                SET active_compilation_id = %s,
+                    approved_hash = NULL,
+                    status = 'AWAITING_APPROVAL',
+                    lease_owner = NULL,
+                    lease_expires_at = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                """,
+                (comp_id, run_id),
+            )
+            await append_run_step(
+                conn,
+                run_id=run_id,
+                step_type=StepType.REVISION.value,
+                status=StepStatus.COMPLETE.value,
+                payload=_bounded_step_payload(
+                    {
+                        "compilation_id": str(comp_id),
+                        "revision": next_rev,
+                        "base_compilation_id": str(body.base_compilation_id),
+                        "checker_valid": checker_valid,
+                    }
+                ),
+            )
+        return row_to_compilation_response(comp_row)
+
+    def _assert_rule_compiles_for_approval(self, comp_row: dict[str, Any], run_row: dict[str, Any]) -> None:
+        rule = _loads_if_str(comp_row["rule_ast_json"])
+        if rule is None:
+            raise ApiError(422, "VALIDATION_ERROR", "A non-null compiled rule is required before approval.")
+        pseudo = RunCreateRequest(
+            case_id=run_row["case_id"],
+            rule_text=run_row["rule_text"],
+            sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])],
+            output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
+            input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
+            jurisdiction=run_row["jurisdiction"],
+            period=run_row["period"],
+        )
+        try:
+            invoke_compile_expression(self.core, rule, pseudo)
+        except Exception as exc:
+            raise ApiError(422, "VALIDATION_ERROR", f"Compiled rule failed validation: {exc}") from exc
+
+    async def preview_approval(self, run_id: UUID, body: ApprovalPreviewRequest) -> ApprovalPreviewResponse:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            comp_cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, body.compilation_id),
+            )
+            comp_row = await comp_cur.fetchone()
+            if comp_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Compilation {body.compilation_id} not found.")
+
+        if run_row["active_compilation_id"] != body.compilation_id:
+            raise ApiError(409, "STALE_COMPILATION", "compilation_id is not the active compilation for this run.")
+
+        self._assert_rule_compiles_for_approval(comp_row, run_row)
+        target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
+        approval_hash = compute_approval_hash(target)
+        return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
+
+    async def approve_run(self, run_id: UUID, body: ApprovalRequest) -> RunResponse:
+        async with self.db.transaction() as conn:
+            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if run_row["status"] in (RunStatus.QUEUED_ENGINE.value, RunStatus.RUNNING_ENGINE.value):
+                raise ApiError(409, "CONFLICT", "Cannot change approval while engine execution is queued or running.")
+
+            comp_cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, body.compilation_id),
+            )
+            comp_row = await comp_cur.fetchone()
+            if comp_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Compilation {body.compilation_id} not found.")
+
+            if run_row["active_compilation_id"] != body.compilation_id:
+                raise ApiError(409, "STALE_APPROVAL_HASH", "compilation_id is not the active compilation.")
+
+            self._assert_rule_compiles_for_approval(comp_row, run_row)
+            target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
+            server_hash = compute_approval_hash(target)
+            if server_hash != body.approval_hash:
+                raise ApiError(
+                    409,
+                    "STALE_APPROVAL_HASH",
+                    "Provided approval_hash does not match the current active compilation and defaults.",
+                )
+
+            await conn.execute(
+                """
+                INSERT INTO approvals (id, run_id, compilation_id, approval_hash, context_defaults_json, reviewer_label)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (run_id, approval_hash) DO NOTHING
+                """,
+                (
+                    uuid.uuid4(),
+                    run_id,
+                    body.compilation_id,
+                    server_hash,
+                    Jsonb(target.context_defaults),
+                    body.reviewer_label,
+                ),
+            )
+            updated_cur = await conn.execute(
+                """
+                UPDATE runs
+                SET approved_hash = %s,
+                    status = 'AWAITING_APPROVAL',
+                    updated_at = NOW()
+                WHERE id = %s
+                RETURNING *
+                """,
+                (server_hash, run_id),
+            )
+            updated = await updated_cur.fetchone()
+            assert updated is not None
+            await append_run_step(
+                conn,
+                run_id=run_id,
+                step_type=StepType.APPROVAL_GATE.value,
+                status=StepStatus.COMPLETE.value,
+                payload={"approval_hash": server_hash, "compilation_id": str(body.compilation_id)},
+            )
+        return row_to_run_response(updated)
+
+    async def execute_run(
+        self,
+        run_id: UUID,
+        body: ExecuteRequest,
+        *,
+        client_ip: str = "unknown",
+    ) -> EngineJobResponse:
+        async with self.db.transaction() as conn:
+            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+
+            if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
+                raise ApiError(409, "STALE_APPROVAL_HASH", "Run must be approved before execution.")
+
+            comp_cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, run_row["active_compilation_id"]),
+            )
+            comp_row = await comp_cur.fetchone()
+            app_cur = await conn.execute(
+                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
+                (run_id, run_row["approved_hash"]),
+            )
+            app_row = await app_cur.fetchone()
+            if comp_row is None or app_row is None:
+                raise ApiError(409, "STALE_APPROVAL_HASH", "Stored approval record is missing.")
+
+            target = build_approval_target_from_rows(
+                run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
+            )
+            recomputed = compute_approval_hash(target)
+            if recomputed != body.approval_hash or run_row["approved_hash"] != body.approval_hash:
+                raise ApiError(
+                    409,
+                    "STALE_APPROVAL_HASH",
+                    "Requested approval_hash does not match the current approved target.",
+                )
+
+            existing_cur = await conn.execute(
+                """
+                SELECT * FROM engine_jobs
+                WHERE run_id = %s AND approval_hash = %s AND engine_version = %s
+                FOR UPDATE
+                """,
+                (run_id, body.approval_hash, LIVE_ENGINE_VERSION),
+            )
+            existing_job = await existing_cur.fetchone()
+
+            if existing_job is not None and existing_job["status"] in (
+                EngineJobStatus.QUEUED.value,
+                EngineJobStatus.LEASED.value,
+                EngineJobStatus.COMPLETE.value,
+            ):
+                job_row = existing_job
+            else:
+                self.execute_rate_limiter.check_and_record(client_ip)
+                q_cur = await conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED')"
+                )
+                q_row = await q_cur.fetchone()
+                if q_row is not None and int(q_row["cnt"]) >= MAX_QUEUED_JOBS:
+                    raise ApiError(
+                        429,
+                        "MAX_QUEUED_JOBS_EXCEEDED",
+                        f"Maximum queued/running jobs ({MAX_QUEUED_JOBS}) reached.",
+                    )
+
+                pseudo_req = RunCreateRequest(
+                    case_id=run_row["case_id"],
+                    rule_text=run_row["rule_text"],
+                    sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])],
+                    output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
+                    input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
+                    jurisdiction=run_row["jurisdiction"],
+                    period=run_row["period"],
+                )
+                matched_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"])
+                honored_historical = bool(body.include_seeded_historical and matched_preset is not None)
+
+                if existing_job is not None and existing_job["status"] == EngineJobStatus.FAILED.value:
+                    job_cur = await conn.execute(
+                        """
+                        UPDATE engine_jobs
+                        SET status = 'QUEUED',
+                            attempt = 0,
+                            lease_owner = NULL,
+                            lease_expires_at = NULL,
+                            error_text = NULL,
+                            updated_at = NOW()
+                        WHERE id = %s
+                        RETURNING *
+                        """,
+                        (existing_job["id"],),
+                    )
+                    job_row = await job_cur.fetchone()
+                else:
+                    job_cur = await conn.execute(
+                        """
+                        INSERT INTO engine_jobs (id, run_id, approval_hash, engine_version, status, attempt)
+                        VALUES (%s, %s, %s, %s, 'QUEUED', 0)
+                        RETURNING *
+                        """,
+                        (uuid.uuid4(), run_id, body.approval_hash, LIVE_ENGINE_VERSION),
+                    )
+                    job_row = await job_cur.fetchone()
+                assert job_row is not None
+
+                await conn.execute(
+                    "UPDATE runs SET status = 'QUEUED_ENGINE', updated_at = NOW() WHERE id = %s",
+                    (run_id,),
+                )
+                await append_run_step(
+                    conn,
+                    run_id=run_id,
+                    step_type=StepType.APPROVAL_GATE.value,
+                    status=StepStatus.PENDING.value,
+                    payload={
+                        "action": "execute_queued",
+                        "approval_hash": body.approval_hash,
+                        "include_seeded_historical": honored_historical,
+                    },
+                )
+
+            pos = await self._compute_queue_position(conn, job_row)
+
+        if self.on_job_queued is not None:
+            self.on_job_queued()
+        return self._row_to_job_response(job_row, pos)
+
+    async def _compute_queue_position(
+        self, conn: psycopg.AsyncConnection[dict[str, Any]], job_row: dict[str, Any]
+    ) -> int | None:
+        status = job_row["status"]
+        if status == EngineJobStatus.LEASED.value:
+            return 0
+        if status != EngineJobStatus.QUEUED.value:
+            return None
+        cur = await conn.execute(
+            """
+            SELECT COUNT(*) AS ahead
+            FROM engine_jobs
+            WHERE status = 'QUEUED'
+              AND (created_at < %s OR (created_at = %s AND id < %s))
+            """,
+            (job_row["created_at"], job_row["created_at"], job_row["id"]),
+        )
+        row = await cur.fetchone()
+        return int(row["ahead"]) + 1 if row is not None else 1
+
+    def _row_to_job_response(self, job_row: dict[str, Any], queue_position: int | None) -> EngineJobResponse:
+        return EngineJobResponse(
+            job_id=job_row["id"],
+            status=EngineJobStatus(job_row["status"]),
+            engine_version=job_row["engine_version"],
+            queue_position=queue_position,
+            attempt=job_row["attempt"],
+            heartbeat_at=_iso(job_row["heartbeat_at"]) if job_row["heartbeat_at"] is not None else None,
+            progress_done=job_row["progress_done"],
+            progress_total=job_row["progress_total"],
+            results_count=job_row["progress_done"],
+            error_text=job_row["error_text"],
+        )
+
+    async def get_job(self, run_id: UUID) -> EngineJobResponse:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute("SELECT id FROM runs WHERE id = %s", (run_id,))
+            if await run_cur.fetchone() is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            cur = await conn.execute(
+                "SELECT * FROM engine_jobs WHERE run_id = %s ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            )
+            job_row = await cur.fetchone()
+            if job_row is None:
+                raise ApiError(404, "NOT_FOUND", f"No engine job found for run {run_id}.")
+            pos = await self._compute_queue_position(conn, job_row)
+        return self._row_to_job_response(job_row, pos)
+
+    async def get_findings(self, run_id: UUID) -> list[FindingRow]:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute(
+                "SELECT id, approved_hash, preset_disclosure FROM runs WHERE id = %s",
+                (run_id,),
+            )
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+
+            if run_row["approved_hash"]:
+                cur = await conn.execute(
+                    """
+                    SELECT f.*, hl.inputs_json AS left_inputs_json, hr.inputs_json AS right_inputs_json
+                    FROM findings f
+                    JOIN households hl ON hl.fingerprint = f.left_fingerprint
+                    JOIN households hr ON hr.fingerprint = f.right_fingerprint
+                    WHERE f.run_id = %s AND f.approval_hash = %s
+                    ORDER BY f.created_at ASC, f.pair_id ASC
+                    """,
+                    (run_id, run_row["approved_hash"]),
+                )
+            else:
+                cur = await conn.execute(
+                    """
+                    SELECT f.*, hl.inputs_json AS left_inputs_json, hr.inputs_json AS right_inputs_json
+                    FROM findings f
+                    JOIN households hl ON hl.fingerprint = f.left_fingerprint
+                    JOIN households hr ON hr.fingerprint = f.right_fingerprint
+                    WHERE f.run_id = %s
+                    ORDER BY f.created_at ASC, f.pair_id ASC
+                    """,
+                    (run_id,),
+                )
+            rows = await cur.fetchall()
+
+        disclosure = run_row["preset_disclosure"]
+        return [
+            FindingRow(
+                id=row["id"],
+                pair_id=row["pair_id"],
+                changed_field=row["changed_field"],
+                left_inputs=_loads_if_str(row["left_inputs_json"]),
+                right_inputs=_loads_if_str(row["right_inputs_json"]),
+                expected_left=_loads_if_str(row["expected_left"]),
+                expected_right=_loads_if_str(row["expected_right"]),
+                engine_outputs=_loads_if_str(row["engine_outputs_json"]),
+                review_label=ReviewLabel(row["review_label"]),
+                data_origin=DataOrigin(row["data_origin"]),
+                preset_disclosure=disclosure,
+                clause_quote=row["clause_quote"] or "",
+            )
+            for row in rows
+        ]
+
+    async def export_bundle(self, run_id: UUID) -> ExportBundle:
+        async with self.db.connection() as conn:
+            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s", (run_id,))
+            run_row = await run_cur.fetchone()
+            if run_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+            if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
+                raise ApiError(404, "NOT_FOUND", f"Run {run_id} has no active approved target to export.")
+
+            comp_cur = await conn.execute(
+                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                (run_id, run_row["active_compilation_id"]),
+            )
+            comp_row = await comp_cur.fetchone()
+            app_cur = await conn.execute(
+                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
+                (run_id, run_row["approved_hash"]),
+            )
+            app_row = await app_cur.fetchone()
+            if comp_row is None or app_row is None:
+                raise ApiError(404, "NOT_FOUND", f"Approval artifacts for run {run_id} not found.")
+
+        findings = await self.get_findings(run_id)
+        target = build_approval_target_from_rows(
+            run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
+        )
+        approval_hash = compute_approval_hash(target)
+
+        versions = [LIVE_ENGINE_VERSION]
+        if any("2.239.12" in f.engine_outputs for f in findings):
+            versions.append("2.239.12")
+
+        return ExportBundle(
+            run_id=run_id,
+            approval_hash=approval_hash,
+            target=target,
+            case_id=run_row["case_id"],
+            engine_versions=versions,
+            findings=findings,
+            data_origin=DataOrigin(run_row["data_origin"]),
+            preset_disclosure=run_row["preset_disclosure"],
+            exported_at=_iso(datetime.now(timezone.utc)),
+        )
