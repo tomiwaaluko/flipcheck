@@ -33,11 +33,15 @@ UPSTREAM_PACKAGES = [
         license="AGPL-3.0-only",
         source_archive_url="https://github.com/PolicyEngine/policyengine-us/archive/61671dedbb7224cc4e0d4f711a3b0043cd55441b.tar.gz",
     ),
+    # Wheel METADATA in the Docker image has Classifier
+    # "License :: OSI Approved :: GNU Affero General Public License v3" (no SPDX
+    # -only/-or-later expression); source_archive_url stays "" until the
+    # upstream GitHub tag/commit URL for 3.49.42 is verified.
     UpstreamPackageOffer(
         name="policyengine-core",
-        version="3.49.37",
-        license="AGPL-3.0-only",
-        source_archive_url="https://github.com/PolicyEngine/policyengine-core/archive/refs/tags/3.49.37.tar.gz",
+        version="3.49.42",
+        license="AGPL-3.0 (wheel classifier; SPDX -only/-or-later unverified)",
+        source_archive_url="",
     ),
 ]
 
