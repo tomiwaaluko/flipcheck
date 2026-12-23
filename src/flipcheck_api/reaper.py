@@ -52,6 +52,7 @@ class LeaseReaper:
         self._wakeup = asyncio.Event()
         self._active_work = False
         self._last_had_active_work = False
+        self._sweep_lock = asyncio.Lock()
         self._resume_semaphore = asyncio.Semaphore(max(1, max_concurrent_draft_resumes))
         self._resume_tasks: set[asyncio.Task[Any]] = set()
 
@@ -95,6 +96,10 @@ class LeaseReaper:
 
     async def reap_once(self) -> ReapReport:
         """Run one full reclamation sweep over expired leases and reservations."""
+        async with self._sweep_lock:
+            return await self._reap_once_locked()
+
+    async def _reap_once_locked(self) -> ReapReport:
         reclaimed_drafts: list[tuple[UUID, str, int]] = []
         failed_drafts: list[UUID] = []
         reclaimed_jobs: list[UUID] = []
@@ -247,15 +252,17 @@ class LeaseReaper:
                 """
                 SELECT (
                     EXISTS (SELECT 1 FROM runs WHERE status = 'DRAFTING')
-                    OR EXISTS (SELECT 1 FROM engine_jobs WHERE status = 'LEASED')
+                    OR EXISTS (SELECT 1 FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED'))
                     OR EXISTS (SELECT 1 FROM spend_ledger WHERE status = 'RESERVED')
-                ) AS has_active_work
+                ) AS has_active_work,
+                EXISTS (SELECT 1 FROM engine_jobs WHERE status = 'QUEUED') AS has_queued_jobs
                 """
             )
             active_row = await active_cur.fetchone()
             self._last_had_active_work = bool(active_row and active_row["has_active_work"])
+            has_queued_jobs = bool(active_row and active_row["has_queued_jobs"])
 
-        if reclaimed_jobs and self.on_job_reclaimed is not None:
+        if (reclaimed_jobs or has_queued_jobs) and self.on_job_reclaimed is not None:
             self.on_job_reclaimed()
         if reclaimed_drafts and self.on_draft_reclaimed is not None:
             for run_id, owner, new_attempt in reclaimed_drafts:

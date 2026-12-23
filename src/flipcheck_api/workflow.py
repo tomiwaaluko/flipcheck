@@ -490,6 +490,7 @@ class WorkflowService:
         preset_disclosure = matched_preset.disclosure if matched_preset is not None else None
         run_id = uuid.uuid4()
 
+        draft_committed = False
         try:
             async with self.db.transaction() as conn:
                 await conn.execute(
@@ -524,6 +525,7 @@ class WorkflowService:
                         preset_disclosure,
                     ),
                 )
+                draft_committed = True
         except UniqueViolation:
             async with self.db.connection() as conn:
                 cur = await conn.execute("SELECT * FROM runs WHERE idempotency_key = %s", (idempotency_key,))
@@ -536,9 +538,9 @@ class WorkflowService:
                     "Idempotency-Key was already used with a different request payload.",
                 )
             return row_to_run_response(existing)
-
-        if self.on_draft_started is not None:
-            self.on_draft_started()
+        finally:
+            if draft_committed and self.on_draft_started is not None:
+                self.on_draft_started()
 
         try:
             return await self._execute_drafting(
@@ -1160,132 +1162,139 @@ class WorkflowService:
         *,
         client_ip: str = "unknown",
     ) -> EngineJobResponse:
-        async with self.db.transaction() as conn:
-            run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))
-            run_row = await run_cur.fetchone()
-            if run_row is None:
-                raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
+        notify_queued = False
+        try:
+            async with self.db.transaction() as conn:
+                run_cur = await conn.execute("SELECT * FROM runs WHERE id = %s FOR UPDATE", (run_id,))
+                run_row = await run_cur.fetchone()
+                if run_row is None:
+                    raise ApiError(404, "NOT_FOUND", f"Run {run_id} not found.")
 
-            if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
-                raise ApiError(409, "STALE_APPROVAL_HASH", "Run must be approved before execution.")
+                if not run_row["approved_hash"] or not run_row["active_compilation_id"]:
+                    raise ApiError(409, "STALE_APPROVAL_HASH", "Run must be approved before execution.")
 
-            comp_cur = await conn.execute(
-                "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
-                (run_id, run_row["active_compilation_id"]),
-            )
-            comp_row = await comp_cur.fetchone()
-            app_cur = await conn.execute(
-                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
-                (run_id, run_row["approved_hash"]),
-            )
-            app_row = await app_cur.fetchone()
-            if comp_row is None or app_row is None:
-                raise ApiError(409, "STALE_APPROVAL_HASH", "Stored approval record is missing.")
-
-            target = build_approval_target_from_rows(
-                run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
-            )
-            recomputed = compute_approval_hash(target)
-            if recomputed != body.approval_hash or run_row["approved_hash"] != body.approval_hash:
-                raise ApiError(
-                    409,
-                    "STALE_APPROVAL_HASH",
-                    "Requested approval_hash does not match the current approved target.",
+                comp_cur = await conn.execute(
+                    "SELECT * FROM compilations WHERE run_id = %s AND id = %s",
+                    (run_id, run_row["active_compilation_id"]),
                 )
-
-            existing_cur = await conn.execute(
-                """
-                SELECT * FROM engine_jobs
-                WHERE run_id = %s AND approval_hash = %s AND engine_version = %s
-                FOR UPDATE
-                """,
-                (run_id, body.approval_hash, LIVE_ENGINE_VERSION),
-            )
-            existing_job = await existing_cur.fetchone()
-
-            if existing_job is not None and existing_job["status"] in (
-                EngineJobStatus.QUEUED.value,
-                EngineJobStatus.LEASED.value,
-                EngineJobStatus.COMPLETE.value,
-            ):
-                job_row = existing_job
-            else:
-                await conn.execute("SELECT pg_advisory_xact_lock(%s)", (EXECUTE_QUEUE_LOCK_ID,))
-                q_cur = await conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED')"
+                comp_row = await comp_cur.fetchone()
+                app_cur = await conn.execute(
+                    "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
+                    (run_id, run_row["approved_hash"]),
                 )
-                q_row = await q_cur.fetchone()
-                if q_row is not None and int(q_row["cnt"]) >= MAX_QUEUED_JOBS:
+                app_row = await app_cur.fetchone()
+                if comp_row is None or app_row is None:
+                    raise ApiError(409, "STALE_APPROVAL_HASH", "Stored approval record is missing.")
+
+                target = build_approval_target_from_rows(
+                    run_row, comp_row, _loads_if_str(app_row["context_defaults_json"])
+                )
+                recomputed = compute_approval_hash(target)
+                if recomputed != body.approval_hash or run_row["approved_hash"] != body.approval_hash:
                     raise ApiError(
-                        429,
-                        "MAX_QUEUED_JOBS_EXCEEDED",
-                        f"Maximum queued/running jobs ({MAX_QUEUED_JOBS}) reached.",
-                        headers={"Retry-After": "10"},
+                        409,
+                        "STALE_APPROVAL_HASH",
+                        "Requested approval_hash does not match the current approved target.",
                     )
-                self.execute_rate_limiter.check_and_record(client_ip)
 
-                pseudo_req = RunCreateRequest(
-                    case_id=run_row["case_id"],
-                    rule_text=run_row["rule_text"],
-                    sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])],
-                    output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
-                    input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
-                    jurisdiction=run_row["jurisdiction"],
-                    period=run_row["period"],
+                existing_cur = await conn.execute(
+                    """
+                    SELECT * FROM engine_jobs
+                    WHERE run_id = %s AND approval_hash = %s AND engine_version = %s
+                    FOR UPDATE
+                    """,
+                    (run_id, body.approval_hash, LIVE_ENGINE_VERSION),
                 )
-                matched_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"])
-                honored_historical = bool(
-                    body.include_seeded_historical and self._preset_has_seeded_historical(matched_preset)
-                )
+                existing_job = await existing_cur.fetchone()
 
-                if existing_job is not None and existing_job["status"] == EngineJobStatus.FAILED.value:
-                    job_cur = await conn.execute(
-                        """
-                        UPDATE engine_jobs
-                        SET status = 'QUEUED',
-                            attempt = 0,
-                            lease_owner = NULL,
-                            lease_expires_at = NULL,
-                            error_text = NULL,
-                            updated_at = NOW()
-                        WHERE id = %s
-                        RETURNING *
-                        """,
-                        (existing_job["id"],),
+                if existing_job is not None and existing_job["status"] in (
+                    EngineJobStatus.QUEUED.value,
+                    EngineJobStatus.LEASED.value,
+                    EngineJobStatus.COMPLETE.value,
+                ):
+                    job_row = existing_job
+                    notify_queued = existing_job["status"] in (
+                        EngineJobStatus.QUEUED.value,
+                        EngineJobStatus.LEASED.value,
                     )
-                    job_row = await job_cur.fetchone()
                 else:
-                    job_cur = await conn.execute(
-                        """
-                        INSERT INTO engine_jobs (id, run_id, approval_hash, engine_version, status, attempt)
-                        VALUES (%s, %s, %s, %s, 'QUEUED', 0)
-                        RETURNING *
-                        """,
-                        (uuid.uuid4(), run_id, body.approval_hash, LIVE_ENGINE_VERSION),
+                    await conn.execute("SELECT pg_advisory_xact_lock(%s)", (EXECUTE_QUEUE_LOCK_ID,))
+                    q_cur = await conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM engine_jobs WHERE status IN ('QUEUED', 'LEASED')"
                     )
-                    job_row = await job_cur.fetchone()
-                assert job_row is not None
+                    q_row = await q_cur.fetchone()
+                    if q_row is not None and int(q_row["cnt"]) >= MAX_QUEUED_JOBS:
+                        raise ApiError(
+                            429,
+                            "MAX_QUEUED_JOBS_EXCEEDED",
+                            f"Maximum queued/running jobs ({MAX_QUEUED_JOBS}) reached.",
+                            headers={"Retry-After": "10"},
+                        )
+                    self.execute_rate_limiter.check_and_record(client_ip)
 
-                await conn.execute(
-                    "UPDATE runs SET status = 'QUEUED_ENGINE', updated_at = NOW() WHERE id = %s",
-                    (run_id,),
-                )
-                await append_run_step(
-                    conn,
-                    run_id=run_id,
-                    step_type=StepType.APPROVAL_GATE.value,
-                    status=StepStatus.COMPLETE.value,
-                    payload={
-                        "action": "execute_queued",
-                        "approval_hash": body.approval_hash,
-                        "include_seeded_historical": honored_historical,
-                    },
-                )
+                    pseudo_req = RunCreateRequest(
+                        case_id=run_row["case_id"],
+                        rule_text=run_row["rule_text"],
+                        sources=[SourceExcerpt.model_validate(s) for s in _loads_if_str(run_row["sources_json"])],
+                        output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
+                        input_fields=[InputFieldSpec.model_validate(f) for f in _loads_if_str(run_row["input_fields_json"])],
+                        jurisdiction=run_row["jurisdiction"],
+                        period=run_row["period"],
+                    )
+                    matched_preset = self.presets.match_preset(pseudo_req, run_row["request_hash"])
+                    honored_historical = bool(
+                        body.include_seeded_historical and self._preset_has_seeded_historical(matched_preset)
+                    )
 
-            pos = await self._compute_queue_position(conn, job_row)
+                    if existing_job is not None and existing_job["status"] == EngineJobStatus.FAILED.value:
+                        job_cur = await conn.execute(
+                            """
+                            UPDATE engine_jobs
+                            SET status = 'QUEUED',
+                                attempt = 0,
+                                lease_owner = NULL,
+                                lease_expires_at = NULL,
+                                error_text = NULL,
+                                updated_at = NOW()
+                            WHERE id = %s
+                            RETURNING *
+                            """,
+                            (existing_job["id"],),
+                        )
+                        job_row = await job_cur.fetchone()
+                    else:
+                        job_cur = await conn.execute(
+                            """
+                            INSERT INTO engine_jobs (id, run_id, approval_hash, engine_version, status, attempt)
+                            VALUES (%s, %s, %s, %s, 'QUEUED', 0)
+                            RETURNING *
+                            """,
+                            (uuid.uuid4(), run_id, body.approval_hash, LIVE_ENGINE_VERSION),
+                        )
+                        job_row = await job_cur.fetchone()
+                    assert job_row is not None
 
-        if self.on_job_queued is not None:
-            self.on_job_queued()
+                    await conn.execute(
+                        "UPDATE runs SET status = 'QUEUED_ENGINE', updated_at = NOW() WHERE id = %s",
+                        (run_id,),
+                    )
+                    await append_run_step(
+                        conn,
+                        run_id=run_id,
+                        step_type=StepType.APPROVAL_GATE.value,
+                        status=StepStatus.COMPLETE.value,
+                        payload={
+                            "action": "execute_queued",
+                            "approval_hash": body.approval_hash,
+                            "include_seeded_historical": honored_historical,
+                        },
+                    )
+                    notify_queued = True
+
+                pos = await self._compute_queue_position(conn, job_row)
+        finally:
+            if notify_queued and self.on_job_queued is not None:
+                self.on_job_queued()
         return self._row_to_job_response(job_row, pos)
 
     async def _compute_queue_position(

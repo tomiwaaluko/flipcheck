@@ -160,6 +160,7 @@ class EngineWorker:
         self._exit_after_commit = False
         self._lock_conn: psycopg.AsyncConnection[dict[str, Any]] | None = None
         self._has_advisory_lock = False
+        self._startup_reclaimed = False
         self._wakeup = asyncio.Event()
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -176,14 +177,28 @@ class EngineWorker:
         self._wakeup.set()
 
     async def acquire_advisory_lock(self) -> bool:
-        if self._has_advisory_lock and self._lock_conn is not None and not self._lock_conn.closed:
-            return True
-        if self._lock_conn is None or self._lock_conn.closed:
-            self._lock_conn = await self.db.open_dedicated_connection()
-        cur = await self._lock_conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (ENGINE_LOCK_ID,))
-        row = await cur.fetchone()
-        self._has_advisory_lock = bool(row and row["locked"])
-        return self._has_advisory_lock
+        if self._has_advisory_lock and self._lock_conn is not None:
+            if not self._lock_conn.closed and not getattr(self._lock_conn, "broken", False):
+                try:
+                    await self._lock_conn.execute("SELECT 1")
+                    return True
+                except (psycopg.OperationalError, psycopg.InterfaceError, OSError):
+                    pass
+            await self.release_advisory_lock()
+
+        for attempt in range(2):
+            if self._lock_conn is None or self._lock_conn.closed or getattr(self._lock_conn, "broken", False):
+                self._lock_conn = await self.db.open_dedicated_connection()
+            try:
+                cur = await self._lock_conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (ENGINE_LOCK_ID,))
+                row = await cur.fetchone()
+                self._has_advisory_lock = bool(row and row["locked"])
+                return self._has_advisory_lock
+            except (psycopg.OperationalError, psycopg.InterfaceError, OSError):
+                await self.release_advisory_lock()
+                if attempt == 1:
+                    raise
+        return False
 
     async def release_advisory_lock(self) -> None:
         if self._lock_conn is not None and not self._lock_conn.closed:
@@ -210,6 +225,7 @@ class EngineWorker:
             raise
         if await self.acquire_advisory_lock():
             await self.reaper.reclaim_startup_leases()
+            self._startup_reclaimed = True
 
     async def _claim_next_job(self) -> dict[str, Any] | None:
         async with self.db.transaction() as conn:
@@ -399,6 +415,9 @@ class EngineWorker:
             return "poisoned"
         if not await self.acquire_advisory_lock():
             return "lock_busy"
+        if not self._startup_reclaimed:
+            await self.reaper.reclaim_startup_leases()
+            self._startup_reclaimed = True
 
         job = await self._claim_next_job()
         if job is None:
@@ -840,6 +859,7 @@ class EngineWorker:
                 break
             if outcome == "lock_busy":
                 error_count = 0
+                await self.release_advisory_lock()
                 await self._wait_retry_or_wakeup(self.poll_interval_seconds)
                 continue
 

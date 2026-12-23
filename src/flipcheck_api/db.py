@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -48,6 +49,7 @@ class Database:
     async def _open_connection(self) -> psycopg.AsyncConnection[dict[str, Any]]:
         last_exc: Exception | None = None
         for attempt in range(self.connect_retries):
+            conn: psycopg.AsyncConnection[dict[str, Any]] | None = None
             try:
                 conn = await psycopg.AsyncConnection.connect(
                     self.dsn,
@@ -60,10 +62,29 @@ class Database:
                 return conn
             except psycopg.OperationalError as exc:
                 last_exc = exc
+                if conn is not None:
+                    with contextlib.suppress(Exception):
+                        await conn.close()
                 if attempt + 1 < self.connect_retries:
                     await asyncio.sleep(self.retry_delay_seconds * (2**attempt))
         assert last_exc is not None
         raise last_exc
+
+    async def _discard_connection(self, conn: psycopg.AsyncConnection[dict[str, Any]]) -> None:
+        with contextlib.suppress(Exception):
+            await conn.close()
+        async with self._lock:
+            self._total = max(0, self._total - 1)
+
+    async def _is_connection_alive(self, conn: psycopg.AsyncConnection[dict[str, Any]]) -> bool:
+        """Validate a pooled connection on checkout without running any periodic idle queries."""
+        if conn.closed or getattr(conn, "broken", False):
+            return False
+        try:
+            await conn.execute("SELECT 1")
+            return True
+        except (psycopg.OperationalError, psycopg.InterfaceError, OSError):
+            return False
 
     async def open(self) -> None:
         self._closed = False
@@ -85,48 +106,47 @@ class Database:
                 self._total = max(0, self._total - 1)
 
     async def _acquire(self) -> psycopg.AsyncConnection[dict[str, Any]]:
-        if self._closed:
-            raise RuntimeError("Database pool is closed")
-        while not self._pool.empty():
-            conn = self._pool.get_nowait()
-            if not conn.closed:
-                return conn
-            async with self._lock:
-                self._total = max(0, self._total - 1)
+        while True:
+            if self._closed:
+                raise RuntimeError("Database pool is closed")
+            while not self._pool.empty():
+                conn = self._pool.get_nowait()
+                if await self._is_connection_alive(conn):
+                    return conn
+                await self._discard_connection(conn)
 
-        async with self._lock:
-            if self._total < self.max_size:
-                self._total += 1
+            should_open = False
+            async with self._lock:
+                if self._closed:
+                    raise RuntimeError("Database pool is closed")
+                if self._total < self.max_size:
+                    self._total += 1
+                    should_open = True
+            if should_open:
                 try:
                     return await self._open_connection()
                 except Exception:
-                    self._total = max(0, self._total - 1)
+                    async with self._lock:
+                        self._total = max(0, self._total - 1)
                     raise
 
-        conn = await self._pool.get()
-        if conn.closed:
-            return await self._open_connection()
-        return conn
+            conn = await self._pool.get()
+            if self._closed:
+                await self._discard_connection(conn)
+                raise RuntimeError("Database pool is closed")
+            if await self._is_connection_alive(conn):
+                return conn
+            await self._discard_connection(conn)
 
     async def _release(self, conn: psycopg.AsyncConnection[dict[str, Any]]) -> None:
-        if self._closed or conn.closed:
-            try:
-                await conn.close()
-            except Exception:
-                pass
-            async with self._lock:
-                self._total = max(0, self._total - 1)
+        if self._closed or conn.closed or getattr(conn, "broken", False):
+            await self._discard_connection(conn)
             return
         try:
             await conn.set_autocommit(True)
             self._pool.put_nowait(conn)
         except Exception:
-            try:
-                await conn.close()
-            except Exception:
-                pass
-            async with self._lock:
-                self._total = max(0, self._total - 1)
+            await self._discard_connection(conn)
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[psycopg.AsyncConnection[dict[str, Any]]]:
@@ -149,7 +169,7 @@ class Database:
                     await conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                 yield conn
                 await conn.commit()
-            except Exception:
+            except BaseException:
                 try:
                     await conn.rollback()
                 except Exception:

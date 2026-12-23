@@ -84,38 +84,47 @@ class SpendGuard:
         ttl_seconds: int | None = None,
     ) -> SpendReservation:
         ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
-        async with self.db.transaction(isolation="READ COMMITTED") as conn:
-            cur = await conn.execute(
-                "SELECT * FROM reserve_spend(%s, %s, %s, %s, %s, %s, %s, %s)",
-                (
-                    run_id,
-                    provider,
-                    model_id,
-                    estimated_usd,
-                    self.run_cap_usd,
-                    self.daily_cap_usd,
-                    self.global_cap_usd,
-                    ttl,
-                ),
-            )
-            row = await cur.fetchone()
-            assert row is not None
+        row: dict[str, Any] | None = None
+        reservation: SpendReservation | None = None
+        try:
+            async with self.db.transaction(isolation="READ COMMITTED") as conn:
+                cur = await conn.execute(
+                    "SELECT * FROM reserve_spend(%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        run_id,
+                        provider,
+                        model_id,
+                        estimated_usd,
+                        self.run_cap_usd,
+                        self.daily_cap_usd,
+                        self.global_cap_usd,
+                        ttl,
+                    ),
+                )
+                row = await cur.fetchone()
+                assert row is not None
 
-        reservation = SpendReservation(
-            reservation_id=row["reservation_id"],
-            rejection_reason=row["rejection_reason"],
-            run_spent=Decimal(row["run_spent"]),
-            daily_spent=Decimal(row["daily_spent"]),
-            global_spent=Decimal(row["global_spent"]),
-        )
-        if reservation.accepted:
-            self._maybe_alert_global(reservation.global_spent)
-            if self.on_reserved is not None:
+            reservation = SpendReservation(
+                reservation_id=row["reservation_id"],
+                rejection_reason=row["rejection_reason"],
+                run_spent=Decimal(row["run_spent"]),
+                daily_spent=Decimal(row["daily_spent"]),
+                global_spent=Decimal(row["global_spent"]),
+            )
+            if reservation.accepted:
+                self._maybe_alert_global(reservation.global_spent)
+            return reservation
+        finally:
+            if (
+                row is not None
+                and row["reservation_id"] is not None
+                and row["rejection_reason"] is None
+                and self.on_reserved is not None
+            ):
                 try:
                     self.on_reserved()
                 except Exception:
                     logger.exception("on_reserved callback failed")
-        return reservation
 
     async def settle_spend(self, *, reservation_id: int, actual_usd: Decimal) -> None:
         global_spent: Decimal | None = None
