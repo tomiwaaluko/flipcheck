@@ -65,9 +65,9 @@ const BASE_COMPILATION: CompilationResponse = {
   ],
   open_questions: [
     {
-      id: "Q1",
-      prompt: "Assume non-priority household above 85% SMI returns false?",
-      default_assumption: "false",
+      id: "Q_AUTO_1",
+      prompt: "Rule leaves outcome undecided (when condition does not hold) involving ms_ccpp_countable_income, spm_unit_size. What should it return?",
+      default_assumption: "Specify the expected value (e.g., false or 0) for this branch.",
       resolved_value: null,
       affected_clause_ids: ["C3"],
     },
@@ -349,7 +349,7 @@ describe("ApprovalGatePanel security, thresholds, and stale-edit lock", () => {
     expect(screen.getByText(/Approval no longer matches this rule/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "MS" } });
     expect(screen.getAllByText(/Approved and locked/i).length).toBeGreaterThan(0);
-    // Answer Q1 -> triggers unsaved edit state and disables approval preview until the revision is saved
+    // Answer the generated question -> triggers unsaved edit state and disables approval preview until the revision is saved
     fireEvent.click(screen.getByRole("button", { name: "false" }));
     expect(screen.getByText(/Unsaved edits: save your revision/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();

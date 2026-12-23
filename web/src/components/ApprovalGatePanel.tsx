@@ -803,7 +803,7 @@ export function ApprovalGatePanel({
             ) : null}
           </div>
 
-          {/* Context Defaults & Cryptographic Lock Controls */}
+          {/* Context Defaults & Hash-Bound Approval Controls */}
           <div className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-semibold text-slate-900">
               Confirm the state and lock your approval
