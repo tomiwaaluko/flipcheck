@@ -7,6 +7,7 @@ import sys
 import uuid
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,7 +25,14 @@ from flipcheck_api.exporter import (
 )
 
 
-def make_bundle(*, marker: str = "income does not exceed 1000") -> ExportBundle:
+def make_bundle(
+    *,
+    marker: str = "income does not exceed 1000",
+    jurisdiction: str = "MS",
+    state_code: str = "MS",
+    rule: Any = None,
+    findings: list[FindingRow] | None = None,
+) -> ExportBundle:
     source = {
         "citation": "Test official source",
         "url": "https://example.gov/rule",
@@ -34,9 +42,9 @@ def make_bundle(*, marker: str = "income does not exceed 1000") -> ExportBundle:
     target = ApprovalTarget(
         compilation_id=uuid.uuid4(),
         clauses=[{"id": "C1", "type": "threshold", "quote": marker, "fields": ["income"]}],
-        rule=["le", ["var", "income"], 1000],
+        rule=rule if rule is not None else ["le", ["var", "income"], 1000],
         open_questions=[],
-        context_defaults={"state_code": "MS"},
+        context_defaults={"state_code": state_code},
         output_variable={"name": "test_eligible", "entity": "person", "type": "bool", "definition": "Test eligibility"},
         input_fields=[
             {"name": "income", "entity": "person", "type": "float", "unit": "USD/month", "definition": "Income"},
@@ -45,14 +53,14 @@ def make_bundle(*, marker: str = "income does not exceed 1000") -> ExportBundle:
         rule_text=marker,
         sources=[source],
         period="2026-01",
-        jurisdiction="MS",
+        jurisdiction=jurisdiction,
     )
-    finding = FindingRow(
+    default_finding = FindingRow(
         id=uuid.uuid4(),
         pair_id="pair-000",
         changed_field="income",
-        left_inputs={"income": 999, "state_code": "MS"},
-        right_inputs={"income": 1001, "state_code": "MS"},
+        left_inputs={"income": 999, "state_code": state_code},
+        right_inputs={"income": 1001, "state_code": state_code},
         expected_left=True,
         expected_right=False,
         engine_outputs={"2.239.23": {"left": True, "right": False}},
@@ -66,7 +74,7 @@ def make_bundle(*, marker: str = "income does not exceed 1000") -> ExportBundle:
         target=target,
         case_id="TEST",
         engine_versions=["2.239.23"],
-        findings=[finding],
+        findings=[default_finding] if findings is None else findings,
         data_origin="LIVE_ENGINE",
         exported_at="2026-12-23T00:00:00Z",
     )
@@ -156,3 +164,175 @@ def test_write_export_bundle_validates_before_writing(tmp_path: Path) -> None:
     written = write_export_bundle(bundle, tmp_path)
     assert written["bundle_json"].read_bytes() == bundle_json_bytes(bundle)
     assert written["test_file"].read_bytes() == static_test_bytes()
+
+
+def _make_null_branch_bundle_and_households(
+    *, state_code: str = "MS", jurisdiction: str = "MS", include_older: bool = False
+) -> tuple[ExportBundle, dict[str, Any]]:
+    one_sided_rule = ["if", ["le", ["var", "income"], 1000], True, None]
+    bundle = make_bundle(
+        jurisdiction=jurisdiction,
+        state_code=state_code,
+        rule=one_sided_rule,
+        findings=[],
+    )
+    versions = [
+        {
+            "engine_version": "2.239.23",
+            "role": "current",
+            "households_compared": 1,
+            "households_differing": 0,
+        }
+    ]
+    if include_older:
+        versions.append(
+            {
+                "engine_version": "2.239.12",
+                "role": "saved_older",
+                "households_compared": 1,
+                "households_differing": 0,
+            }
+        )
+
+    hh0_results = [
+        {
+            "engine_version": "2.239.23",
+            "role": "current",
+            "engine_answer": True,
+            "expected_answer": True,
+            "differs": False,
+        }
+    ]
+    hh1_results = [
+        {
+            "engine_version": "2.239.23",
+            "role": "current",
+            "engine_answer": False,
+            "expected_answer": None,
+            "differs": False,
+        }
+    ]
+    if include_older:
+        hh0_results.append(
+            {
+                "engine_version": "2.239.12",
+                "role": "saved_older",
+                "engine_answer": True,
+                "expected_answer": True,
+                "differs": False,
+            }
+        )
+        hh1_results.append(
+            {
+                "engine_version": "2.239.12",
+                "role": "saved_older",
+                "engine_answer": False,
+                "expected_answer": None,
+                "differs": False,
+            }
+        )
+
+    households_payload = {
+        "schema_version": "flipcheck-households/v1",
+        "run_id": str(bundle.run_id),
+        "approval_hash": bundle.approval_hash,
+        "households_tested": 2,
+        "versions": versions,
+        "households": [
+            {"id": "hh-000", "inputs": {"income": 999, "state_code": state_code}, "results": hh0_results},
+            {"id": "hh-001", "inputs": {"income": 1001, "state_code": state_code}, "results": hh1_results},
+        ],
+    }
+    return bundle, households_payload
+
+
+def test_r2_2_null_expected_household_passes_offline_bundle_and_catches_tampering(tmp_path: Path) -> None:
+    bundle, households_payload = _make_null_branch_bundle_and_households(include_older=True)
+    valid_dir = tmp_path / "valid"
+    extract_zip(build_export_zip(bundle, households_payload), valid_dir)
+    ok = run_exported_pytest(valid_dir)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "7 passed" in ok.stdout
+
+    # Tampering expected_answer from null to true must still fail
+    tamper_expected = tmp_path / "tamper_expected"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_expected)
+    hh_path = tamper_expected / HOUSEHOLDS_JSON_NAME
+    hh_data = json.loads(hh_path.read_text(encoding="utf-8"))
+    hh_data["households"][1]["results"][0]["expected_answer"] = True
+    hh_data["households"][1]["results"][1]["expected_answer"] = True
+    hh_path.write_text(json.dumps(hh_data), encoding="utf-8")
+    r_tamper_exp = run_exported_pytest(tamper_expected)
+    assert r_tamper_exp.returncode != 0
+
+    # Tampering only the second version's expected_answer when the first is null must also fail
+    tamper_second = tmp_path / "tamper_second"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_second)
+    hh_path2 = tamper_second / HOUSEHOLDS_JSON_NAME
+    hh_data2 = json.loads(hh_path2.read_text(encoding="utf-8"))
+    hh_data2["households"][1]["results"][1]["expected_answer"] = True
+    hh_path2.write_text(json.dumps(hh_data2), encoding="utf-8")
+    r_tamper_second = run_exported_pytest(tamper_second)
+    assert r_tamper_second.returncode != 0
+
+    # Tampering a non-null household's expected_answer to null must fail
+    tamper_to_null = tmp_path / "tamper_to_null"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_to_null)
+    hh_path3 = tamper_to_null / HOUSEHOLDS_JSON_NAME
+    hh_data3 = json.loads(hh_path3.read_text(encoding="utf-8"))
+    hh_data3["households"][0]["results"][0]["expected_answer"] = None
+    hh_data3["households"][0]["results"][1]["expected_answer"] = None
+    hh_path3.write_text(json.dumps(hh_data3), encoding="utf-8")
+    r_tamper_null = run_exported_pytest(tamper_to_null)
+    assert r_tamper_null.returncode != 0
+
+
+def test_r2_3_non_jurisdiction_state_code_passes_offline_bundle_and_catches_tampering(tmp_path: Path) -> None:
+    bundle, households_payload = _make_null_branch_bundle_and_households(state_code="NY", jurisdiction="NJ")
+    # Also include a non-null finding using NY on an NJ case
+    bundle_with_finding = make_bundle(jurisdiction="NJ", state_code="NY")
+    households_with_finding = {
+        "schema_version": "flipcheck-households/v1",
+        "run_id": str(bundle_with_finding.run_id),
+        "approval_hash": bundle_with_finding.approval_hash,
+        "households_tested": 1,
+        "versions": [
+            {
+                "engine_version": "2.239.23",
+                "role": "current",
+                "households_compared": 1,
+                "households_differing": 0,
+            }
+        ],
+        "households": [
+            {
+                "id": "hh-000",
+                "inputs": {"income": 999, "state_code": "NY"},
+                "results": [
+                    {
+                        "engine_version": "2.239.23",
+                        "role": "current",
+                        "engine_answer": True,
+                        "expected_answer": True,
+                        "differs": False,
+                    }
+                ],
+            }
+        ],
+    }
+
+    valid_dir = tmp_path / "valid_ny_on_nj"
+    extract_zip(build_export_zip(bundle_with_finding, households_with_finding), valid_dir)
+    ok = run_exported_pytest(valid_dir)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "7 passed" in ok.stdout
+
+    # Tampering state_code to an invalid code must still fail
+    tamper_dir = tmp_path / "tamper_state"
+    extract_zip(build_export_zip(bundle, households_payload), tamper_dir)
+    b_path = tamper_dir / BUNDLE_JSON_NAME
+    b_data = json.loads(b_path.read_text(encoding="utf-8"))
+    b_data["target"]["context_defaults"]["state_code"] = "invalid"
+    b_path.write_text(json.dumps(b_data), encoding="utf-8")
+    r_tamper = run_exported_pytest(tamper_dir)
+    assert r_tamper.returncode != 0

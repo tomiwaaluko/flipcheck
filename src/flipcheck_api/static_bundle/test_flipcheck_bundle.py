@@ -27,6 +27,7 @@ CLAUSE_TYPES = {
     "cross_reference", "effective_date", "output",
 }
 OUTPUT_TYPES = {"bool", "float", "int", "enum"}
+_MISSING = object()
 REVIEW_LABELS = {"NEEDS_REVIEW", "KNOWN_HISTORICAL_FIX", "MATCH"}
 DATA_ORIGINS = {"LIVE_ENGINE", "SEEDED_HISTORICAL_CACHE", "RECORDED_TRACE"}
 TOP_KEYS = {
@@ -260,6 +261,12 @@ def _values_match(expected, actual, output_type) -> bool:
     return type(expected) is type(actual) and expected == actual
 
 
+def _expected_reproduced(expected, actual, output_type) -> bool:
+    if expected is None and actual is None:
+        return True
+    return _values_match(expected, actual, output_type)
+
+
 def test_top_level_shape_and_versions(bundle):
     assert set(bundle) == TOP_KEYS, "top-level keys do not match the frozen export shape"
     UUID(str(bundle["run_id"]))
@@ -306,7 +313,8 @@ def test_target_shape_and_self_checking_approval_hash(bundle):
         assert source["url"].startswith(("https://", "http://"))
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", source["accessed"])
     _validate_scalar_map(target["context_defaults"], "target.context_defaults")
-    assert target["context_defaults"].get("state_code") == target["jurisdiction"]
+    state_code = target["context_defaults"].get("state_code")
+    assert type(state_code) is str and re.fullmatch(r"^[A-Z]{2}$", state_code)
 
 
 def test_rule_is_whitelisted_data_not_code(bundle):
@@ -383,15 +391,15 @@ def test_household_expected_answers_and_advertised_counts_are_reproducible(bundl
         assert isinstance(household["id"], str) and household["id"]
         _validate_scalar_map(household["inputs"], f"households.{household['id']}.inputs")
         assert set(household["inputs"]) <= declared
-        assert isinstance(household["results"], list)
-        expected_seen = None
+        assert isinstance(household["results"], list) and household["results"]
+        expected_seen = _MISSING
         for result in household["results"]:
             assert set(result) == {"engine_version", "role", "engine_answer", "expected_answer", "differs"}
             assert result["engine_version"] in actual_counts
             assert result["role"] in {"current", "saved_older"}
             assert _is_scalar(result["engine_answer"])
             assert _is_scalar(result["expected_answer"])
-            if expected_seen is None:
+            if expected_seen is _MISSING:
                 expected_seen = result["expected_answer"]
             else:
                 assert result["expected_answer"] == expected_seen
@@ -405,7 +413,7 @@ def test_household_expected_answers_and_advertised_counts_are_reproducible(bundl
             if differs:
                 actual_counts[result["engine_version"]]["differing"] += 1
         reproduced = _eval_rule(target["rule"], household["inputs"])
-        assert _values_match(expected_seen, reproduced, output_type), (
+        assert _expected_reproduced(expected_seen, reproduced, output_type), (
             f"household {household['id']}: expected answer is not reproduced by the approved rule"
         )
 
