@@ -63,7 +63,10 @@ function summarizePayload(step: RunStepEvent, origins: Record<string, SourceOrig
   if (step.step_type === "CHECK_AST") {
     const valid = Boolean(p.checker_valid);
     const unmapped = Number(p.unmapped_count ?? 0);
-    const coverage = unmapped > 0 ? `${plural(unmapped, "part")} of the text still needs review` : "no uncovered text reported";
+    const coverage =
+      unmapped > 0
+        ? `${plural(unmapped, "part")} of the text still ${unmapped === 1 ? "needs" : "need"} review`
+        : "no uncovered text reported";
     return `${valid ? "Automatic checks passed" : "Automatic checks need attention"} · ${coverage}`;
   }
   if (step.step_type === "REVISION") {
@@ -202,7 +205,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500">
-                    {step.model_id ? <span>{step.model_id}</span> : null}
+                    {step.model_id && !step.payload?.cached_preset ? <span>{step.model_id}</span> : null}
                     {Number(step.cost_usd) > 0 ? <span>{formatUsd(step.cost_usd)}</span> : null}
                     {step.latency_ms > 0 ? <span>{step.latency_ms}ms</span> : null}
                   </div>

@@ -38,9 +38,11 @@ export function TransparencyBar({
   rerunDisabled,
   compilationOrigins = {},
 }: TransparencyBarProps) {
-  const llmStep = [...steps].reverse().find((s) => s.step_type === "DRAFT_LLM");
+  const draftStep = [...steps].reverse().find((s) => s.step_type === "DRAFT_LLM");
+  // A step that only loaded saved data carries a placeholder in model_id, not a model that ran.
+  const llmStep = draftStep && !draftStep.payload?.cached_preset ? draftStep : undefined;
   const draftCompilationId =
-    typeof llmStep?.payload?.compilation_id === "string" ? llmStep.payload.compilation_id : null;
+    typeof draftStep?.payload?.compilation_id === "string" ? draftStep.payload.compilation_id : null;
   const draftOrigin = draftCompilationId ? compilationOrigins[draftCompilationId] ?? null : null;
   const fromSavedWalkthrough = run?.data_origin === "RECORDED_TRACE";
   const answerSource = describeEngineAnswerSource(steps);

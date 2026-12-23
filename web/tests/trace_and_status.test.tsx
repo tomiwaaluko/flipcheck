@@ -12,8 +12,11 @@ function renderTrace(steps: Parameters<typeof TracePanel>[0]["steps"], origins =
 }
 
 describe("TracePanel wording comes from recorded provenance (D2, D6)", () => {
+  // The server stores these placeholder strings on a step that only loaded saved data.
   const draftStep = makeStep({
     step_type: "DRAFT_LLM",
+    model_id: "recorded_preset",
+    provider: "recorded_trace",
     payload: { compilation_id: COMPILATION_ID, abstain: false, clause_count: 2, cached_preset: "CA_MEDICAID_1619B" },
   });
 
@@ -24,6 +27,8 @@ describe("TracePanel wording comes from recorded provenance (D2, D6)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Load the saved rule clauses")).toBeInTheDocument();
     expect(screen.queryByText(/model produced a draft/i)).not.toBeInTheDocument();
+    // The placeholder is not shown as if it were a model name.
+    expect(screen.queryByText("recorded_preset")).not.toBeInTheDocument();
   });
 
   it("stays neutral until the origin of the saved draft is known", () => {
@@ -93,6 +98,8 @@ describe("TransparencyBar status and testing badge (D6, D8)", () => {
           makeStep({
             step_index: 1,
             step_type: "DRAFT_LLM",
+            model_id: "recorded_preset",
+            provider: "recorded_trace",
             payload: { compilation_id: COMPILATION_ID, cached_preset: "CA_MEDICAID_1619B", clause_count: 2 },
           }),
           makeStep({ step_index: 5, step_type: "GENERATE_BOUNDARIES", payload: { total_households: 12, cached_hits: 12 } }),
@@ -107,6 +114,7 @@ describe("TransparencyBar status and testing badge (D6, D8)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/testing still runs live/i)).not.toBeInTheDocument();
     expect(screen.getByText("none — this rule was written by a person")).toBeInTheDocument();
+    expect(screen.queryByText(/recorded_preset|recorded_trace/)).not.toBeInTheDocument();
   });
 
   it("says answers were computed live when none were reused", () => {
