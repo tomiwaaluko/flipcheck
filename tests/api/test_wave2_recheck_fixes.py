@@ -1084,3 +1084,33 @@ async def test_r3_get_approval_fails_closed_on_mismatched_stored_approval_hash(d
 
         locked = await client.get(f"/runs/{run_id}/approval")
         assert locked.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_r4_export_fails_closed_on_mismatched_stored_approval_hash(db, monkeypatch):
+    import flipcheck_api.workflow as wf_module
+
+    app = build_test_app(db, core=FakeCore(household_count=2), engine=FakeEngine())
+    async with client_for(app) as client:
+        created = await create_run(client, "r4-export-mismatch")
+        assert created.status_code == 201, created.text
+        run_id, _approval_hash = await approve_and_queue(client, created.json())
+
+    worker = app.state.worker
+    try:
+        assert await worker.process_one_job() is True
+    finally:
+        await worker.release_advisory_lock()
+
+    real_build_target = wf_module.build_approval_target_from_rows
+
+    def drifted_target(run_row, comp_row, context_defaults):
+        target = real_build_target(run_row, comp_row, context_defaults)
+        return target.model_copy(update={"jurisdiction": "NY"})
+
+    monkeypatch.setattr(wf_module, "build_approval_target_from_rows", drifted_target)
+
+    async with client_for(app) as client:
+        export = await client.get(f"/runs/{run_id}/export")
+        assert export.status_code == 404
+        assert export.json()["code"] == "NOT_FOUND"

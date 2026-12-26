@@ -1413,8 +1413,8 @@ class WorkflowService:
             )
             comp_row = await comp_cur.fetchone()
             app_cur = await conn.execute(
-                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s",
-                (run_id, run_row["approved_hash"]),
+                "SELECT * FROM approvals WHERE run_id = %s AND approval_hash = %s AND compilation_id = %s",
+                (run_id, run_row["approved_hash"], run_row["active_compilation_id"]),
             )
             app_row = await app_cur.fetchone()
             if comp_row is None or app_row is None:
@@ -1562,8 +1562,10 @@ class WorkflowService:
     async def _build_completed_bundle_from_context(
         self, run_id: UUID, run_row: dict[str, Any], target: ApprovalTarget
     ) -> ExportBundle:
-        findings = await self.get_findings(run_id)
         approval_hash = compute_approval_hash(target)
+        if approval_hash != run_row["approved_hash"]:
+            raise ApiError(404, "NOT_FOUND", f"Stored approval for run {run_id} no longer matches current target.")
+        findings = await self.get_findings(run_id)
 
         versions = [LIVE_ENGINE_VERSION]
         if any("2.239.12" in f.engine_outputs for f in findings):
