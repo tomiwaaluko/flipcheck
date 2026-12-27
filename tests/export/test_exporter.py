@@ -106,7 +106,10 @@ def test_zip_contains_exactly_static_test_and_schema_validated_bundle(tmp_path: 
         assert archive.read(BUNDLE_TEST_NAME) == static_test_bytes()
         bundle_payload = archive.read(BUNDLE_JSON_NAME)
         households_payload = json.loads(archive.read(HOUSEHOLDS_JSON_NAME).decode("utf-8"))
-        assert "does not prove" in archive.read(README_NAME).decode("utf-8")
+        readme_text = archive.read(README_NAME).decode("utf-8")
+        assert "does not prove" in readme_text
+        assert "clause_quote" in readme_text
+        assert "\u2016" in readme_text
 
     assert bundle_payload == bundle_json_bytes(bundle)
     decoded = json.loads(bundle_payload.decode("utf-8"))

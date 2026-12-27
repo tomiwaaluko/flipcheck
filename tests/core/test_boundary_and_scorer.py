@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
-from conftest import case_to_approval_target, case_to_run_request
-from contracts.schemas import DataOrigin, EngineJobRequest, ReviewLabel, compute_approval_hash, compute_household_fingerprint
+import json
+from pathlib import Path
+from uuid import UUID
+
+from conftest import REPO_ROOT, case_to_approval_target, case_to_run_request
+from contracts.schemas import (
+    ApprovalTarget,
+    ClauseSpec,
+    DataOrigin,
+    EngineJobRequest,
+    ReviewLabel,
+    compute_approval_hash,
+    compute_household_fingerprint,
+)
 from flipcheck_core.boundary import (
+    QUOTE_PAIR_SEPARATOR,
     _numeric_levels,
+    choose_quote_for_pair,
     declared_enum_values,
     generate_households,
     outcomes_scorably_different,
@@ -516,116 +530,193 @@ def test_findings_cite_governing_clause_for_each_pair_across_r12_r05_and_ca():
         left_q = quote_by_size[f.left_inputs["spm_unit_size"]]
         right_q = quote_by_size[f.right_inputs["spm_unit_size"]]
         assert left_q in f.clause_quote and right_q in f.clause_quote
+        assert f.clause_quote == f"{left_q}{QUOTE_PAIR_SEPARATOR}{right_q}"
 
-    # CA_MEDICAID_1619B: 1619(b) transition pairs must cite the 1619(b) clause, not the general SSI clause
-    from contracts.schemas import ApprovalTarget, InputFieldSpec, OutputVariableSpec
+    def load_preset(case_id: str) -> tuple[dict, ApprovalTarget]:
+        doc = json.loads((REPO_ROOT / "data" / "presets" / f"{case_id}.json").read_text(encoding="utf-8"))
+        req = doc["request"]
+        comp = doc["recorded_compilation"]
+        target = ApprovalTarget(
+            compilation_id=UUID("22222222-2222-4222-8222-222222222222"),
+            clauses=[ClauseSpec.model_validate(c) for c in comp["clauses"]],
+            rule=doc["provenance"]["approved_rule"]["rule"],
+            open_questions=comp["open_questions"],
+            context_defaults=doc["suggested_context_defaults"],
+            output_variable=req["output_variable"],
+            input_fields=req["input_fields"],
+            rule_text=req["rule_text"],
+            sources=req["sources"],
+            period=req["period"],
+            jurisdiction=req["jurisdiction"],
+        )
+        return doc, target
 
-    ca_target = ApprovalTarget(
-        compilation_id="00000000-0000-0000-0000-000000000001",
-        rule_text="42 CFR 435.120",
-        sources=[
-            {
-                "citation": "42 CFR 435.120",
-                "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title42-vol4/xhtml/CFR-2025-title42-vol4-sec435-120.html",
-                "accessed": "2026-12-23",
-                "text": "the agency must provide Medicaid ... Receiving benefits under section 1619(a) of the Act or in section 1619(b) status",
-            }
-        ],
-        output_variable=OutputVariableSpec(
-            name="is_ssi_recipient_for_medicaid",
-            entity="person",
-            type="bool",
-            definition="Scoped Medicaid SSI-recipient category indicator",
-        ),
-        input_fields=[
-            InputFieldSpec(name="state_code", entity="household", type="enum", unit="none", definition="values: CA"),
-            InputFieldSpec(name="ssi", entity="person", type="float", unit="USD/month", definition="SSI cash benefit"),
-            InputFieldSpec(name="receives_ssi", entity="person", type="bool", unit="none", definition="Receives SSI"),
-            InputFieldSpec(
-                name="medicaid_ltss_has_section_1619b_ssi_status",
-                entity="person",
-                type="bool",
-                unit="none",
-                definition="Section 1619(b) SSI status",
-            ),
-        ],
-        jurisdiction="CA",
-        period="2025-06",
-        clauses=[
-            {
-                "id": "C1",
-                "type": "condition",
-                "quote": "the agency must provide Medicaid to aged, blind, and disabled individuals or couples who are receiving or are deemed to be receiving SSI",
-                "fields": ["ssi", "receives_ssi"],
-            },
-            {
-                "id": "C2",
-                "type": "condition",
-                "quote": "Receiving benefits under section 1619(a) of the Act or in section 1619(b) status",
-                "fields": ["medicaid_ltss_has_section_1619b_ssi_status"],
-            },
-        ],
-        rule=[
-            "or",
-            ["gt", ["var", "ssi"], 0],
-            ["var", "receives_ssi"],
-            ["var", "medicaid_ltss_has_section_1619b_ssi_status"],
-        ],
-        open_questions=[],
-        context_defaults={"state_code": "CA"},
+    def seeded_historical_map(doc: dict, households: list, target: ApprovalTarget) -> dict:
+        by_fp = {row["household_fingerprint"]: row["output"] for row in doc["seeded_historical_results"]}
+        return {
+            hh.id: by_fp[fp]
+            for hh in households
+            if (fp := compute_household_fingerprint(dict(hh.inputs), target.input_fields)) in by_fp
+        }
+
+    # Verify all 103 findings on the full R12 preset (including historical-fix pairs)
+    r12_doc, r12_preset_target = load_preset("R12")
+    r12_preset_hhs = generate_households(r12_preset_target, is_preset=True)
+    r12_hist = seeded_historical_map(r12_doc, r12_preset_hhs, r12_preset_target)
+    r12_preset_live = {hh.id: eval_r12(dict(hh.inputs)) for hh in r12_preset_hhs}
+    r12_all_findings = build_findings(
+        r12_preset_target,
+        r12_preset_hhs,
+        r12_preset_live,
+        historical_values=r12_hist,
+        preset_disclosure=r12_doc["disclosure"],
     )
+    assert len(r12_all_findings) == 103
+    for f in r12_all_findings:
+        if f.changed_field == "ms_ccpp_countable_income":
+            assert f.clause_quote == quote_by_size[f.left_inputs["spm_unit_size"]]
+        else:
+            assert f.changed_field == "spm_unit_size"
+            lq = quote_by_size[f.left_inputs["spm_unit_size"]]
+            rq = quote_by_size[f.right_inputs["spm_unit_size"]]
+            assert f.clause_quote == f"{lq}{QUOTE_PAIR_SEPARATOR}{rq}"
+
+    # CA_MEDICAID_1619B: assert the exact governing quote for every one of the 9 findings
+    _ca_doc, ca_target = load_preset("CA_MEDICAID_1619B")
+    ca_clauses = {c.id: c.quote for c in ca_target.clauses}
     ca_households = generate_households(ca_target, is_preset=True)
     ca_live = {
         hh.id: (hh.inputs["ssi"] > 0 or bool(hh.inputs["receives_ssi"]))
         for hh in ca_households
     }
     ca_findings = build_findings(ca_target, ca_households, ca_live)
-    b1619_pairs = [f for f in ca_findings if f.changed_field == "medicaid_ltss_has_section_1619b_ssi_status"]
-    assert b1619_pairs
-    assert all("1619(b)" in f.clause_quote for f in b1619_pairs)
+    assert len(ca_findings) == 9
+    expected_ca_quotes = {
+        "pair-0000": ca_clauses["C2"],
+        "pair-0001": ca_clauses["C2"],
+        "pair-0002": f"{ca_clauses['C2']}{QUOTE_PAIR_SEPARATOR}{ca_clauses['C1']}",
+        "pair-0003": f"{ca_clauses['C2']}{QUOTE_PAIR_SEPARATOR}{ca_clauses['C1']}",
+        "pair-0004": f"{ca_clauses['C2']}{QUOTE_PAIR_SEPARATOR}{ca_clauses['C1']}",
+        "pair-0005": ca_clauses["C2"],
+        "pair-0006": ca_clauses["C1"],
+        "pair-0007": ca_clauses["C1"],
+        "pair-0008": ca_clauses["C1"],
+    }
+    assert {f.pair_id: f.clause_quote for f in ca_findings} == expected_ca_quotes
 
-    ssi_pairs = [f for f in ca_findings if f.changed_field in {"ssi", "receives_ssi"}]
-    assert ssi_pairs
-    assert all("deemed to be receiving SSI" in f.clause_quote for f in ssi_pairs)
-
-    # R05: deduction-exclusion pairs must cite a clause covering nj_taking_property_tax_deduction
-    r05_clauses = [
-        {
-            "id": "C2",
-            "type": "condition",
-            "quote": "may elect to take a credit instead of the deduction provided pursuant to section 3, 4, or 5 in the amount of $50",
-            "fields": ["nj_property_tax_credit_eligible", "nj_taking_property_tax_deduction"],
-        },
-        {
-            "id": "C4",
-            "type": "cross_reference",
-            "quote": "If you met the eligibility requirements on page 25 and you receive a greater benefit from the Property Tax Credit, enter $50 ($25 if married, filing separately).",
-            "fields": ["nj_property_tax_credit_eligible", "filing_status"],
-        },
-        {
-            "id": "C5",
-            "type": "exclusion",
-            "quote": "Do not claim a credit if you claimed the Property Tax Deduction on line 41 or your income is under the filing threshold.",
-            "fields": ["nj_taking_property_tax_deduction"],
-        },
-    ]
-    r05_target = case_to_approval_target(
-        "R05",
-        clauses=r05_clauses,
-        rule=[
-            "if",
-            ["or", ["not", ["var", "nj_property_tax_credit_eligible"]], ["var", "nj_taking_property_tax_deduction"]],
-            0.0,
-            ["if", ["eq", ["var", "filing_status"], "SEPARATE"], 25.0, 50.0],
-        ],
-        context_defaults={"state_code": "NJ"},
-    )
+    # R05: assert the exact governing quote for every one of the 12 findings using the full preset clauses
+    r05_doc, r05_target = load_preset("R05")
+    r05_clauses_by_id = {c.id: c.quote for c in r05_target.clauses}
     r05_households = generate_households(r05_target, is_preset=True)
     eval_r05, _ = __import__("flipcheck_core.expr", fromlist=["compile_expression"]).compile_expression(
         r05_target.rule, r05_target.input_fields, r05_target.output_variable.type
     )
     r05_live = {hh.id: eval_r05(dict(hh.inputs)) for hh in r05_households}
-    r05_findings = build_findings(r05_target, r05_households, r05_live)
-    deduction_pairs = [f for f in r05_findings if f.changed_field == "nj_taking_property_tax_deduction"]
-    assert deduction_pairs
-    assert all("Property Tax Deduction" in f.clause_quote or "deduction" in f.clause_quote.lower() for f in deduction_pairs)
+    r05_hist = seeded_historical_map(r05_doc, r05_households, r05_target)
+    r05_findings = build_findings(
+        r05_target,
+        r05_households,
+        r05_live,
+        historical_values=r05_hist,
+        preset_disclosure=r05_doc["disclosure"],
+    )
+    assert len(r05_findings) == 12
+    expected_r05_quotes = {
+        "pair-0000": r05_clauses_by_id["C4"],
+        "pair-0001": r05_clauses_by_id["C4"],
+        "pair-0002": r05_clauses_by_id["C4"],
+        "pair-0003": f"{r05_clauses_by_id['C4']}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}",
+        "pair-0004": r05_clauses_by_id["C4"],
+        "pair-0005": r05_clauses_by_id["C4"],
+        "pair-0006": r05_clauses_by_id["C4"],
+        "pair-0007": r05_clauses_by_id["C4"],
+        "pair-0008": f"{r05_clauses_by_id['C2']}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}",
+        "pair-0009": f"{r05_clauses_by_id['C2']}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}",
+        "pair-0010": f"{r05_clauses_by_id['C2']}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}",
+        "pair-0011": f"{r05_clauses_by_id['C2']}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}",
+    }
+    assert {f.pair_id: f.clause_quote for f in r05_findings} == expected_r05_quotes
+
+    # Also verify live-only R05 (without historical cache): deduction pairs still match by filing_status
+    r05_live_only = build_findings(r05_target, r05_households, r05_live)
+    assert len(r05_live_only) == 12
+    for f in r05_live_only:
+        if f.changed_field == "nj_taking_property_tax_deduction":
+            left_cid = "C4" if f.left_inputs["filing_status"] == "SEPARATE" else "C2"
+            assert f.clause_quote == f"{r05_clauses_by_id[left_cid]}{QUOTE_PAIR_SEPARATOR}{r05_clauses_by_id['C5']}"
+        else:
+            assert f.clause_quote == r05_clauses_by_id["C4"]
+
+
+def test_choose_quote_for_pair_handles_pipe_and_separator_safely():
+    """Single verbatim quotes containing ' | ' or the pair separator remain verbatim and distinct."""
+
+    pipe_quote = "Income | Assets limit is $1,000 for eligibility"
+    sep_quote = f"Category A{QUOTE_PAIR_SEPARATOR}Category B applies when active"
+    other_quote = "Exclusion applies when claiming the deduction"
+
+    rule = ["or", ["var", "flag_a"], ["var", "flag_b"]]
+    clauses_pipe = [
+        {"id": "C1", "type": "condition", "quote": pipe_quote, "fields": ["flag_a"]},
+        {"id": "C2", "type": "condition", "quote": other_quote, "fields": ["flag_b"]},
+    ]
+    # Single-clause pair with ' | ' returns verbatim without adding a separator
+    assert (
+        choose_quote_for_pair(
+            {"flag_a": True, "flag_b": False},
+            {"flag_a": False, "flag_b": False},
+            clauses_pipe,
+            rule=rule,
+            changed_field="flag_a",
+        )
+        == pipe_quote
+    )
+    # Straddling pair where left quote contains ' | ' joins cleanly with QUOTE_PAIR_SEPARATOR
+    assert (
+        choose_quote_for_pair(
+            {"flag_a": True, "flag_b": False},
+            {"flag_a": True, "flag_b": True},
+            clauses_pipe,
+            rule=rule,
+            changed_field="flag_b",
+        )
+        == f"{pipe_quote}{QUOTE_PAIR_SEPARATOR}{other_quote}"
+    )
+
+    # Single-clause pair where quote contains QUOTE_PAIR_SEPARATOR returns verbatim
+    clauses_sep = [
+        {"id": "C1", "type": "condition", "quote": sep_quote, "fields": ["flag_a"]},
+        {"id": "C2", "type": "condition", "quote": other_quote, "fields": ["flag_b"]},
+    ]
+    assert (
+        choose_quote_for_pair(
+            {"flag_a": True, "flag_b": False},
+            {"flag_a": False, "flag_b": False},
+            clauses_sep,
+            rule=rule,
+            changed_field="flag_a",
+        )
+        == sep_quote
+    )
+    # Straddling pair where one quote contains QUOTE_PAIR_SEPARATOR falls back to an unused delimiter
+    joined_fallback = choose_quote_for_pair(
+        {"flag_a": True, "flag_b": False},
+        {"flag_a": True, "flag_b": True},
+        clauses_sep,
+        rule=rule,
+        changed_field="flag_b",
+    )
+    assert joined_fallback == f"{sep_quote} /// {other_quote}"
+    assert sep_quote in joined_fallback and other_quote in joined_fallback
+
+    # An unfired clause mentioning changed_field must not beat a clause that actually fired
+    assert (
+        choose_quote_for_pair(
+            {"flag_a": False, "flag_b": True},
+            {"flag_a": True, "flag_b": True},
+            clauses_pipe,
+            rule=rule,
+            changed_field="flag_a",
+        )
+        == f"{other_quote}{QUOTE_PAIR_SEPARATOR}{pipe_quote}"
+    )

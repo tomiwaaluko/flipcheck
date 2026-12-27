@@ -1178,6 +1178,7 @@ export function FlipcheckWorkspace() {
                     householdSummary={householdSummary}
                     olderComparison={olderComparison}
                     approvalMatchesScreen={approvedMatchesScreen}
+                    clauses={approvalPreview?.target.clauses ?? compilation?.clauses}
                   />
                 ) : null}
               </div>

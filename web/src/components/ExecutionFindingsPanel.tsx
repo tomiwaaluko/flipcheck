@@ -15,6 +15,7 @@ import { LIVE_ENGINE_VERSION } from "@/lib/config";
 import { friendlyDataOrigin, friendlyFieldLabel, friendlyJobStatus, humanizeIdentifier } from "@/lib/copy";
 import { formatFieldValue, formatScalar } from "@/lib/safety";
 import type {
+  ClauseSpec,
   EngineJobResponse,
   EngineVersionPairOutput,
   ExportBundle,
@@ -26,6 +27,38 @@ import type {
   RunResponse,
   RunStepEvent,
 } from "@/lib/types";
+
+export const QUOTE_PAIR_SEPARATOR = " \u2016 ";
+const QUOTE_PAIR_SEPARATORS = [QUOTE_PAIR_SEPARATOR, " /// ", "\n\u2016\n"] as const;
+
+export function splitClauseQuote(clauseQuote: string, clauses?: readonly ClauseSpec[]): string[] {
+  if (!clauseQuote) return [];
+  if (clauses && clauses.length > 0) {
+    if (clauses.some((clause) => clause.quote === clauseQuote)) {
+      return [clauseQuote];
+    }
+    for (const sep of QUOTE_PAIR_SEPARATORS) {
+      for (const left of clauses) {
+        const prefix = left.quote + sep;
+        if (!clauseQuote.startsWith(prefix)) continue;
+        const rightQuote = clauseQuote.slice(prefix.length);
+        if (clauses.some((right) => right.quote === rightQuote)) {
+          return [left.quote, rightQuote];
+        }
+      }
+    }
+  }
+  if (clauseQuote.includes("\n\u2016\n") && clauseQuote.includes(" /// ") && clauseQuote.includes(QUOTE_PAIR_SEPARATOR)) {
+    return clauseQuote.split("\n\u2016\n");
+  }
+  if (clauseQuote.includes(" /// ") && clauseQuote.includes(QUOTE_PAIR_SEPARATOR)) {
+    return clauseQuote.split(" /// ");
+  }
+  if (clauseQuote.includes(QUOTE_PAIR_SEPARATOR)) {
+    return clauseQuote.split(QUOTE_PAIR_SEPARATOR);
+  }
+  return [clauseQuote];
+}
 
 /** Result of asking for the evidence package: saved, not offered by this server, or failed. */
 export type ZipDownloadOutcome = "downloaded" | "unavailable" | "failed";
@@ -53,6 +86,8 @@ interface ExecutionFindingsPanelProps {
   olderComparison?: { version: string | null } | null;
   /** False when the rule or state on screen does not match the server's approved_hash. */
   approvalMatchesScreen?: boolean;
+  /** Compiled clauses for the run so a single verbatim quote is never mis-split. */
+  clauses?: readonly ClauseSpec[];
 }
 
 function householdsLabel(count: number): string {
@@ -118,6 +153,7 @@ export function ExecutionFindingsPanel({
   householdSummary = null,
   olderComparison = null,
   approvalMatchesScreen = true,
+  clauses,
 }: ExecutionFindingsPanelProps) {
   const [includeHistorical, setIncludeHistorical] = useState<boolean>(true);
   const [filterLabel, setFilterLabel] = useState<"ALL" | ReviewLabel>("ALL");
@@ -468,6 +504,13 @@ export function ExecutionFindingsPanel({
                   approval_hash={lastExportMeta.approval_hash.slice(0, 16)}… · engines=
                   {lastExportMeta.engine_versions.join(", ")} · exported_at={lastExportMeta.exported_at}
                 </p>
+                <p className="mt-0.5 text-slate-700">
+                  When a pair spans two distinct governing clauses, <code className="font-mono">clause_quote</code> in
+                  the JSON joins the left and right verbatim quotes from{" "}
+                  <code className="font-mono">target.clauses</code> with <code className="font-mono"> ‖ </code> (U+2016;
+                  or <code className="font-mono"> /// </code> if a source quote contains{" "}
+                  <code className="font-mono"> ‖ </code>).
+                </p>
               </details>
             </div>
           </div>
@@ -638,19 +681,18 @@ export function ExecutionFindingsPanel({
                         ) : null}
                         <td className="block px-3 py-1.5 text-slate-700 [overflow-wrap:anywhere] md:table-cell md:max-w-xs md:py-3">
                           <MobileCellLabel>Official quote</MobileCellLabel>
-                          {row.clause_quote ? (
-                            row.clause_quote.includes(" | ") ? (
+                          {(() => {
+                            const parts = splitClauseQuote(row.clause_quote, clauses);
+                            if (parts.length === 0) return "—";
+                            if (parts.length === 1) return `“${parts[0]}”`;
+                            return (
                               <div className="space-y-1">
-                                {row.clause_quote.split(" | ").map((part, idx) => (
+                                {parts.map((part, idx) => (
                                   <div key={idx}>“{part}”</div>
                                 ))}
                               </div>
-                            ) : (
-                              `“${row.clause_quote}”`
-                            )
-                          ) : (
-                            "—"
-                          )}
+                            );
+                          })()}
                         </td>
                       </tr>
                     );

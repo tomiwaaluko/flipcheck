@@ -605,6 +605,10 @@ def _trace_rule_execution(
     return None, fields, nums, strs
 
 
+QUOTE_PAIR_SEPARATOR = " \u2016 "
+QUOTE_PAIR_FALLBACK_SEPARATORS = (QUOTE_PAIR_SEPARATOR, " /// ", "\n\u2016\n")
+
+
 def _score_clause_for_inputs(
     clause: ClauseSpec | Mapping[str, Any],
     inputs: Mapping[str, Any],
@@ -613,7 +617,7 @@ def _score_clause_for_inputs(
     active_numbers: set[float],
     active_strings: set[str],
     changed_field: str | None = None,
-) -> tuple[int, int, int, int, int, int, int, int]:
+) -> tuple[int, int, int, int, int, int, int, int, int]:
     if isinstance(clause, ClauseSpec):
         fields = set(clause.fields)
         quote = clause.quote
@@ -625,21 +629,31 @@ def _score_clause_for_inputs(
     quote_nums = _extract_quote_numbers(quote)
     quote_lower = quote.lower()
 
-    changed_match = 1 if (changed_field and changed_field in fields) else 0
+    active_field_matches = len(fields & active_fields)
+    fired = 1 if active_field_matches > 0 else 0
     num_matches = sum(
         1 for num in active_numbers if any(abs(qn - num) < 1e-4 for qn in quote_nums)
     )
     str_matches = sum(1 for s in active_strings if len(s) >= 3 and s in quote_lower)
-    active_field_matches = len(fields & active_fields)
+    changed_match = (
+        1
+        if (
+            changed_field
+            and changed_field in fields
+            and (not active_fields or changed_field in active_fields)
+        )
+        else 0
+    )
+    unrelated_fields = len(fields - active_fields) if active_fields else 0
     input_field_matches = len(fields & input_names)
-    unrelated_fields = len(fields - active_fields - ({changed_field} if changed_field else set()))
     return (
-        changed_match,
+        fired,
         num_matches,
         str_matches,
+        changed_match,
         active_field_matches,
-        input_field_matches,
         -unrelated_fields,
+        input_field_matches,
         len(fields),
         -len(quote),
     )
@@ -689,9 +703,11 @@ def choose_quote_for_pair(
 ) -> str:
     """Select the governing official quote(s) for a pair of households.
 
-    When both households evaluate under the same clause, returns that single quote.
-    When the pair legitimately straddles two distinct governing clauses (e.g., an
-    ``spm_unit_size`` flip between size 2 and size 3), returns both in order.
+    When both households evaluate under the same clause, returns that single
+    verbatim quote. When the pair legitimately straddles two distinct governing
+    clauses (e.g., an ``spm_unit_size`` flip between size 2 and size 3), joins
+    both in order with ``QUOTE_PAIR_SEPARATOR`` (falling back to an unused
+    delimiter if a source quote itself contains ``QUOTE_PAIR_SEPARATOR``).
     """
 
     if not clauses:
@@ -702,7 +718,11 @@ def choose_quote_for_pair(
         return left_quote
     if not left_quote:
         return right_quote
-    return f"{left_quote} | {right_quote}"
+    separator = next(
+        (sep for sep in QUOTE_PAIR_FALLBACK_SEPARATORS if sep not in left_quote and sep not in right_quote),
+        QUOTE_PAIR_SEPARATOR,
+    )
+    return f"{left_quote}{separator}{right_quote}"
 
 
 def select_labeled_households(

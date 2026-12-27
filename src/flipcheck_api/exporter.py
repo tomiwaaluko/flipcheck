@@ -25,7 +25,12 @@ README_TEXT = """Flipcheck evidence package
 
 Contents:
 - bundle.json: the approved rule, approval target, findings, provenance labels, and
-  self-checking approval hash.
+  self-checking approval hash. In each finding, `clause_quote` holds the governing
+  verbatim quote from `target.clauses` (punctuation inside a single quote, including
+  " | ", is preserved intact). When the left and right households in a pair are
+  governed by two different clauses, `clause_quote` joins the left and right quotes
+  in order with " ‖ " (U+2016 DOUBLE VERTICAL LINE; or " /// " if either source quote
+  itself contains " ‖ ").
 - households.json: every deterministic boundary household generated for this run,
   with the approved rule's expected answer and each saved engine answer used in the
   comparison. The version summaries in this file are counts of households, not

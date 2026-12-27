@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ExecutionFindingsPanel } from "@/components/ExecutionFindingsPanel";
+import { ExecutionFindingsPanel, QUOTE_PAIR_SEPARATOR } from "@/components/ExecutionFindingsPanel";
 import type { HouseholdSummaryResponse } from "@/lib/types";
 import { FINDINGS, INPUT_FIELDS, OUTPUT_VARIABLE, RUN_ID, makeJob, makeRun, makeStep } from "./fixtures";
 
@@ -188,11 +188,65 @@ describe("findings table wrapping and multi-clause quotes", () => {
         {
           ...FINDINGS[0],
           changed_field: "spm_unit_size",
-          clause_quote: "2 $61,217.00 $52,034.45 | 3 $75,621.00 $64,277.85",
+          clause_quote: `2 $61,217.00 $52,034.45${QUOTE_PAIR_SEPARATOR}3 $75,621.00 $64,277.85`,
         },
       ],
     });
     expect(screen.getByText("“2 $61,217.00 $52,034.45”")).toBeInTheDocument();
     expect(screen.getByText("“3 $75,621.00 $64,277.85”")).toBeInTheDocument();
+  });
+
+  it("never splits a single verbatim quote containing ' | ' or the pair separator", () => {
+    const quoteWithPipe = "Income | Assets limit is $52,034.45";
+    const quoteWithSep = `Section A${QUOTE_PAIR_SEPARATOR}Section B threshold`;
+    const otherQuote = "Alternative deduction applies";
+
+    renderPanel({
+      clauses: [
+        { id: "C1", type: "threshold", quote: quoteWithPipe, fields: ["ms_ccpp_countable_income"] },
+        { id: "C2", type: "condition", quote: quoteWithSep, fields: ["spm_unit_size"] },
+        { id: "C3", type: "exclusion", quote: otherQuote, fields: ["spm_unit_size"] },
+      ],
+      findings: [
+        {
+          ...FINDINGS[0],
+          id: "f-pipe",
+          pair_id: "pair-0000",
+          clause_quote: quoteWithPipe,
+        },
+        {
+          ...FINDINGS[0],
+          id: "f-sep",
+          pair_id: "pair-0001",
+          clause_quote: quoteWithSep,
+        },
+        {
+          ...FINDINGS[0],
+          id: "f-fallback",
+          pair_id: "pair-0002",
+          clause_quote: `${quoteWithSep} /// ${otherQuote}`,
+        },
+      ],
+    });
+
+    expect(screen.getByText(`“${quoteWithPipe}”`)).toBeInTheDocument();
+    expect(screen.getAllByText(`“${quoteWithSep}”`)).toHaveLength(2);
+    expect(screen.getByText(`“${otherQuote}”`)).toBeInTheDocument();
+    expect(screen.queryByText("“Income”")).not.toBeInTheDocument();
+    expect(screen.queryByText("“Section A”")).not.toBeInTheDocument();
+  });
+
+  it("never splits a single quote containing ' | ' even without clauses prop", () => {
+    const quoteWithPipe = "Category A | Category B threshold";
+    renderPanel({
+      findings: [
+        {
+          ...FINDINGS[0],
+          clause_quote: quoteWithPipe,
+        },
+      ],
+    });
+    expect(screen.getByText(`“${quoteWithPipe}”`)).toBeInTheDocument();
+    expect(screen.queryByText("“Category A”")).not.toBeInTheDocument();
   });
 });
