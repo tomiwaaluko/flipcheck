@@ -425,25 +425,284 @@ def _marker(value: Any) -> str:
     return canonical_json(value)
 
 
-def choose_quote(inputs: Mapping[str, Any], clauses: Sequence[ClauseSpec | Mapping[str, Any]] | None) -> str:
+_CITATION_RE = re.compile(
+    r"\b\d+\s+(?:CFR|C\.F\.R\.|U\.?S\.?C\.?|FR|F\.R\.)\s+[\d.\-a-zA-Z()]+"
+    r"|\b(?:P\.?\s*L\.?|Pub\.?\s*L\.?|N\.?J\.?S\.?(?:A\.?)?)\s*[\dA-Za-z:.\-]+(?:\s*,\s*c\.\s*\d+)?"
+    r"|§+\s*[\d.\-a-zA-Z()]+"
+    r"|\b(?:19|20)\d{2}-\d{2}-\d{2}\b",
+    re.IGNORECASE,
+)
+_STRUCTURAL_REF_RE = re.compile(
+    r"\b(?:chapters?|ch\.?|sections?|secs?\.?|rules?|articles?|art\.?|parts?|subparts?|"
+    r"titles?|subtitles?|subchapters?|paragraphs?|paras?\.?|subparagraphs?|clauses?|subclauses?|"
+    r"subsections?|subsecs?\.?|items?|divisions?|div\.?|lines?|pages?|pp?\.?|forms?|schedules?|sched\.?|"
+    r"appendix(?:es)?|app\.?|tables?|exhibits?|figures?|figs?\.?|notes?|footnotes?|steps?)\s+"
+    r"\(?\d+(?:\.\d+)*(?:[a-zA-Z]|\([a-zA-Z0-9]+\))*\)?"
+    r"(?:\s*(?:,\s*(?:and|or)?\s*|and|or|to|through|-|–)\s*\(?\d+(?:\.\d+)*(?:[a-zA-Z]|\([a-zA-Z0-9]+\))*\)?)*",
+    re.IGNORECASE,
+)
+_OUTLINE_ITEM_RE = re.compile(r"(?:^|[\n:])\s*\d+\.(?!\d)|\((?!\$)\d+\)")
+_NUMERIC_LITERAL_RE = re.compile(r"\$?\d[\d,]*(?:\.\d+)?")
+
+
+def _extract_quote_numbers(quote: str) -> list[float]:
+    """Extract numeric values from a regulatory quote while ignoring citation/section numbers."""
+
+    cleaned = _CITATION_RE.sub(" ", quote)
+    cleaned = _STRUCTURAL_REF_RE.sub(" ", cleaned)
+    cleaned = _OUTLINE_ITEM_RE.sub(" ", cleaned)
+    numbers: list[float] = []
+    for match in _NUMERIC_LITERAL_RE.findall(cleaned):
+        raw = match.replace("$", "").replace(",", "")
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            numbers.append(value)
+    return numbers
+
+
+def _trace_rule_execution(
+    node: Any, inputs: Mapping[str, Any]
+) -> tuple[Any, set[str], set[float], set[str]]:
+    """Evaluate ``node`` on ``inputs`` and collect fields/literals on the active path."""
+
+    if not isinstance(node, list):
+        if type(node) in {int, float} and math.isfinite(float(node)):
+            return node, set(), {float(node)}, set()
+        if isinstance(node, str):
+            return node, set(), set(), {node.lower()}
+        return node, set(), set(), set()
+
+    if not node:
+        return None, set(), set(), set()
+
+    op, *args = node
+    if op == "var" and len(args) == 1 and isinstance(args[0], str):
+        return inputs.get(args[0]), {args[0]}, set(), set()
+
+    if op == "if" and len(args) == 3:
+        dec, cf, cn, cs = _trace_rule_execution(args[0], inputs)
+        if dec is True:
+            val, bf, bn, bs = _trace_rule_execution(args[1], inputs)
+            return val, cf | bf, cn | bn, cs | bs
+        if dec is False:
+            val, bf, bn, bs = _trace_rule_execution(args[2], inputs)
+            return val, cf | bf, cn | bn, cs | bs
+        return None, cf, cn, cs
+
+    if op == "coalesce":
+        for arg in args:
+            val, af, an, a_s = _trace_rule_execution(arg, inputs)
+            if val is not None:
+                return val, af, an, a_s
+        return None, set(), set(), set()
+
+    if op in {"and", "or"}:
+        traced = [_trace_rule_execution(arg, inputs) for arg in args]
+        vals = [item[0] for item in traced]
+        if op == "and":
+            if False in vals:
+                relevant = [item for item in traced if item[0] is False]
+                res: Any = False
+            elif None in vals:
+                relevant = [item for item in traced if item[0] is None]
+                res = None
+            else:
+                relevant = traced
+                res = True
+        else:
+            if True in vals:
+                relevant = [item for item in traced if item[0] is True]
+                res = True
+            elif None in vals:
+                relevant = [item for item in traced if item[0] is None]
+                res = None
+            else:
+                relevant = traced
+                res = False
+        fields: set[str] = set()
+        nums: set[float] = set()
+        strs: set[str] = set()
+        for _, af, an, a_s in relevant:
+            fields |= af
+            nums |= an
+            strs |= a_s
+        return res, fields, nums, strs
+
+    if op == "not" and len(args) == 1:
+        val, af, an, a_s = _trace_rule_execution(args[0], inputs)
+        return (None if val is None else not val), af, an, a_s
+
+    if op in {"eq", "ne", "lt", "le", "gt", "ge"} and len(args) == 2:
+        lval, lf, ln, ls = _trace_rule_execution(args[0], inputs)
+        rval, rf, rn, rs = _trace_rule_execution(args[1], inputs)
+        fields = lf | rf
+        if lval is None or rval is None:
+            return None, fields, set(), set()
+        try:
+            cmp_res = {
+                "eq": lval == rval,
+                "ne": lval != rval,
+                "lt": lval < rval,
+                "le": lval <= rval,
+                "gt": lval > rval,
+                "ge": lval >= rval,
+            }[op]
+        except (TypeError, ValueError, OverflowError):
+            return None, fields, set(), set()
+        # Only retain equality literals when the equality actually matched, so
+        # non-matching branches (e.g., eq(size, 2) when size==3) don't pollute traces.
+        if op == "eq" and not cmp_res:
+            return bool(cmp_res), fields, set(), set()
+        return bool(cmp_res), fields, ln | rn, ls | rs
+
+    traced = [_trace_rule_execution(arg, inputs) for arg in args]
+    vals = [item[0] for item in traced]
+    fields = set().union(*(item[1] for item in traced))
+    nums = set().union(*(item[2] for item in traced))
+    strs = set().union(*(item[3] for item in traced))
+    if any(v is None for v in vals):
+        return None, fields, nums, strs
+    try:
+        if op == "add":
+            res = vals[0]
+            for v in vals[1:]:
+                res += v
+        elif op == "sub":
+            res = vals[0]
+            for v in vals[1:]:
+                res -= v
+        elif op == "mul":
+            res = vals[0]
+            for v in vals[1:]:
+                res *= v
+        elif op == "div":
+            res = vals[0]
+            for v in vals[1:]:
+                if v == 0:
+                    return None, fields, nums, strs
+                res /= v
+        elif op == "min":
+            res = min(vals)
+        elif op == "max":
+            res = max(vals)
+        elif op == "abs" and len(vals) == 1:
+            res = abs(vals[0])
+        elif op == "round" and len(vals) == 1:
+            res = math.floor(vals[0] + 0.5) if vals[0] >= 0 else math.ceil(vals[0] - 0.5)
+        elif op == "floor" and len(vals) == 1:
+            res = math.floor(vals[0])
+        elif op == "ceil" and len(vals) == 1:
+            res = math.ceil(vals[0])
+        else:
+            return None, fields, nums, strs
+        if type(res) in {int, float} and math.isfinite(float(res)):
+            return res, fields, nums, strs
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        pass
+    return None, fields, nums, strs
+
+
+def _score_clause_for_inputs(
+    clause: ClauseSpec | Mapping[str, Any],
+    inputs: Mapping[str, Any],
+    *,
+    active_fields: set[str],
+    active_numbers: set[float],
+    active_strings: set[str],
+    changed_field: str | None = None,
+) -> tuple[int, int, int, int, int, int, int, int]:
+    if isinstance(clause, ClauseSpec):
+        fields = set(clause.fields)
+        quote = clause.quote
+    else:
+        fields = set(clause.get("fields") or [])
+        quote = str(clause.get("quote", ""))
+
+    input_names = set(inputs)
+    quote_nums = _extract_quote_numbers(quote)
+    quote_lower = quote.lower()
+
+    changed_match = 1 if (changed_field and changed_field in fields) else 0
+    num_matches = sum(
+        1 for num in active_numbers if any(abs(qn - num) < 1e-4 for qn in quote_nums)
+    )
+    str_matches = sum(1 for s in active_strings if len(s) >= 3 and s in quote_lower)
+    active_field_matches = len(fields & active_fields)
+    input_field_matches = len(fields & input_names)
+    unrelated_fields = len(fields - active_fields - ({changed_field} if changed_field else set()))
+    return (
+        changed_match,
+        num_matches,
+        str_matches,
+        active_field_matches,
+        input_field_matches,
+        -unrelated_fields,
+        len(fields),
+        -len(quote),
+    )
+
+
+def choose_quote(
+    inputs: Mapping[str, Any],
+    clauses: Sequence[ClauseSpec | Mapping[str, Any]] | None,
+    *,
+    rule: Any = None,
+    changed_field: str | None = None,
+) -> str:
     if not clauses:
         return ""
-    input_names = set(inputs)
+    effective_changed = None if changed_field in {None, "(single)", "(constant)"} else changed_field
+    if rule is not None:
+        _, active_fields, active_numbers, active_strings = _trace_rule_execution(rule, inputs)
+    else:
+        active_fields, active_numbers, active_strings = set(), set(), set()
+
     best = ""
-    best_score = -1
+    best_score: tuple[int, ...] | None = None
     for clause in clauses:
-        if isinstance(clause, ClauseSpec):
-            fields = set(clause.fields)
-            quote = clause.quote
-        else:
-            fields = set(clause.get("fields") or [])
-            quote = str(clause.get("quote", ""))
-        score = len(fields & input_names) * 3 + len(fields)
-        if score > best_score or (score == best_score and len(quote) < len(best)):
+        quote = clause.quote if isinstance(clause, ClauseSpec) else str(clause.get("quote", ""))
+        score = _score_clause_for_inputs(
+            clause,
+            inputs,
+            active_fields=active_fields,
+            active_numbers=active_numbers,
+            active_strings=active_strings,
+            changed_field=effective_changed,
+        )
+        if best_score is None or score > best_score:
             best = quote
             best_score = score
     first = clauses[0]
     return best or (first.quote if isinstance(first, ClauseSpec) else str(first.get("quote", "")))
+
+
+def choose_quote_for_pair(
+    left_inputs: Mapping[str, Any],
+    right_inputs: Mapping[str, Any],
+    clauses: Sequence[ClauseSpec | Mapping[str, Any]] | None,
+    *,
+    rule: Any = None,
+    changed_field: str | None = None,
+) -> str:
+    """Select the governing official quote(s) for a pair of households.
+
+    When both households evaluate under the same clause, returns that single quote.
+    When the pair legitimately straddles two distinct governing clauses (e.g., an
+    ``spm_unit_size`` flip between size 2 and size 3), returns both in order.
+    """
+
+    if not clauses:
+        return ""
+    left_quote = choose_quote(left_inputs, clauses, rule=rule, changed_field=changed_field)
+    right_quote = choose_quote(right_inputs, clauses, rule=rule, changed_field=changed_field)
+    if left_quote == right_quote or not right_quote:
+        return left_quote
+    if not left_quote:
+        return right_quote
+    return f"{left_quote} | {right_quote}"
 
 
 def select_labeled_households(

@@ -408,3 +408,224 @@ def test_approval_hash_sensitivity_to_target_and_period_edits():
     assert compute_approval_hash(diff_period) != h_base
     assert compute_approval_hash(diff_state) != h_base
     assert compute_approval_hash(diff_rule) != h_base
+
+
+def test_findings_cite_governing_clause_for_each_pair_across_r12_r05_and_ca():
+    """Defect 1 regression: every finding must cite the clause(s) governing that pair's households and cutoff."""
+
+    r12_full_clauses = [
+        {
+            "id": "C1",
+            "type": "exception",
+            "quote": "Rule 5.1 Eligibility Requirements To be eligible to participate in CCPP, a child typically must meet the following requirements to receive CCDF subsidy unless the child is a member of a household that falls within one of the priority populations as described in Chapter 3: 1.",
+            "fields": [],
+        },
+        {
+            "id": "C2",
+            "type": "threshold",
+            "quote": "Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size",
+            "fields": ["ms_ccpp_countable_income", "spm_unit_size"],
+        },
+        {
+            "id": "C3",
+            "type": "threshold",
+            "quote": "Family Size           SMI            (85% of SMI)",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C4",
+            "type": "threshold",
+            "quote": "2           $61,217.00         $52,034.45",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C5",
+            "type": "threshold",
+            "quote": "3           $75,621.00         $64,277.85",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C6",
+            "type": "threshold",
+            "quote": "4           $90,025.00         $76,521.25",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C7",
+            "type": "threshold",
+            "quote": "5          $104,429.00         $88,764.65",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C8",
+            "type": "threshold",
+            "quote": "6          $118,833.00        $101,008.05",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C9",
+            "type": "threshold",
+            "quote": "7          $121,533.75        $103,303.69",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C10",
+            "type": "threshold",
+            "quote": "8          $124,234.50        $105,599.33",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C11",
+            "type": "threshold",
+            "quote": "9          $126,935.25        $107,894.96",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+        {
+            "id": "C12",
+            "type": "threshold",
+            "quote": "10          $129,636.00        $110,190.60",
+            "fields": ["spm_unit_size", "ms_ccpp_countable_income"],
+        },
+    ]
+    r12_target = case_to_approval_target(
+        "R12",
+        clauses=r12_full_clauses,
+        rule=R12_RULE,
+        context_defaults={"state_code": "MS"},
+    )
+    r12_households = generate_households(r12_target, is_preset=True)
+    eval_r12, _ = __import__("flipcheck_core.expr", fromlist=["compile_expression"]).compile_expression(
+        r12_target.rule, r12_target.input_fields, r12_target.output_variable.type
+    )
+    r12_live = {hh.id: eval_r12(dict(hh.inputs)) for hh in r12_households}
+    r12_findings = build_findings(r12_target, r12_households, r12_live)
+
+    quote_by_size = {idx + 2: c["quote"] for idx, c in enumerate(r12_full_clauses[3:])}
+    income_pairs = [f for f in r12_findings if f.changed_field == "ms_ccpp_countable_income"]
+    assert income_pairs
+    for f in income_pairs:
+        size = f.left_inputs["spm_unit_size"]
+        assert f.right_inputs["spm_unit_size"] == size
+        assert f.clause_quote == quote_by_size[size], (
+            f"{f.pair_id} (size {size}) cited {f.clause_quote!r} instead of {quote_by_size[size]!r}"
+        )
+
+    size_pairs = [f for f in r12_findings if f.changed_field == "spm_unit_size"]
+    assert size_pairs
+    for f in size_pairs:
+        left_q = quote_by_size[f.left_inputs["spm_unit_size"]]
+        right_q = quote_by_size[f.right_inputs["spm_unit_size"]]
+        assert left_q in f.clause_quote and right_q in f.clause_quote
+
+    # CA_MEDICAID_1619B: 1619(b) transition pairs must cite the 1619(b) clause, not the general SSI clause
+    from contracts.schemas import ApprovalTarget, InputFieldSpec, OutputVariableSpec
+
+    ca_target = ApprovalTarget(
+        compilation_id="00000000-0000-0000-0000-000000000001",
+        rule_text="42 CFR 435.120",
+        sources=[
+            {
+                "citation": "42 CFR 435.120",
+                "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title42-vol4/xhtml/CFR-2025-title42-vol4-sec435-120.html",
+                "accessed": "2026-12-23",
+                "text": "the agency must provide Medicaid ... Receiving benefits under section 1619(a) of the Act or in section 1619(b) status",
+            }
+        ],
+        output_variable=OutputVariableSpec(
+            name="is_ssi_recipient_for_medicaid",
+            entity="person",
+            type="bool",
+            definition="Scoped Medicaid SSI-recipient category indicator",
+        ),
+        input_fields=[
+            InputFieldSpec(name="state_code", entity="household", type="enum", unit="none", definition="values: CA"),
+            InputFieldSpec(name="ssi", entity="person", type="float", unit="USD/month", definition="SSI cash benefit"),
+            InputFieldSpec(name="receives_ssi", entity="person", type="bool", unit="none", definition="Receives SSI"),
+            InputFieldSpec(
+                name="medicaid_ltss_has_section_1619b_ssi_status",
+                entity="person",
+                type="bool",
+                unit="none",
+                definition="Section 1619(b) SSI status",
+            ),
+        ],
+        jurisdiction="CA",
+        period="2025-06",
+        clauses=[
+            {
+                "id": "C1",
+                "type": "condition",
+                "quote": "the agency must provide Medicaid to aged, blind, and disabled individuals or couples who are receiving or are deemed to be receiving SSI",
+                "fields": ["ssi", "receives_ssi"],
+            },
+            {
+                "id": "C2",
+                "type": "condition",
+                "quote": "Receiving benefits under section 1619(a) of the Act or in section 1619(b) status",
+                "fields": ["medicaid_ltss_has_section_1619b_ssi_status"],
+            },
+        ],
+        rule=[
+            "or",
+            ["gt", ["var", "ssi"], 0],
+            ["var", "receives_ssi"],
+            ["var", "medicaid_ltss_has_section_1619b_ssi_status"],
+        ],
+        open_questions=[],
+        context_defaults={"state_code": "CA"},
+    )
+    ca_households = generate_households(ca_target, is_preset=True)
+    ca_live = {
+        hh.id: (hh.inputs["ssi"] > 0 or bool(hh.inputs["receives_ssi"]))
+        for hh in ca_households
+    }
+    ca_findings = build_findings(ca_target, ca_households, ca_live)
+    b1619_pairs = [f for f in ca_findings if f.changed_field == "medicaid_ltss_has_section_1619b_ssi_status"]
+    assert b1619_pairs
+    assert all("1619(b)" in f.clause_quote for f in b1619_pairs)
+
+    ssi_pairs = [f for f in ca_findings if f.changed_field in {"ssi", "receives_ssi"}]
+    assert ssi_pairs
+    assert all("deemed to be receiving SSI" in f.clause_quote for f in ssi_pairs)
+
+    # R05: deduction-exclusion pairs must cite a clause covering nj_taking_property_tax_deduction
+    r05_clauses = [
+        {
+            "id": "C2",
+            "type": "condition",
+            "quote": "may elect to take a credit instead of the deduction provided pursuant to section 3, 4, or 5 in the amount of $50",
+            "fields": ["nj_property_tax_credit_eligible", "nj_taking_property_tax_deduction"],
+        },
+        {
+            "id": "C4",
+            "type": "cross_reference",
+            "quote": "If you met the eligibility requirements on page 25 and you receive a greater benefit from the Property Tax Credit, enter $50 ($25 if married, filing separately).",
+            "fields": ["nj_property_tax_credit_eligible", "filing_status"],
+        },
+        {
+            "id": "C5",
+            "type": "exclusion",
+            "quote": "Do not claim a credit if you claimed the Property Tax Deduction on line 41 or your income is under the filing threshold.",
+            "fields": ["nj_taking_property_tax_deduction"],
+        },
+    ]
+    r05_target = case_to_approval_target(
+        "R05",
+        clauses=r05_clauses,
+        rule=[
+            "if",
+            ["or", ["not", ["var", "nj_property_tax_credit_eligible"]], ["var", "nj_taking_property_tax_deduction"]],
+            0.0,
+            ["if", ["eq", ["var", "filing_status"], "SEPARATE"], 25.0, 50.0],
+        ],
+        context_defaults={"state_code": "NJ"},
+    )
+    r05_households = generate_households(r05_target, is_preset=True)
+    eval_r05, _ = __import__("flipcheck_core.expr", fromlist=["compile_expression"]).compile_expression(
+        r05_target.rule, r05_target.input_fields, r05_target.output_variable.type
+    )
+    r05_live = {hh.id: eval_r05(dict(hh.inputs)) for hh in r05_households}
+    r05_findings = build_findings(r05_target, r05_households, r05_live)
+    deduction_pairs = [f for f in r05_findings if f.changed_field == "nj_taking_property_tax_deduction"]
+    assert deduction_pairs
+    assert all("Property Tax Deduction" in f.clause_quote or "deduction" in f.clause_quote.lower() for f in deduction_pairs)

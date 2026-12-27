@@ -20,7 +20,7 @@ from contracts.schemas import (
     normalize_json,
 )
 
-from .boundary import choose_quote, outcomes_scorably_different
+from .boundary import choose_quote_for_pair, outcomes_scorably_different
 from .expr import compile_expression
 from .schema import household_fingerprint, normalize_type
 
@@ -221,10 +221,13 @@ def build_findings(
             review_label = ReviewLabel.MATCH
 
         pair_id = f"pair-{idx:04d}"
-        quote_inputs = {**left_hh.inputs, **right_hh.inputs}
-        if field_name not in {"(single)", "(constant)"}:
-            quote_inputs = {field_name: right_hh.inputs.get(field_name), **quote_inputs}
-        quote = choose_quote(quote_inputs, parsed.clauses)
+        quote = choose_quote_for_pair(
+            left_hh.inputs,
+            right_hh.inputs,
+            parsed.clauses,
+            rule=parsed.rule,
+            changed_field=field_name,
+        )
 
         findings.append(
             FindingRow(

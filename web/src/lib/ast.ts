@@ -215,16 +215,29 @@ export function extractThresholdsFromAst(
   return found;
 }
 
+const QUOTE_CITATION_RE =
+  /\b\d+\s+(?:CFR|C\.F\.R\.|U\.?S\.?C\.?|FR|F\.R\.)\s+[\d.\-a-zA-Z()]+|\b(?:P\.?\s*L\.?|Pub\.?\s*L\.?|N\.?J\.?S\.?(?:A\.?)?)\s*[\dA-Za-z:.\-]+(?:\s*,\s*c\.\s*\d+)?|§+\s*[\d.\-a-zA-Z()]+|\b(?:19|20)\d{2}-\d{2}-\d{2}\b/gi;
+
+const QUOTE_STRUCTURAL_REF_RE =
+  /\b(?:chapters?|ch\.?|sections?|secs?\.?|rules?|articles?|art\.?|parts?|subparts?|titles?|subtitles?|subchapters?|paragraphs?|paras?\.?|subparagraphs?|clauses?|subclauses?|subsections?|subsecs?\.?|items?|divisions?|div\.?|lines?|pages?|pp?\.?|forms?|schedules?|sched\.?|appendix(?:es)?|app\.?|tables?|exhibits?|figures?|figs?\.?|notes?|footnotes?|steps?)\s+\(?\d+(?:\.\d+)*(?:[a-zA-Z]|\([a-zA-Z0-9]+\))*\)?(?:\s*(?:,\s*(?:and|or)?\s*|and|or|to|through|-|–)\s*\(?\d+(?:\.\d+)*(?:[a-zA-Z]|\([a-zA-Z0-9]+\))*\)?)*/gi;
+
+const QUOTE_OUTLINE_ITEM_RE = /(?:^|[\n:])\s*\d+\.(?!\d)|\((?!\$)\d+\)/g;
+
 /**
- * Parse numeric literals that appear inside a clause's source quote (e.g., "$52,034.45" -> [52034.45]).
+ * Parse numeric literals that appear inside a clause's source quote (e.g., "$52,034.45" -> [52034.45]),
+ * excluding structural references such as "Chapter 3", "Rule 5.1", "Section 1619(b)", or "42 CFR 435.120".
  */
 export function extractNumbersFromQuote(quote: string): number[] {
-  const matches = quote.match(/\$?\d[\d,]*(?:\.\d+)?/g);
+  const cleaned = quote
+    .replace(QUOTE_CITATION_RE, " ")
+    .replace(QUOTE_STRUCTURAL_REF_RE, " ")
+    .replace(QUOTE_OUTLINE_ITEM_RE, " ");
+  const matches = cleaned.match(/\$?\d[\d,]*(?:\.\d+)?/g);
   if (!matches) return [];
   const nums: number[] = [];
   for (const m of matches) {
-    const cleaned = m.replace(/[$,]/g, "");
-    const parsed = Number(cleaned);
+    const cleanedNum = m.replace(/[$,]/g, "");
+    const parsed = Number(cleanedNum);
     if (Number.isFinite(parsed)) nums.push(parsed);
   }
   return nums;
@@ -263,7 +276,7 @@ export function summarizeClauseCompilation(
 
   for (const t of thresholds) {
     const matchesField = clauseFields.has(t.field);
-    if (!matchesField && quoteNums.length === 0) continue;
+    if (!matchesField) continue;
 
     // Look for exact matching numeric values when quote cites specific numbers
     const matchingComputed = t.computedValues.filter((cv) =>

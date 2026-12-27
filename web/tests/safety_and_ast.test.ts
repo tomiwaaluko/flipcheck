@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractNumbersFromQuote,
   findNullBranches,
   resolveNullBranchesInAst,
   summarizeClauseCompilation,
@@ -101,5 +102,42 @@ describe("AST threshold extraction and null branch resolution", () => {
     expect(resolved[3]).toBe(false);
     // coalesce sentinel inside condition remains untouched
     expect(findNullBranches(resolved)).toHaveLength(0);
+  });
+
+  it("does not attribute section, chapter, rule, or citation numbers as compiled rule conditions (Defect 2)", () => {
+    const c1: ClauseSpec = {
+      id: "C1",
+      type: "exception",
+      quote:
+        "Rule 5.1 Eligibility Requirements To be eligible to participate in CCPP, a child typically must meet the following requirements to receive CCDF subsidy unless the child is a member of a household that falls within one of the priority populations as described in Chapter 3: 1.",
+      fields: [],
+    };
+    const c2: ClauseSpec = {
+      id: "C2",
+      type: "threshold",
+      quote:
+        "Reside with a family whose income does not exceed 85% of the State Median Income (SMI) for a family of the same size",
+      fields: ["ms_ccpp_countable_income", "spm_unit_size"],
+    };
+    const c5: ClauseSpec = {
+      id: "C5",
+      type: "threshold",
+      quote: "3           $75,621.00         $64,277.85",
+      fields: ["spm_unit_size", "ms_ccpp_countable_income"],
+    };
+
+    expect(extractNumbersFromQuote(c1.quote)).toEqual([]);
+    expect(extractNumbersFromQuote("Section 3, 4, or 5 in the amount of $50")).toEqual([50]);
+    expect(extractNumbersFromQuote("42 CFR 435.120 section 1619(b) page 25 line 41 enter $25")).toEqual([25]);
+
+    const c1Lines = summarizeClauseCompilation(c1, r12Rule, inputFields);
+    expect(c1Lines).toEqual([]);
+
+    const c2Lines = summarizeClauseCompilation(c2, r12Rule, inputFields);
+    expect(c2Lines.some((l) => l.includes("undecided"))).toBe(true);
+
+    const c5Lines = summarizeClauseCompilation(c5, r12Rule, inputFields);
+    expect(c5Lines.some((l) => l.includes("$64,277.85 / 12 = $5,356.49/mo"))).toBe(true);
+    expect(c5Lines.some((l) => l.includes("SPM unit size == 3"))).toBe(true);
   });
 });

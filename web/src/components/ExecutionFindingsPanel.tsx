@@ -619,7 +619,7 @@ export function ExecutionFindingsPanel({
                             {leftChanged} <span className="text-slate-400">vs</span> {rightChanged}
                           </div>
                           {otherInputs ? (
-                            <div className="mt-1 font-mono text-[11px] text-slate-600 break-all">{otherInputs}</div>
+                            <div className="mt-1 font-mono text-[11px] text-slate-600 [overflow-wrap:anywhere]">{otherInputs}</div>
                           ) : null}
                         </td>
                         <td className="block px-3 py-1.5 font-mono text-slate-900 md:table-cell md:py-3">
@@ -638,7 +638,19 @@ export function ExecutionFindingsPanel({
                         ) : null}
                         <td className="block px-3 py-1.5 text-slate-700 [overflow-wrap:anywhere] md:table-cell md:max-w-xs md:py-3">
                           <MobileCellLabel>Official quote</MobileCellLabel>
-                          {row.clause_quote ? `“${row.clause_quote}”` : "—"}
+                          {row.clause_quote ? (
+                            row.clause_quote.includes(" | ") ? (
+                              <div className="space-y-1">
+                                {row.clause_quote.split(" | ").map((part, idx) => (
+                                  <div key={idx}>“{part}”</div>
+                                ))}
+                              </div>
+                            ) : (
+                              `“${row.clause_quote}”`
+                            )
+                          ) : (
+                            "—"
+                          )}
                         </td>
                       </tr>
                     );

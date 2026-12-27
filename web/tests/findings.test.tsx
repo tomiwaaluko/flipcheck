@@ -154,3 +154,45 @@ describe("evidence downloads (D3)", () => {
     expect(screen.getByRole("button", { name: "Download evidence package (.zip)" })).toBeDisabled();
   });
 });
+
+describe("findings table wrapping and multi-clause quotes", () => {
+  it("wraps household secondary facts at word boundaries instead of break-all (Defect 3)", () => {
+    renderPanel({
+      findings: [
+        {
+          ...FINDINGS[0],
+          changed_field: "receives_ssi",
+          left_inputs: {
+            ssi: 0,
+            state_code: "CA",
+            receives_ssi: false,
+            medicaid_ltss_has_section_1619b_ssi_status: true,
+          },
+          right_inputs: {
+            ssi: 0,
+            state_code: "CA",
+            receives_ssi: true,
+            medicaid_ltss_has_section_1619b_ssi_status: true,
+          },
+        },
+      ],
+    });
+    const secondary = screen.getByText(/MEDICAID ltss has section 1619b SSI status: true/i);
+    expect(secondary).not.toHaveClass("break-all");
+    expect(secondary.className).toContain("[overflow-wrap:anywhere]");
+  });
+
+  it("renders straddling multi-clause quotes cleanly", () => {
+    renderPanel({
+      findings: [
+        {
+          ...FINDINGS[0],
+          changed_field: "spm_unit_size",
+          clause_quote: "2 $61,217.00 $52,034.45 | 3 $75,621.00 $64,277.85",
+        },
+      ],
+    });
+    expect(screen.getByText("“2 $61,217.00 $52,034.45”")).toBeInTheDocument();
+    expect(screen.getByText("“3 $75,621.00 $64,277.85”")).toBeInTheDocument();
+  });
+});
