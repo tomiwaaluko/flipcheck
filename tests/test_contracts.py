@@ -1267,7 +1267,7 @@ async def test_recorded_spend_cannot_be_erased():
     async with database() as pool:
         run_id = await add_run(pool)
         reservation = (await reserve(pool, run_id))["reservation_id"]
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
+        with pytest.raises((asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError)):
             await pool.execute("DELETE FROM runs")
         await refused(pool, "DELETE FROM spend_ledger")
         await refused(pool, "UPDATE spend_ledger SET estimated_usd = 0.01")

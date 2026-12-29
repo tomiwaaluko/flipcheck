@@ -65,7 +65,7 @@ from contracts.schemas import (
     normalize_json,
     sha256_canonical,
 )
-from flipcheck_core.boundary import SUPPORTED_EVALUATION_STATES, find_undecided_null_branches
+from flipcheck_core.boundary import SUPPORTED_EVALUATION_STATES, find_undecided_null_branches, has_state_alias
 from flipcheck_core.scorer import canonical_output_value, values_match
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
@@ -93,18 +93,21 @@ _CACHED_PRESET_MISS_MESSAGE = "No exact recorded example is available for this r
 
 
 def _validate_evaluation_scope(
-    input_fields: list[InputFieldSpec], output_name: str, state_code: str
+    input_fields: list[InputFieldSpec], output_name: str, state_code: str, *, allow_federal_jurisdiction: bool = False
 ) -> None:
     seen_fields: set[str] = set()
     for field in input_fields:
         if field.name in seen_fields:
-            raise ApiError(422, "VALIDATION_ERROR", f"duplicate input field {field.name}", {"reason": "DUPLICATE_FIELD"})
+            raise ApiError(422, "VALIDATION_ERROR", "Declare each input field only once.", {"reason": "DUPLICATE_FIELD"})
         seen_fields.add(field.name)
     if output_name in seen_fields:
         raise ApiError(422, "VALIDATION_ERROR", "The output variable cannot also be an input.", {"reason": "OUTPUT_IS_INPUT"})
+    if has_state_alias(seen_fields):
+        raise ApiError(422, "VALIDATION_ERROR", "Use state_code as the only state input.", {"reason": "STATE_INVALID"})
     if "state_code" not in seen_fields:
         raise ApiError(422, "VALIDATION_ERROR", "Declare state_code as an input.", {"reason": "STATE_REQUIRED"})
-    if state_code not in SUPPORTED_EVALUATION_STATES:
+    is_federal_jurisdiction = allow_federal_jurisdiction and state_code == "US"
+    if state_code not in SUPPORTED_EVALUATION_STATES and not is_federal_jurisdiction:
         raise ApiError(422, "VALIDATION_ERROR", "Choose a supported evaluation state_code.", {"reason": "STATE_INVALID"})
     state_field = next(field for field in input_fields if field.name == "state_code")
     if (state_field.entity, state_field.type, state_field.unit) != ("household", "enum", "none"):
@@ -515,8 +518,10 @@ class WorkflowService:
 
     async def _validate_run_target(self, request: RunCreateRequest, *, is_cached_preset: bool = False) -> None:
         validate_citation_urls(request.sources, strict_https=self.strict_https_citations)
-        # The create contract has no context defaults; jurisdiction is the draft's initial state.
-        _validate_evaluation_scope(request.input_fields, request.output_variable.name, request.jurisdiction)
+        # Federal drafts defer choosing an evaluation state until approval.
+        _validate_evaluation_scope(
+            request.input_fields, request.output_variable.name, request.jurisdiction, allow_federal_jurisdiction=True
+        )
         if is_cached_preset:
             return
 
@@ -1125,12 +1130,9 @@ class WorkflowService:
             )
         return row_to_compilation_response(comp_row)
 
-    def _assert_rule_compiles_for_approval(self, comp_row: dict[str, Any], run_row: dict[str, Any]) -> None:
-        rule = _loads_if_str(comp_row["rule_ast_json"])
-        if rule is None:
-            raise ApiError(422, "VALIDATION_ERROR", "A non-null compiled rule is required before approval.")
-        if not comp_row["checker_valid"]:
-            raise ApiError(422, "VALIDATION_ERROR", "Compilation checker errors must be resolved before approval.")
+    def _validate_compilation_for_approval(
+        self, comp_row: dict[str, Any], run_row: dict[str, Any], state_code: str
+    ) -> None:
         pseudo = RunCreateRequest(
             case_id=run_row["case_id"],
             rule_text=run_row["rule_text"],
@@ -1140,6 +1142,12 @@ class WorkflowService:
             jurisdiction=run_row["jurisdiction"],
             period=run_row["period"],
         )
+        _validate_evaluation_scope(pseudo.input_fields, pseudo.output_variable.name, state_code)
+        rule = _loads_if_str(comp_row["rule_ast_json"])
+        if rule is None:
+            raise ApiError(422, "VALIDATION_ERROR", "A non-null compiled rule is required before approval.")
+        if not comp_row["checker_valid"]:
+            raise ApiError(422, "VALIDATION_ERROR", "Compilation checker errors must be resolved before approval.")
         try:
             invoke_compile_expression(self.core, rule, pseudo)
         except Exception as exc:
@@ -1162,9 +1170,8 @@ class WorkflowService:
         if run_row["active_compilation_id"] != body.compilation_id:
             raise ApiError(409, "STALE_COMPILATION", "compilation_id is not the active compilation for this run.")
 
-        self._assert_rule_compiles_for_approval(comp_row, run_row)
+        self._validate_compilation_for_approval(comp_row, run_row, body.context_defaults["state_code"])
         target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
-        _validate_evaluation_scope(target.input_fields, target.output_variable.name, target.context_defaults["state_code"])
         approval_hash = compute_approval_hash(target)
         return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
 
@@ -1222,9 +1229,8 @@ class WorkflowService:
             if run_row["active_compilation_id"] != body.compilation_id:
                 raise ApiError(409, "STALE_APPROVAL_HASH", "compilation_id is not the active compilation.")
 
-            self._assert_rule_compiles_for_approval(comp_row, run_row)
+            self._validate_compilation_for_approval(comp_row, run_row, body.context_defaults["state_code"])
             target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
-            _validate_evaluation_scope(target.input_fields, target.output_variable.name, target.context_defaults["state_code"])
             server_hash = compute_approval_hash(target)
             if server_hash != body.approval_hash:
                 raise ApiError(
@@ -1312,6 +1318,9 @@ class WorkflowService:
                         "Requested approval_hash does not match the current approved target.",
                     )
 
+                _validate_evaluation_scope(
+                    target.input_fields, target.output_variable.name, target.context_defaults["state_code"]
+                )
                 existing_cur = await conn.execute(
                     """
                     SELECT * FROM engine_jobs

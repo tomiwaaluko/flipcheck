@@ -161,7 +161,14 @@ class SpendGuard:
         if global_spent is not None:
             self._maybe_alert_global(global_spent)
 
+    async def _is_unknown_timeout(self, conn: Any, reservation_id: int) -> bool:
+        cur = await conn.execute(
+            "SELECT 1 FROM spend_ledger WHERE id = %s AND status = 'UNKNOWN_TIMEOUT'", (reservation_id,)
+        )
+        return await cur.fetchone() is not None
+
     async def release_spend(self, *, reservation_id: int) -> None:
+        """Release an unbilled reservation. One the reaper already expired stays held for reconciliation."""
         async with self.db.transaction(isolation="READ COMMITTED") as conn:
             cur = await conn.execute(
                 """
@@ -172,10 +179,15 @@ class SpendGuard:
                 """,
                 (reservation_id,),
             )
-            if await cur.fetchone() is None:
+            if await cur.fetchone() is None and not await self._is_unknown_timeout(conn, reservation_id):
                 raise ValueError(f"spend_ledger reservation {reservation_id} cannot be released")
 
     async def mark_unknown_timeout(self, *, reservation_id: int) -> None:
+        """Keep the reservation counted at its estimate while the billed amount is unknown.
+
+        Covers a lost response and a response without usable usage. The reaper may have
+        expired the reservation into the same state already.
+        """
         async with self.db.transaction(isolation="READ COMMITTED") as conn:
             cur = await conn.execute(
                 """
@@ -186,7 +198,7 @@ class SpendGuard:
                 """,
                 (reservation_id,),
             )
-            if await cur.fetchone() is None:
+            if await cur.fetchone() is None and not await self._is_unknown_timeout(conn, reservation_id):
                 raise ValueError(f"spend_ledger reservation {reservation_id} cannot be marked UNKNOWN_TIMEOUT")
 
     async def list_unknown_timeouts(self) -> list[dict[str, Any]]:

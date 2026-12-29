@@ -386,6 +386,13 @@ SYNTHETIC_INPUTS: dict[str, dict[str, Any]] = {
         "unit": "people",
         "definition": "SYNTHETIC household size",
     },
+    "state_code": {
+        "name": "state_code",
+        "entity": "household",
+        "type": "enum",
+        "unit": "none",
+        "definition": "State code",
+    },
 }
 
 SYNTHETIC_OUTPUTS: dict[str, dict[str, Any]] = {
@@ -427,7 +434,7 @@ def synthetic_request(case_id: str, text: str, output_name: str, input_names: li
             }
         ],
         "output_variable": SYNTHETIC_OUTPUTS[output_name],
-        "input_fields": [SYNTHETIC_INPUTS[name] for name in input_names],
+        "input_fields": [SYNTHETIC_INPUTS[name] for name in (*input_names, "state_code")],
         "jurisdiction": "MS",
         "period": "2026-12",
     }

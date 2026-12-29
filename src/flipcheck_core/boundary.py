@@ -6,7 +6,7 @@ import datetime as _datetime
 import itertools
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
 from typing import Any, Callable
 
@@ -34,6 +34,14 @@ SUPPORTED_EVALUATION_STATES = frozenset(
     "NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY "
     "GU MP PW PR VI AA AE AP".split()
 )
+_STATE_ALIAS_FIELDS = frozenset(code.casefold() for code in SUPPORTED_EVALUATION_STATES) | {
+    "state_name", "state_fips", "state_code_str", "state_group", "state_group_str",
+}
+
+
+def has_state_alias(fields: Iterable[str]) -> bool:
+    """Detect declarations that could override or contradict state_code in the engine."""
+    return any(name.casefold() in _STATE_ALIAS_FIELDS for name in fields)
 
 
 def _unique(values: Sequence[Any]) -> list[Any]:
@@ -941,6 +949,8 @@ def generate_households(
         raise ValueError("context_defaults must include a supported state_code")
 
     fields = field_map(parsed.input_fields)
+    if has_state_alias(fields):
+        raise ValueError("Use state_code as the only state input.")
     if "state_code" not in fields:
         raise ValueError("input_fields must declare state_code")
     if parsed.output_variable.name in fields:

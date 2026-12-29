@@ -6,12 +6,21 @@ import httpx
 import pytest
 from psycopg.types.json import Jsonb
 
-from contracts.schemas import CompilationPayload, PresetResponse, RunCreateRequest, compute_request_hash
+from contracts.schemas import (
+    ApprovalTarget,
+    CompilationPayload,
+    InputFieldSpec,
+    PresetResponse,
+    RunCreateRequest,
+    compute_approval_hash,
+    compute_request_hash,
+)
 from tests.api.conftest import (
     CLAUSES,
     FIELDS,
     OUTPUT,
     RULE,
+    FakeEngineVariables,
     FakePresets,
     build_test_app,
     make_anthropic_transport,
@@ -58,6 +67,8 @@ async def test_custom_scope_rejected_before_draft(db, changes, reason):
     async with _client(app) as client:
         response = await client.post("/runs", json=make_run_request_dict(**changes), headers={"Idempotency-Key": "invalid"})
         _assert_validation(response, reason)
+        if reason == "DUPLICATE_FIELD":
+            assert response.json()["message"] == "Declare each input field only once."
         await _assert_counts(db)
         following = await client.post("/runs", json=make_run_request_dict(), headers={"Idempotency-Key": "valid"})
         assert following.status_code == 201
@@ -78,6 +89,98 @@ async def test_approval_preview_rejects_unsupported_state_but_allows_explicit_ov
         assert valid.status_code == 200
         assert valid.json()["target"]["jurisdiction"] == "MS"
         assert valid.json()["target"]["context_defaults"]["state_code"] == "NJ"
+
+
+async def _create_draft(client, key, **changes):
+    response = await client.post("/runs", json=make_run_request_dict(**changes), headers={"Idempotency-Key": key})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_federal_draft_requires_specific_state_at_preview_and_approval(db):
+    async with _client(build_test_app(db)) as client:
+        run = await _create_draft(client, "federal", jurisdiction="US")
+        url = f"/runs/{run['id']}"
+        body = {"compilation_id": run["active_compilation_id"], "context_defaults": {"state_code": "US"}}
+        _assert_validation(await client.post(f"{url}/approval-preview", json=body), "STATE_INVALID")
+        _assert_validation(await client.post(f"{url}/approve", json={**body, "approval_hash": "a" * 64}), "STATE_INVALID")
+        body["context_defaults"]["state_code"] = "NJ"
+        preview = await client.post(f"{url}/approval-preview", json=body)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["target"]["jurisdiction"] == "US"
+        approval = await client.post(f"{url}/approve", json={**body, "approval_hash": preview.json()["approval_hash"]})
+        assert approval.status_code == 200, approval.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["STATE_Name", "aL"])
+async def test_state_alias_rejected_at_create_even_when_in_engine_metadata(db, alias):
+    field = InputFieldSpec.model_validate({**FIELDS[1], "name": alias})
+    engine = FakeEngineVariables().get_engine_variables()
+    engine = engine.model_copy(update={"input_fields": [*engine.input_fields, field]})
+    app = build_test_app(db, engine_variables=FakeEngineVariables(engine))
+    async with _client(app) as client:
+        response = await client.post(
+            "/runs",
+            json=make_run_request_dict(input_fields=[*FIELDS, field.model_dump()]),
+            headers={"Idempotency-Key": "alias"},
+        )
+        _assert_validation(response, "STATE_INVALID")
+        await _assert_counts(db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate", ["approval-preview", "approve"])
+async def test_legacy_state_alias_rejected_at_approval_gate(db, monkeypatch, gate):
+    app = build_test_app(db)
+
+    async def legacy_create(*args, **kwargs):
+        pass
+
+    async with _client(app) as client:
+        with monkeypatch.context() as legacy:
+            legacy.setattr(app.state.workflow, "_validate_run_target", legacy_create)
+            run = await _create_draft(client, "legacy-alias", input_fields=[*FIELDS, {**FIELDS[1], "name": "AK"}])
+        body = {"compilation_id": run["active_compilation_id"], "context_defaults": {"state_code": "MS"}}
+        if gate == "approve":
+            body["approval_hash"] = "a" * 64
+        response = await client.post(f"/runs/{run['id']}/{gate}", json=body)
+        _assert_validation(response, "STATE_INVALID")
+
+
+@pytest.mark.asyncio
+async def test_execute_refuses_legacy_scope_without_using_rate_limit_or_queue(db):
+    app = build_test_app(db, enable_rate_limits=True, execute_rate_limit=1)
+    async with _client(app) as client:
+        run = await _create_draft(client, "legacy-execute")
+        url = f"/runs/{run['id']}"
+        body = {"compilation_id": run["active_compilation_id"], "context_defaults": {"state_code": "MS"}}
+        preview = await client.post(f"{url}/approval-preview", json=body)
+        assert preview.status_code == 200, preview.text
+        legacy_defaults = {"state_code": "ZZ"}
+        legacy_target = ApprovalTarget.model_validate(preview.json()["target"]).model_copy(
+            update={"context_defaults": legacy_defaults}
+        )
+        legacy_hash = compute_approval_hash(legacy_target)
+        async with db.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO approvals (id, run_id, compilation_id, approval_hash, context_defaults_json)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (uuid4(), run["id"], run["active_compilation_id"], legacy_hash, Jsonb(legacy_defaults)),
+            )
+            await conn.execute("UPDATE runs SET approved_hash = %s WHERE id = %s", (legacy_hash, run["id"]))
+        refused = await client.post(f"{url}/execute", json={"approval_hash": legacy_hash})
+        _assert_validation(refused, "STATE_INVALID")
+        async with db.connection() as conn:
+            cur = await conn.execute("SELECT COUNT(*) AS jobs FROM engine_jobs")
+            assert (await cur.fetchone())["jobs"] == 0
+        approval = await client.post(f"{url}/approve", json={**body, "approval_hash": preview.json()["approval_hash"]})
+        assert approval.status_code == 200, approval.text
+        accepted = await client.post(f"{url}/execute", json={"approval_hash": approval.json()["approved_hash"]})
+        assert accepted.status_code == 202, accepted.text
 
 
 @pytest.mark.asyncio
