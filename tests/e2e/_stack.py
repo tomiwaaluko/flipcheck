@@ -190,7 +190,7 @@ def ensure_image_built(image_tag: str = APP_IMAGE) -> str:
 def remove_wp21_containers() -> None:
     res = run_cmd(["docker", "ps", "-aq", "--filter", f"name={PREFIX}"], check=False)
     for container_id in [line.strip() for line in res.stdout.splitlines() if line.strip()]:
-        run_cmd(["docker", "rm", "-f", container_id], check=False)
+        run_cmd(["docker", "rm", "-f", "-v", container_id], check=False)
 
 
 def cleanup_wp21_resources(*, include_image: bool = False) -> None:
@@ -205,7 +205,7 @@ def cleanup_wp21_resources(*, include_image: bool = False) -> None:
 def remove_wp21_container(name: str) -> None:
     if not name.startswith(PREFIX):
         raise ValueError(f"Refusing to remove non-wp21 container: {name}")
-    run_cmd(["docker", "rm", "-f", name], check=False)
+    run_cmd(["docker", "rm", "-f", "-v", name], check=False)
 
 
 def remove_wp21_network(name: str = NETWORK_NAME) -> None:

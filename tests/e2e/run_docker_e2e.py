@@ -350,7 +350,7 @@ def _measure_container_rss() -> dict[str, Any]:
 
 def _cleanup(*, remove_image: bool = True) -> None:
     for name in (APP_CONTAINER, PG_CONTAINER):
-        _run(["docker", "rm", "-f", name], check=False)
+        _run(["docker", "rm", "-f", "-v", name], check=False)
     _run(["docker", "network", "rm", NETWORK_NAME], check=False)
     if remove_image:
         _run(["docker", "rmi", "-f", APP_IMAGE], check=False)
