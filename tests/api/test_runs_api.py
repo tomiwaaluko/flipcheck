@@ -85,7 +85,7 @@ async def test_source_offer_without_repo_source_url_uses_empty_contract_fields(d
     assert payload["dockerfile_url"] == ""
     assert payload["requirements_lock_url"] == ""
     assert payload["acknowledgments_url"] == ""
-    assert "source.example/flipcheck" not in json.dumps(payload)
+    assert "github.com" not in json.dumps({k: v for k, v in payload.items() if k.endswith("_url")})
 
 
 @pytest.mark.asyncio
