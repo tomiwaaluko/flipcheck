@@ -30,19 +30,16 @@ UPSTREAM_PACKAGES = [
     UpstreamPackageOffer(
         name="policyengine-us",
         version="2.239.12",
-        license="AGPL-3.0-only",
+        license="AGPL-3.0 (this release does not state -only or -or-later)",
         source_archive_url="https://github.com/PolicyEngine/policyengine-us/archive/61671dedbb7224cc4e0d4f711a3b0043cd55441b.tar.gz",
     ),
-    # Tag 3.49.42 resolves to commit 4da7e04a2e27aaf9dad70c83968c51617dd55b04
-    # (git ls-remote) and the archive URL returns HTTP 200. At that tag,
-    # pyproject.toml (and the Docker wheel METADATA) list only the classifier
-    # "License :: OSI Approved :: GNU Affero General Public License v3",
-    # README.md says "AGPL License", and LICENSE is the standard GNU AGPL v3
-    # text with no project-specific SPDX -only/-or-later qualifier.
+    # Tag 3.49.42 resolves to commit 4da7e04a2e27aaf9dad70c83968c51617dd55b04.
+    # CITATION.cff at that tag states "license: AGPL-3.0-only". The wheel and
+    # pyproject.toml carry only the unqualified AGPL v3 classifier.
     UpstreamPackageOffer(
         name="policyengine-core",
         version="3.49.42",
-        license="AGPL-3.0 (wheel classifier; SPDX -only/-or-later unverified)",
+        license="AGPL-3.0-only",
         source_archive_url="https://github.com/PolicyEngine/policyengine-core/archive/refs/tags/3.49.42.tar.gz",
     ),
 ]

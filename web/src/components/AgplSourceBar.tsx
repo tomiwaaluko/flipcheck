@@ -148,6 +148,17 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                     <li>
                       <SafeLinkOrText url={sourceOffer.acknowledgments_url} label="ACKNOWLEDGMENTS.md" />
                     </li>
+                    <li>
+                      <a
+                        href="/third-party-notices.txt"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                      >
+                        Third-party browser notices
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </a>
+                    </li>
                   </ul>
                 </div>
 

@@ -164,23 +164,23 @@ def test_r16_parses_colon_enum_values_and_handles_null_joint_branch():
     assert {64, 65} <= {hh.inputs["age"] for hh in households}
 
 
-def test_r23_constant_rule_produces_households_and_findings():
+def test_synthetic_constant_rule_produces_households_and_findings():
     target = case_to_approval_target(
-        "R23",
+        "synthetic_constant_case",
         clauses=[
             {
                 "id": "C1",
                 "type": "effective_date",
-                "quote": "Supplemental Assistance for Personal Needs (SAPN) payments, established by Indiana PL 294-2001, became effective July 1, 2002.",
+                "quote": "Synthetic Supplemental Stipend payments, created for unit test Example 101, took effect January 1, 2020.",
                 "fields": [],
             }
         ],
         rule=False,
-        context_defaults={"state_code": "IN"},
+        context_defaults={"state_code": "EX"},
     )
     households = generate_households(target)
     assert len(households) >= 2
-    assert all(hh.inputs["state_code"] == "IN" for hh in households)
+    assert all(hh.inputs["state_code"] == "EX" for hh in households)
 
     # Matching constant engine
     match_findings = build_findings(target, households, {hh.id: False for hh in households})
@@ -377,17 +377,17 @@ def test_h10_partial_or_undisclosed_historical_never_emits_false_needs_review():
 
     # Case 6: Constant rule with historical mismatch and matching 2.239.23 -> KNOWN_HISTORICAL_FIX, never NEEDS_REVIEW.
     const_target = case_to_approval_target(
-        "R23",
+        "synthetic_constant_case",
         clauses=[
             {
                 "id": "C1",
                 "type": "effective_date",
-                "quote": "Supplemental Assistance for Personal Needs (SAPN) payments, established by Indiana PL 294-2001, became effective July 1, 2002.",
+                "quote": "Synthetic Supplemental Stipend payments, created for unit test Example 101, took effect January 1, 2020.",
                 "fields": [],
             }
         ],
         rule=False,
-        context_defaults={"state_code": "IN"},
+        context_defaults={"state_code": "EX"},
     )
     const_hhs = generate_households(const_target)
     const_live = {hh.id: False for hh in const_hhs}
