@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertCircle, BookOpen, Check, Loader2, Play, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import { LinkifiedText } from "@/components/LinkifiedText";
+import { isSupportedStateCode } from "@/lib/api";
 import { LIVE_ENGINE_VERSION, MAX_RULE_TEXT_BYTES } from "@/lib/config";
 import { friendlyEntityLabel, friendlyFieldLabel } from "@/lib/copy";
 import { isHttpsUrl, utf8ByteLength } from "@/lib/safety";
@@ -26,6 +27,10 @@ interface RuleSetupPanelProps {
   engineStarting?: boolean;
   submitting: boolean;
   submitError: string | null;
+  cachedMissOffer?: RunCreateRequest | null;
+  onStartLiveAfterMiss?: () => Promise<void>;
+  newSubmissionOffer?: RunCreateRequest | null;
+  onStartNewPaidSubmission?: () => Promise<void>;
   onRetryBootstrap: () => void;
   onStartRun: (request: RunCreateRequest, mode: "tour" | "live") => Promise<void>;
 }
@@ -44,6 +49,10 @@ export function RuleSetupPanel({
   engineStarting = false,
   submitting,
   submitError,
+  cachedMissOffer = null,
+  onStartLiveAfterMiss,
+  newSubmissionOffer = null,
+  onStartNewPaidSubmission,
   onRetryBootstrap,
   onStartRun,
 }: RuleSetupPanelProps) {
@@ -151,8 +160,10 @@ export function RuleSetupPanel({
       return;
     }
     const jur = jurisdiction.trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(jur)) {
-      setFormValidationError("Enter a two-letter state or federal code, such as MS, NJ, or US.");
+    if (!/^[A-Z]{2}$/.test(jur) || (jur !== "US" && !isSupportedStateCode(jur))) {
+      setFormValidationError(
+        `Unsupported code "${jur || ""}". Enter a supported state, DC, territory, or armed-forces code, or US for a federal rule. [STATE_INVALID]`
+      );
       return;
     }
     const per = period.trim();
@@ -181,6 +192,28 @@ export function RuleSetupPanel({
     }
     if (selectedInputs.length === 0) {
       setFormValidationError("Choose at least one household fact Flipcheck may use.");
+      return;
+    }
+    const seenInputNames = new Set<string>();
+    for (const f of selectedInputs) {
+      if (seenInputNames.has(f.name)) {
+        setFormValidationError(
+          `Duplicate input field "${f.name}". Each household fact may only be declared once. [DUPLICATE_FIELD]`
+        );
+        return;
+      }
+      seenInputNames.add(f.name);
+    }
+    if (!seenInputNames.has("state_code")) {
+      setFormValidationError(
+        "Custom rules must include state_code in the household facts Flipcheck may use so every test row carries a supported evaluation state. [STATE_REQUIRED]"
+      );
+      return;
+    }
+    if (seenInputNames.has(selectedOutputVar.name)) {
+      setFormValidationError(
+        `The output variable "${selectedOutputVar.name}" cannot also be listed as an input field. Remove it from household facts. [OUTPUT_IS_INPUT]`
+      );
       return;
     }
 
@@ -254,9 +287,33 @@ export function RuleSetupPanel({
       {submitError ? (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-          <div>
-            <p className="font-semibold">Could not start the check</p>
-            <p>{submitError}</p>
+          <div className="space-y-2">
+            <div>
+              <p className="font-semibold">Could not start the check</p>
+              <p>{submitError}</p>
+            </div>
+            {cachedMissOffer && onStartLiveAfterMiss ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void onStartLiveAfterMiss()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Start live draft (calls paid model)
+              </button>
+            ) : null}
+            {newSubmissionOffer && onStartNewPaidSubmission ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void onStartNewPaidSubmission()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Start new submission (new paid model call)
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -374,10 +431,10 @@ export function RuleSetupPanel({
                       onClick={() =>
                         void onStartRun({ ...preset.request, use_cached_preset: false }, "live")
                       }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      Draft rule clauses live
+                      Draft rule clauses live (calls paid model)
                     </button>
                     <button
                       type="button"
@@ -402,12 +459,15 @@ export function RuleSetupPanel({
               <p className="mt-0.5 text-xs text-slate-600">
                 Paste the exact legal or policy text and link to the official page it came from.
               </p>
+              <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-950">
+                Public text and synthetic facts only. Do not submit private, personal, or regulated household data.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="jurisdiction-input" className="block text-xs font-medium text-slate-700">
-                  State or federal area <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
+                  Rule jurisdiction <span className="font-mono text-[10px] text-slate-500">(jurisdiction)</span>
                 </label>
                 <input
                   id="jurisdiction-input"
@@ -418,6 +478,12 @@ export function RuleSetupPanel({
                   placeholder="MS"
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-sm text-slate-900 uppercase"
                 />
+                {jurisdiction.trim().toUpperCase() === "US" ? (
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    Federal rule (US): pick a specific supported evaluation state (such as CA, MS, or NJ) in step 3
+                    before approval.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label htmlFor="period-input" className="block text-xs font-medium text-slate-700">
@@ -703,8 +769,8 @@ export function RuleSetupPanel({
 
                 {!selectedInputNames.has("state_code") ? (
                   <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
-                    Tip: include the state. In the post-hoc experiment analysis, 97 of 104 one-prompt flags disappeared
-                    once the correct state was supplied; without it, the engine defaulted to California.
+                    Required: include <code className="font-mono">state_code</code> so every generated test household
+                    carries a supported evaluation state (STATE_REQUIRED).
                   </p>
                 ) : null}
 
@@ -770,13 +836,16 @@ export function RuleSetupPanel({
                   {formValidationError}
                 </p>
               ) : null}
+              <p className="text-center text-[11px] text-slate-600">
+                Submits a live request to a paid model (subject to the run spend cap).
+              </p>
               <button
                 type="submit"
                 disabled={submitting}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                {submitting ? "Drafting quoted rule clauses…" : "Draft rule clauses"}
+                {submitting ? "Drafting quoted rule clauses…" : "Draft rule clauses (calls paid model)"}
               </button>
             </div>
           </div>

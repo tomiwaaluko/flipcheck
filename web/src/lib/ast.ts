@@ -22,6 +22,11 @@ export interface NullBranchInfo {
   vars: string[];
 }
 
+export interface DiffLine {
+  kind: "same" | "remove" | "add";
+  text: string;
+}
+
 function isAstNode(v: unknown): v is [string, ...unknown[]] {
   return Array.isArray(v) && v.length > 0 && typeof v[0] === "string";
 }
@@ -331,7 +336,9 @@ export function summarizeClauseCompilation(
 }
 
 /**
- * Find undecided (`null`) branches inside the rule AST.
+ * Find undecided (`null`) outcome branches inside the rule AST.
+ * Only outcome positions (root and `if` then/else branches) are inspected;
+ * operator operands (e.g. `eq(var(age), null)`) and `coalesce` sentinels are ignored.
  */
 export function findNullBranches(rule: unknown): NullBranchInfo[] {
   const out: NullBranchInfo[] = [];
@@ -370,14 +377,9 @@ export function findNullBranches(rule: unknown): NullBranchInfo[] {
       } else {
         walk(node[3], [...pathParts, `ELSE NOT (${condStr})`], nextVars);
       }
-      return;
     }
-    // Note: coalesce intentionally uses `null` as sentinel in branches like `if(eq(size,2), 52034.45, null)`,
-    // so do not recurse into coalesce children as undecided rule outcomes.
-    if (node[0] === "coalesce") return;
-    for (let i = 1; i < node.length; i++) {
-      walk(node[i], pathParts, condVars);
-    }
+    // Intentionally do not recurse into operator operands or coalesce sentinels:
+    // only root and `if` then/else branches are rule outcome positions.
   }
 
   walk(rule, [], new Set());
@@ -385,24 +387,48 @@ export function findNullBranches(rule: unknown): NullBranchInfo[] {
 }
 
 /**
- * Replace top-level/outcome `null` branches (outside `coalesce`) with `resolvedValue`.
- * Returns a deep-cloned AST with `null` outcomes resolved.
+ * Compute a concise line-by-line diff between two text snapshots for reviewer inspection.
  */
-export function resolveNullBranchesInAst(rule: unknown, resolvedValue: boolean | number | string): unknown {
-  if (rule === null) return resolvedValue;
-  if (!isAstNode(rule)) return rule;
-
-  const [op, ...args] = rule;
-  if (op === "coalesce") {
-    return rule;
-  }
-  if (op === "if" && args.length === 3) {
+export function diffLines(before: string, after: string): DiffLine[] {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  const n = a.length;
+  const m = b.length;
+  // Cap DP size for huge pasted JSON; fall back to block remove/add if oversized.
+  if (n * m > 40_000) {
+    if (before === after) return a.map((text) => ({ kind: "same", text }));
     return [
-      "if",
-      args[0],
-      resolveNullBranchesInAst(args[1], resolvedValue),
-      resolveNullBranchesInAst(args[2], resolvedValue),
+      ...a.map((text) => ({ kind: "remove" as const, text })),
+      ...b.map((text) => ({ kind: "add" as const, text })),
     ];
   }
-  return [op, ...args.map((child) => resolveNullBranchesInAst(child, resolvedValue))];
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ kind: "same", text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ kind: "remove", text: a[i] });
+      i += 1;
+    } else {
+      out.push({ kind: "add", text: b[j] });
+      j += 1;
+    }
+  }
+  while (i < n) {
+    out.push({ kind: "remove", text: a[i++] });
+  }
+  while (j < m) {
+    out.push({ kind: "add", text: b[j++] });
+  }
+  return out;
 }

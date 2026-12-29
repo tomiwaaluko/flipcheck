@@ -13,10 +13,11 @@ import {
   ShieldAlert,
   Unlock,
 } from "lucide-react";
+import { isSupportedStateCode } from "@/lib/api";
 import {
+  diffLines,
   findNullBranches,
   formatAstInline,
-  resolveNullBranchesInAst,
   summarizeClauseCompilation,
 } from "@/lib/ast";
 import { LinkifiedText } from "@/components/LinkifiedText";
@@ -84,6 +85,7 @@ interface ApprovalGatePanelProps {
   initialStateCode?: string | null;
   onUnsavedEditsChange?: (dirty: boolean) => void;
   onStateCodeChange?: (stateCode: string) => void;
+  onLoadLatestRevision?: () => Promise<void>;
 }
 
 const CLAUSE_TYPES: ClauseType[] = [
@@ -125,6 +127,7 @@ export function ApprovalGatePanel({
   initialStateCode = null,
   onUnsavedEditsChange,
   onStateCodeChange,
+  onLoadLatestRevision,
 }: ApprovalGatePanelProps) {
   const [draftClauses, setDraftClauses] = useState<ClauseSpec[]>(compilation.clauses);
   const [draftQuestions, setDraftQuestions] = useState<OpenQuestion[]>(compilation.open_questions);
@@ -132,7 +135,6 @@ export function ApprovalGatePanel({
     JSON.stringify(compilation.rule, null, 2) ?? "null"
   );
   const [ruleParseError, setRuleParseError] = useState<string | null>(null);
-  const [applyToNullBranches, setApplyToNullBranches] = useState<boolean>(true);
   const [selectedClauseId, setSelectedClauseId] = useState<string | null>(null);
   const [editingClauseIdx, setEditingClauseIdx] = useState<number | null>(null);
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
@@ -143,16 +145,33 @@ export function ApprovalGatePanel({
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
   const [acceptOpenItems, setAcceptOpenItems] = useState<boolean>(false);
   const [suggestionLoaded, setSuggestionLoaded] = useState<boolean>(false);
+  const [preservedUnsaved, setPreservedUnsaved] = useState<{
+    previousRevision: number;
+    previousCompilationId: string;
+    ruleJsonText: string;
+  } | null>(null);
   const syncedCompilationIdRef = useRef<string>(compilation.id);
+  const syncedRevisionRef = useRef<number>(compilation.revision);
+  const ruleJsonTextRef = useRef<string>(ruleJsonText);
+  ruleJsonTextRef.current = ruleJsonText;
   const syncedInitialStateRef = useRef<string | null>(initialStateCode);
   const userEditedStateRef = useRef<boolean>(false);
   const hasUnsavedEditsRef = useRef<boolean>(false);
 
   // Only reset draft editor state when the server switches to a different compilation id.
   // Never wipe unsaved edits on initial mount or when a re-fetch returns a copy of the same id.
+  // If switching compilation IDs while edits are unsaved, preserve and show the unsaved text.
   useEffect(() => {
     if (syncedCompilationIdRef.current === compilation.id) return;
+    if (hasUnsavedEditsRef.current) {
+      setPreservedUnsaved({
+        previousRevision: syncedRevisionRef.current,
+        previousCompilationId: syncedCompilationIdRef.current,
+        ruleJsonText: ruleJsonTextRef.current,
+      });
+    }
     syncedCompilationIdRef.current = compilation.id;
+    syncedRevisionRef.current = compilation.revision;
     setDraftClauses(compilation.clauses);
     setDraftQuestions(compilation.open_questions);
     setRuleJsonText(JSON.stringify(compilation.rule, null, 2) ?? "null");
@@ -199,9 +218,12 @@ export function ApprovalGatePanel({
     approvalPreview?.target.compilation_id === compilation.id &&
     String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
 
+  const isStaleCompilation = Boolean(run.active_compilation_id && run.active_compilation_id !== compilation.id);
+
   // Never claim the rule is locked unless we have the server's verified approval target
-  // matching the exact revision and state currently displayed on screen.
+  // matching the exact active revision and state currently displayed on screen.
   const isLocked =
+    !isStaleCompilation &&
     Boolean(run.approved_hash) &&
     !hasUnsavedEdits &&
     Boolean(approvalPreview) &&
@@ -219,10 +241,6 @@ export function ApprovalGatePanel({
 
   function handleAnswerQuestion(qIdx: number, val: Scalar) {
     setDraftQuestions((prev) => prev.map((q, idx) => (idx === qIdx ? { ...q, resolved_value: val } : q)));
-    if (applyToNullBranches && val !== null && parsedDraftRule.ok && nullBranches.length > 0) {
-      const updatedAst = resolveNullBranchesInAst(parsedDraftRule.value, val);
-      setRuleJsonText(JSON.stringify(updatedAst, null, 2));
-    }
     markUnsavedEdits(true);
   }
 
@@ -266,8 +284,37 @@ export function ApprovalGatePanel({
   }
 
   const normalizedState = stateCode.trim().toUpperCase();
-  const stateValid = /^[A-Z]{2}$/.test(normalizedState);
+  const stateValid = /^[A-Z]{2}$/.test(normalizedState) && isSupportedStateCode(normalizedState);
+  const stateDiffersFromJurisdiction =
+    stateValid && normalizedState !== run.jurisdiction.trim().toUpperCase();
   const unresolvedQuestions = draftQuestions.filter((q) => q.resolved_value === null);
+  const savedRuleText = useMemo(() => JSON.stringify(compilation.rule, null, 2) ?? "null", [compilation.rule]);
+  const draftRuleDiff = useMemo(() => {
+    if (!hasUnsavedEdits || !parsedDraftRule.ok) return [];
+    const nextText = JSON.stringify(parsedDraftRule.value, null, 2) ?? "null";
+    if (nextText === savedRuleText) return [];
+    return diffLines(savedRuleText, nextText);
+  }, [hasUnsavedEdits, parsedDraftRule, savedRuleText]);
+  const changedQuestions = useMemo(() => {
+    if (!hasUnsavedEdits) return [];
+    return draftQuestions
+      .map((q, idx) => {
+        const prev = compilation.open_questions[idx];
+        if (!prev || prev.resolved_value === q.resolved_value) return null;
+        return { id: q.id, before: prev.resolved_value, after: q.resolved_value };
+      })
+      .filter((item): item is { id: string; before: Scalar; after: Scalar } => item !== null);
+  }, [hasUnsavedEdits, draftQuestions, compilation.open_questions]);
+  const changedClauses = useMemo(() => {
+    if (!hasUnsavedEdits) return [];
+    return draftClauses
+      .map((c, idx) => {
+        const prev = compilation.clauses[idx];
+        if (!prev || (prev.type === c.type && prev.quote === c.quote)) return null;
+        return { id: c.id, typeChanged: prev.type !== c.type, quoteChanged: prev.quote !== c.quote };
+      })
+      .filter((item): item is { id: string; typeChanged: boolean; quoteChanged: boolean } => item !== null);
+  }, [hasUnsavedEdits, draftClauses, compilation.clauses]);
   const otherCheckerWarnings = compilation.checker_warnings.filter((w) => !isRestatedCheckerWarning(w));
   const fromSavedWalkthrough = run.data_origin === "RECORDED_TRACE";
   // Approval needs the automatic checks to pass (the server refuses otherwise). Unanswered
@@ -342,6 +389,54 @@ export function ApprovalGatePanel({
           </div>
         </div>
       </div>
+
+      {isStaleCompilation ? (
+        <div role="alert" className="space-y-2 rounded-lg border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-950">
+          <p className="font-semibold">
+            This editor is showing Revision {compilation.revision} ({compilation.id.slice(0, 8)}), which is no longer
+            the run's active compilation ({run.active_compilation_id?.slice(0, 8)}).
+          </p>
+          <p>
+            Approval and preview are cleared and blocked until you review the latest active revision. Any unsaved
+            edits you typed remain preserved in the editor below.
+          </p>
+          {onLoadLatestRevision ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onLoadLatestRevision()}
+              className="rounded border border-red-400 bg-white px-3 py-1.5 font-semibold text-red-950 hover:bg-red-100 disabled:opacity-50"
+            >
+              Load latest active revision
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {preservedUnsaved ? (
+        <div
+          role="region"
+          aria-label="Preserved unsaved edits"
+          className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold">
+              Preserved unsaved edits from Revision {preservedUnsaved.previousRevision} (
+              {preservedUnsaved.previousCompilationId.slice(0, 8)})
+            </p>
+            <button
+              type="button"
+              onClick={() => setPreservedUnsaved(null)}
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-950 hover:bg-amber-100"
+            >
+              Dismiss preserved edits
+            </button>
+          </div>
+          <pre className="max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
+            {preservedUnsaved.ruleJsonText}
+          </pre>
+        </div>
+      ) : null}
 
       {errorMsg ? (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
@@ -488,15 +583,13 @@ export function ApprovalGatePanel({
             ) : (
               <div className="mt-3 space-y-3">
                 {nullBranches.length > 0 ? (
-                  <label className="flex items-center gap-2 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-950">
-                    <input
-                      type="checkbox"
-                      checked={applyToNullBranches}
-                      onChange={(e) => setApplyToNullBranches(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-300"
-                    />
-                    Use each answer for the matching undecided branch in the structured rule logic
-                  </label>
+                  <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                    {nullBranches.length === 1
+                      ? "1 undecided outcome branch remains."
+                      : `${nullBranches.length} undecided outcome branches remain.`}{" "}
+                    Answers above never change the rule automatically; edit the rule explicitly in the advanced rule
+                    logic JSON editor below, review the diff, save a revision, and preview again.
+                  </p>
                 ) : null}
 
                 {draftQuestions.map((q, qIdx) => (
@@ -753,6 +846,61 @@ export function ApprovalGatePanel({
               })}
             </div>
 
+            {hasUnsavedEdits ? (
+              <div
+                role="region"
+                aria-label="Unsaved changes diff"
+                className="mt-3 space-y-2 rounded-md border border-amber-300 bg-amber-50/50 p-3 text-xs"
+              >
+                <p className="font-semibold text-amber-950">
+                  Unsaved changes diff (save your revision, then request a fresh server preview)
+                </p>
+                {changedQuestions.length > 0 ? (
+                  <ul className="space-y-0.5 font-mono text-[11px] text-slate-800">
+                    {changedQuestions.map((ch) => (
+                      <li key={ch.id}>
+                        {ch.id}: <span className="rounded bg-red-100 px-1 text-red-900">{formatScalar(ch.before)}</span>{" "}
+                        → <span className="rounded bg-emerald-100 px-1 text-emerald-900">{formatScalar(ch.after)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {changedClauses.length > 0 ? (
+                  <ul className="space-y-0.5 text-[11px] text-slate-800">
+                    {changedClauses.map((ch) => (
+                      <li key={ch.id}>
+                        Clause <span className="font-mono font-semibold">{ch.id}</span> edited (
+                        {[ch.typeChanged ? "role" : null, ch.quoteChanged ? "quote" : null].filter(Boolean).join(", ")})
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {draftRuleDiff.length > 0 ? (
+                  <pre className="max-h-48 overflow-auto rounded border border-slate-200 bg-slate-950 p-2 font-mono text-[11px] leading-relaxed text-slate-100">
+                    {draftRuleDiff.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          line.kind === "remove"
+                            ? "bg-red-950/80 text-red-200"
+                            : line.kind === "add"
+                              ? "bg-emerald-950/80 text-emerald-200"
+                              : "text-slate-300"
+                        }
+                      >
+                        {line.kind === "remove" ? "- " : line.kind === "add" ? "+ " : "  "}
+                        {line.text}
+                      </div>
+                    ))}
+                  </pre>
+                ) : !parsedDraftRule.ok ? (
+                  <p className="text-[11px] text-red-700">Rule JSON cannot be diffed until syntax errors are fixed.</p>
+                ) : (
+                  <p className="text-[11px] text-slate-600">Rule logic JSON is unchanged from the saved revision.</p>
+                )}
+              </div>
+            ) : null}
+
             {!isRunImmutable ? (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                 <span className="text-[11px] text-slate-600">
@@ -811,7 +959,8 @@ export function ApprovalGatePanel({
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="approve-state-code" className="block text-xs font-medium text-slate-700">
-                  State used in every test <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
+                  Evaluation state used in every test{" "}
+                  <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
                 </label>
                 <input
                   id="approve-state-code"
@@ -827,6 +976,18 @@ export function ApprovalGatePanel({
                   }}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
                 />
+                {normalizedState && !stateValid ? (
+                  <p className="mt-1 text-[11px] text-red-700">
+                    Enter a supported two-letter state, DC, territory, or armed-forces code (STATE_INVALID).
+                  </p>
+                ) : null}
+                {stateDiffersFromJurisdiction ? (
+                  <p className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-950">
+                    Evaluation state ({normalizedState}) differs from rule jurisdiction (
+                    {run.jurisdiction.toUpperCase()}). This override is allowed and will be pinned in the approval
+                    fingerprint and carried on every generated test household.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label htmlFor="approve-reviewer-label" className="block text-xs font-medium text-slate-700">
@@ -954,7 +1115,7 @@ export function ApprovalGatePanel({
                 <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={busy || hasUnsavedEdits || !stateValid || !approvalInputsReady}
+                  disabled={busy || hasUnsavedEdits || isStaleCompilation || !stateValid || !approvalInputsReady}
                   onClick={() => void onPreviewApproval(compilation.id, normalizedState)}
                   className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
                 >
@@ -965,6 +1126,7 @@ export function ApprovalGatePanel({
                   disabled={
                     busy ||
                     hasUnsavedEdits ||
+                    isStaleCompilation ||
                     !stateValid ||
                     !approvalPreview ||
                     !previewMatchesState ||
