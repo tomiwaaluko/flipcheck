@@ -28,10 +28,10 @@ The approved rule says the answer should flip. The calculator's answer does not.
 - Try it: https://flipcheck-web.up.railway.app
 - Video: to be added before the 2026-12-31 deadline
 - Source: https://github.com/tomiwaaluko/flipcheck
-- API: https://flipcheck-api.up.railway.app
+- API reference: https://flipcheck-api.up.railway.app/docs
 - Evaluation: [summary in this repository](docs/EVALUATION-SUMMARY.md)
 
-**Status on 2026-12-29:** the public deployment on Railway passed its smoke checks on all three saved examples. On 2026-12-29 the deployed app made its first successful live model draft (Claude Sonnet 5.6, 29 seconds, $0.053). An earlier attempt was cut off by a 2,500-token output limit, which was then raised to 8,000. This shows that the drafting step runs; it is not an accuracy result.
+**Status on 2026-12-29:** the public deployment on Railway passed its smoke checks on all three saved examples. On 2026-12-29 the deployed app made its first successful live model draft (Claude Sonnet 5.6, 29 seconds, $0.053 recorded from reported token counts). An earlier attempt was cut off by a 2,500-token output limit, which was then raised to 8,000. This shows that the drafting step runs; it is not an accuracy result.
 
 ## Two-minute tour
 
@@ -83,7 +83,7 @@ The web app is in `web/` and the Python code is in `src/`. Run states, limits, e
 | A test silently uses the wrong state | A custom check must name a state, and every test household carries the approved one. |
 | Nothing could be compared, but the result looks clean | Zero comparisons is reported as inconclusive. |
 | A saved example quietly turns into a paid call | A saved example never falls back to a live model. If it no longer matches, the app says so and asks before starting a paid draft. |
-| Model spending runs away | Before each request, the app checks that its estimated cost fits the remaining budget: $0.25 per run, $1.50 per day, $10 in total. A fallback needs its own reservation. If a provider does not report usage, the estimate still counts. This is a check on estimates, not a guaranteed bill limit. |
+| Model spending runs away | Before each request, the app checks that its estimated cost fits the remaining budget: $0.25 per run, $1.50 per day, $10 in total. A fallback needs its own reservation. If a provider does not report usage, the estimate still counts. This is a check on estimates, not a guaranteed bill limit. Long excerpts or many facts can exceed the draft budget even when they pass the form's size checks. Use a shorter excerpt and fewer facts, or a saved example. |
 | The server stops partway through | Stored results are kept and not repeated. Work in flight when it stops can be repeated. |
 
 We tested the last case on 2026-12-29 with the real calculator. A run killed at 80 of 252 households finished all 252 on its second attempt, with no duplicate findings. Resuming took about 30 seconds on a quiet local machine and 55 seconds once under load.
@@ -109,7 +109,7 @@ That is why a person approves every rule. The [evaluation summary](docs/EVALUATI
 
 - A match means the calculator agreed with the approved rule on the households compared. It does not show that the rule reads the law correctly.
 - Each test household is simulated as one person, even when household size is one of the facts. Only the facts the reviewer selects are tested.
-- There are no accounts, and anyone with a run's link can open it. Use public policy text and made-up households only.
+- There are no accounts, and anyone with a run's link can open it, edit it and approve it. Use public policy text and made-up households only.
 - One worker runs one simulation at a time. Request limits are held in memory and reset on restart.
 - We have not measured time saved or tested with customers.
 

@@ -10,6 +10,8 @@ The backend stays host-neutral (no `railway.toml`, `railway.json`, `fly.toml`, `
 
 ---
 
+> **Live contest deployment:** Railway hosts the web app, the API and PostgreSQL 18. The rest of this guide is for new installations. Neon and Azure are alternatives, not the live stack.
+
 ## Pre-deploy checklist
 
 Before exposing the service publicly:
@@ -51,7 +53,7 @@ Every variable below was verified against `os.environ` / `os.getenv` / `process.
 | `LLM_PRIMARY_MODEL` | `claude-sonnet-5-6` | Optional (set explicitly for live AI) | `flipcheck_api/model_router.py` | Primary model ID (must exist in `MODEL_PRICING` in `src/flipcheck_api/model_router.py`). |
 | `LLM_FALLBACK_PROVIDER` | `anthropic` | Optional (set explicitly for live AI) | `flipcheck_api/model_router.py` | Fallback provider (`anthropic`, `openai`, or `google`). Set equal to `LLM_PRIMARY_PROVIDER` (and model) for single-model mode so `ModelRouter.from_env` deduplicates candidates. |
 | `LLM_FALLBACK_MODEL` | `claude-haiku-5-5` | Optional (set explicitly for live AI) | `flipcheck_api/model_router.py` | Fallback model ID (must exist in `MODEL_PRICING`). Set equal to `LLM_PRIMARY_MODEL` for single-model mode. |
-| `LLM_TIMEOUT_SECONDS` | `60.0` | Optional | `flipcheck_api/model_router.py` | HTTP timeout (seconds) for outbound LLM provider calls. |
+| `LLM_TIMEOUT_SECONDS` | `60.0` | Optional | `flipcheck_api/model_router.py` | HTTPX timeout in seconds for each network operation, not an overall drafting deadline. The hosted app uses `90.0`. |
 | `ANTHROPIC_API_KEY` | `""` | Optional (secret; required for `anthropic`) | `flipcheck_api/model_router.py` | Secret manager only. Leave unset for saved-mode deploys. |
 | `OPENAI_API_KEY` | `""` | Optional (secret; required for `openai`) | `flipcheck_api/model_router.py` | Secret manager only. |
 | `GEMINI_API_KEY` | `""` | Optional (secret; required for `google`) | `flipcheck_api/model_router.py` | Secret manager only. |
@@ -102,7 +104,7 @@ Duration math covers **11 days (264 h = 950,400 s)** through **12 calendar dates
 ### Recommendation and fallback
 
 - **Recommended:** **Option 2 (Railway Hobby API + Neon Free direct Postgres)**, with **Web on Railway Hobby** (or Vercel Hobby *only* if the entrant confirms non-commercial terms apply throughout judging). Lowest out-of-pocket risk (~`$5` for one billing cycle, up to `$10` if spanning a reset), always-on warm PolicyEngine with documented `X-Real-IP`, zero self-managed TLS/VM maintenance, and Neon Free stays well inside `100 CU-hr` for a 12-day judging window thanks to event-driven idle sleep and DB-free `/health`.
-- **Primary fallback:** **Option 1 (Railway Hobby API + Railway Postgres)**. Switch if Neon Free cold-start wake latency, direct-connection behavior, or quota limits cause trouble; adds only ~`$1.10–$1.40` over 12 days and keeps DB traffic inside Railway's private network.
+- **Primary fallback (used for the live contest deployment):** **Option 1 (Railway Hobby API + Railway Postgres)**. Switch if Neon Free cold-start wake latency, direct-connection behavior, or quota limits cause trouble; adds only ~`$1.10–$1.40` over 12 days and keeps DB traffic inside Railway's private network.
 - **Secondary fallback (`$0` cash only with active student credit):** **Option 3 (Azure for Students `Standard_B2als_v2` 4 GiB VM)** running Docker Compose + Caddy TLS. Only use if Railway cash spend is disallowed and active student credit is confirmed in the Azure Portal.
 
 ---
@@ -118,6 +120,8 @@ Hard-enforced atomically inside Postgres (`reserve_spend` in `db/migrations/001_
 | Per run | `$0.25` | `RUN_SPEND_CAP_USD` |
 | Per UTC day | `$1.50` | `DAILY_SPEND_CAP_USD` |
 | Global lifetime | `$10.00` (logs `global_spend_alert` at 80% / `$8.00`) | `GLOBAL_SPEND_CAP_USD` |
+
+These limits apply to each estimate plus held and settled spend. They are not guaranteed provider bill limits.
 
 Additional guards:
 - `MAX_OUTPUT_TOKENS = 8000`, `DEFAULT_REASONING_EFFORT = "medium"`.
@@ -346,7 +350,7 @@ Verify every check prints `PASS` (or expected `SKIP` for `--probe-forged-x-real-
 The following could **not** be verified without live cloud access or account logins:
 
 - Actual account eligibility, billing-cycle reset date, and remaining credit balance for Railway, Neon, Azure for Students, and Vercel.
-- Live `X-Real-IP` spoofing resistance on Railway (verify post-deploy with `client_ip_resolved` logs and `scripts/smoke_live.py --probe-forged-x-real-ip`).
+- `X-Real-IP` spoofing on Railway: the probe passed on the contest deployment on 2026-12-29. Repeat it after any proxy or hosting change.
 - Live cold-start wake latency from Railway to Neon Free and actual active CU-hours / egress during judging.
 - Actual `Standard_B2als_v2` regional availability and exact billed disk/IP/egress meters in the entrant's Azure subscription.
 - Whether the entrant's legal/hackathon context satisfies Vercel Hobby's non-commercial terms (hosting web on Railway avoids this question).

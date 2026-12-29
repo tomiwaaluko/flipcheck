@@ -6,7 +6,7 @@
 
 ## 1. Held-Out Benchmark Design
 
-- **Corpus size:** 24 cases (12 real merged upstream `policyengine-us` defect fixes and 12 clean rules).
+- **Corpus size:** 24 cases (12 real merged upstream `policyengine-us` defect fixes and 12 cases with no known defect).
 - **Only reviewed test fixture shipped:** This public snapshot retains only `experiments/flipcheck-heldout/corpus/public/R16.json` for unit testing. Preset cases `R05` and `R12` load from `data/presets/`; cases `R10` and `R23` are excluded and replaced in unit tests by synthetic fixtures under `tests/fixtures/`. The remaining corpus files, sealed answer key, raw run outputs, and checkpoints are intentionally excluded from this snapshot.
 - **Role isolation:** Curator, builder, runner, and adjudicator roles were procedurally separated (not OS-sandboxed).
 - **Arms:**
@@ -70,7 +70,7 @@ No independent expert has checked these rules.
 
 - No accuracy claim on unseen rules.
 - No blind adjudication of the `346` candidate flags.
-- No live-model latency, schema compliance rate, or billed token cost from a deployed Flipcheck API call in this evaluation record.
+- The benchmark did not measure hosted model latency, billing or how often live drafts are valid. Separately, one hosted draft finished in 29.4 seconds with a recorded cost of $0.053. That is one working example, not a benchmark or a checked invoice.
 - No external user study or customer validation.
 
 Public link: <https://github.com/tomiwaaluko/flipcheck/blob/main/docs/EVALUATION-SUMMARY.md>
