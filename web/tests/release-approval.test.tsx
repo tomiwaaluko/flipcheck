@@ -45,7 +45,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, flipcheckApi: api, subscribeRunEvents };
 });
 
-import { ApiClientError, isSupportedStateCode } from "@/lib/api";
+import { ApiClientError, SubmissionIdempotencyTracker, hashRequestBody, isSupportedStateCode } from "@/lib/api";
+import { clearPendingIdempotency, readPendingIdempotency, savePendingIdempotency } from "@/lib/runStore";
+import { makeStep } from "./fixtures";
 
 const APPROVED_HASH = "a".repeat(64);
 const PENDING_IDEMPOTENCY_STORAGE_KEY = "flipcheck:pending-run-idempotency";
@@ -730,5 +732,267 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
     fireEvent.click(await screen.findByRole("button", { name: /View saved walkthrough/i }));
     expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
     expect(screen.queryByText(/No saved walkthrough was available for this example/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("Fix round 2: pending map in localStorage, durable run ID clear, APPROVAL_GATE, US recovery, active-run 402", () => {
+  it("keeps a localStorage pending map keyed by body hash so A -> B -> A reuses A's key, caps at 10, and drops entries older than 24h", () => {
+    const now = Date.now();
+    const tracker = new SubmissionIdempotencyTracker({
+      read: readPendingIdempotency,
+      save: savePendingIdempotency,
+      clear: clearPendingIdempotency,
+    });
+    const reqA = { ...REQUEST, use_cached_preset: false };
+    const reqB = { ...REQUEST, use_cached_preset: true };
+
+    const keyA = tracker.keyFor(reqA);
+    const keyB = tracker.keyFor(reqB);
+    expect(keyB).not.toBe(keyA);
+
+    // A fresh tracker (simulating another tab) reads localStorage at submit time and reuses A's key.
+    const otherTab = new SubmissionIdempotencyTracker({
+      read: readPendingIdempotency,
+      save: savePendingIdempotency,
+      clear: clearPendingIdempotency,
+    });
+    expect(otherTab.keyFor(reqA)).toBe(keyA);
+
+    // Explicit forceNew replaces only A's entry and leaves B's entry intact.
+    const newKeyA = otherTab.keyFor(reqA, { forceNew: true });
+    expect(newKeyA).not.toBe(keyA);
+    expect(otherTab.keyFor(reqB)).toBe(keyB);
+
+    // Stored JSON holds only hash, key, and createdAt (no rule text).
+    const raw = window.localStorage.getItem("flipcheck:pending-run-idempotency")!;
+    expect(raw).not.toContain(REQUEST.rule_text);
+
+    // Cap at 10 entries.
+    for (let i = 0; i < 12; i++) {
+      tracker.keyFor({ ...REQUEST, period: `2025-${String((i % 12) + 1).padStart(2, "0")}` });
+    }
+    const storedAfterCap = JSON.parse(window.localStorage.getItem("flipcheck:pending-run-idempotency")!);
+    expect(Array.isArray(storedAfterCap) ? storedAfterCap.length : Object.keys(storedAfterCap).length).toBeLessThanOrEqual(10);
+
+    // Drop entries older than 24 hours.
+    const expiredHash = hashRequestBody(reqA);
+    savePendingIdempotency({
+      key: "web-expired-key",
+      bodyHash: expiredHash,
+      createdAt: now - 25 * 60 * 60 * 1000,
+    });
+    expect(readPendingIdempotency(expiredHash)).toBeNull();
+  });
+
+  it("handles undefined payload in hashRequestBody without encoding the string 'undefined'", () => {
+    expect(hashRequestBody(undefined)).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  });
+
+  it("does not discard the replay key after successful create when URL and localStorage writes both fail", async () => {
+    const historySpy = vi.spyOn(window.history, "replaceState").mockImplementation(() => {
+      throw new Error("Blocked");
+    });
+    const originalSetItem = Storage.prototype.setItem;
+    const diskSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (this === window.localStorage) throw new Error("Blocked");
+      originalSetItem.call(this, key, value);
+    });
+    try {
+      api.createRun.mockResolvedValue(makeRun({ data_origin: "LIVE_ENGINE" }));
+      const view = render(<FlipcheckWorkspace />);
+      fireEvent.click(await screen.findByRole("button", { name: /Draft rule clauses live/i }));
+      expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+      view.unmount();
+
+      render(<FlipcheckWorkspace />);
+      fireEvent.click(await screen.findByRole("button", { name: /Draft rule clauses live/i }));
+      await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(2));
+      expect(api.createRun.mock.calls[1][1]).toBe(api.createRun.mock.calls[0][1]);
+    } finally {
+      diskSpy.mockRestore();
+      historySpy.mockRestore();
+    }
+  });
+
+  it("active-run redraft 402 shows the explicit new paid submission button while ordinary retry keeps the key", async () => {
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ data_origin: "RECORDED_TRACE" }));
+    api.createRun
+      .mockRejectedValueOnce(new ApiClientError(402, "SPEND_CAP_EXCEEDED", "Cap"))
+      .mockRejectedValueOnce(new ApiClientError(402, "SPEND_CAP_EXCEEDED", "Cap"))
+      .mockResolvedValueOnce(makeRun({ data_origin: "LIVE_ENGINE" }));
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Run live model draft \(calls paid model\)/i }));
+    expect(await screen.findByText(/spend cap stopped this draft/i)).toBeVisible();
+    const newPaidBtn = screen.getByRole("button", { name: /Start new submission \(new paid model call\)/i });
+    expect(newPaidBtn).toBeInTheDocument();
+    const firstKey = api.createRun.mock.calls[0][1];
+
+    // Ordinary retry keeps the key.
+    fireEvent.click(screen.getByRole("button", { name: /Run live model draft \(calls paid model\)/i }));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(2));
+    expect(api.createRun.mock.calls[1][1]).toBe(firstKey);
+
+    // Explicit new paid submission replaces the key.
+    fireEvent.click(screen.getByRole("button", { name: /Start new submission \(new paid model call\)/i }));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(3));
+    expect(api.createRun.mock.calls[2][1]).not.toBe(firstKey);
+  });
+
+  it("does not display another tab's approved fingerprint next to preserved dirty revision 1", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    const rev1 = makeCompilation({
+      rule: ["if", ["eq", ["var", "spm_unit_size"], 2], true, false],
+      open_questions: [],
+      checker_warnings: [],
+    });
+    const rev2Id = "44444444-4444-4444-4444-444444444444";
+    const rev2 = makeCompilation({ ...rev1, id: rev2Id, revision: 2, rule: ["if", true, false, true] });
+    const rev2Target: ExportBundle["target"] = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: rev2Id,
+      clauses: rev2.clauses,
+      rule: rev2.rule,
+      open_questions: [],
+      context_defaults: { state_code: "MS" },
+      output_variable: OUTPUT_VARIABLE,
+      input_fields: INPUT_FIELDS,
+      rule_text: REQUEST.rule_text,
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "MS",
+    };
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ active_compilation_id: COMPILATION_ID, approved_hash: null }));
+    api.getCompilation.mockImplementation(async (_r, id) => (id === rev2Id ? rev2 : rev1));
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+    fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), {
+      target: { value: '["if", true, 7777, false]' },
+    });
+
+    api.getRun.mockResolvedValue(makeRun({ active_compilation_id: rev2Id, approved_hash: APPROVED_HASH }));
+    api.getApproval.mockResolvedValue({ approval_hash: APPROVED_HASH, target: rev2Target });
+    await act(async () => {
+      capturedOnEvent!(makeStep({ step_type: "CHECK_AST", step_index: 2 }));
+    });
+
+    expect(screen.getByText(/no longer the run's active compilation/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Approve and lock this rule/i })).toBeDisabled();
+    expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument();
+  });
+
+  it("recovers an unapproved custom US run in a fresh browser without sending US as state_code and starts picker empty", async () => {
+    const comp = makeCompilation({
+      rule: ["if", ["eq", ["var", "spm_unit_size"], 2], true, false],
+      open_questions: [],
+      checker_warnings: [],
+    });
+    const recoveredTarget: ExportBundle["target"] = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: [],
+      context_defaults: { state_code: "CA" },
+      output_variable: OUTPUT_VARIABLE,
+      input_fields: INPUT_FIELDS,
+      rule_text: REQUEST.rule_text,
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "US",
+    };
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ jurisdiction: "US", case_id: null, approved_hash: null }));
+    api.getCompilation.mockResolvedValue(comp);
+    api.previewApproval.mockImplementation(async (_run, body) => {
+      if (body.context_defaults.state_code === "US") {
+        throw new ApiClientError(422, "VALIDATION_ERROR", "Not an evaluation state", { reason: "STATE_INVALID" });
+      }
+      return { approval_hash: APPROVED_HASH, target: recoveredTarget };
+    });
+
+    render(<FlipcheckWorkspace />);
+    const stateInput = await screen.findByLabelText(/State used in every test/i);
+    expect(stateInput).toHaveValue("");
+    expect(api.previewApproval).toHaveBeenCalled();
+    for (const call of api.previewApproval.mock.calls) {
+      expect(call[1].context_defaults.state_code).not.toBe("US");
+    }
+    expect(screen.getByRole("button", { name: /Preview approval fingerprint/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Approve and lock this rule/i })).toBeDisabled();
+    expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument();
+  });
+
+  it("refetches run on APPROVAL_GATE event and invalidates the old lock when another tab re-approves in a new state", async () => {
+    let capturedOnEvent: ((ev: ReturnType<typeof makeStep>) => void) | null = null;
+    subscribeRunEvents.mockImplementation((_runId, callbacks) => {
+      capturedOnEvent = callbacks.onEvent;
+      return () => {};
+    });
+
+    const comp = makeCompilation({
+      rule: ["if", ["eq", ["var", "spm_unit_size"], 2], true, false],
+      open_questions: [],
+      checker_warnings: [],
+    });
+    const msTarget: ExportBundle["target"] = {
+      schema_version: "2026-12-22.v3",
+      compilation_id: comp.id,
+      clauses: comp.clauses,
+      rule: comp.rule,
+      open_questions: [],
+      context_defaults: { state_code: "MS" },
+      output_variable: OUTPUT_VARIABLE,
+      input_fields: INPUT_FIELDS,
+      rule_text: REQUEST.rule_text,
+      sources: SOURCES,
+      period: "2026-10",
+      jurisdiction: "MS",
+    };
+
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ approved_hash: APPROVED_HASH }));
+    api.getCompilation.mockResolvedValue(comp);
+    api.getApproval.mockResolvedValue({ approval_hash: APPROVED_HASH, target: msTarget });
+
+    render(<FlipcheckWorkspace />);
+    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Approved and locked/i })).toBeVisible();
+    await waitFor(() => expect(capturedOnEvent).not.toBeNull());
+
+    const newHash = "b".repeat(64);
+    api.getRun.mockResolvedValue(makeRun({ approved_hash: newHash }));
+    api.getApproval.mockResolvedValue({
+      approval_hash: newHash,
+      target: { ...msTarget, context_defaults: { state_code: "GU" } },
+    });
+
+    await act(async () => {
+      capturedOnEvent!(
+        makeStep({
+          step_type: "APPROVAL_GATE",
+          step_index: 5,
+          payload: { approval_hash: newHash, compilation_id: COMPILATION_ID },
+        })
+      );
+    });
+
+    await waitFor(() => expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument());
   });
 });
