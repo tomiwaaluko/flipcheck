@@ -312,7 +312,7 @@ def row_to_compilation_response(row: dict[str, Any]) -> CompilationResponse:
         abstain=bool(row["abstain"]),
         abstain_reason=row["abstain_reason"] or "",
         clauses=[ClauseSpec.model_validate(c) for c in _loads_if_str(row["clauses_json"])],
-        rule=_loads_if_str(row["rule_ast_json"]),
+        rule=row["rule_ast_json"],
         open_questions=[OpenQuestion.model_validate(q) for q in _loads_if_str(row["open_questions_json"])],
         unmapped_sentences=[UnmappedSentence.model_validate(u) for u in _loads_if_str(row["unmapped_json"])],
         notes=row["notes"] or "",
@@ -371,42 +371,77 @@ def _read_evidence_snapshot(
     snapshot: Any, *, run_id: UUID, approval_hash: str, fingerprints: list[str], versions: list[str]
 ) -> dict[str, list[Any]]:
     """Return the recorded values per version, or refuse unless the snapshot is intact and matches these households."""
-    if isinstance(snapshot, dict) and snapshot.get("format") == _EVIDENCE_SNAPSHOT_FORMAT:
-        values = snapshot.get("values")
-        if (
-            snapshot.get("fingerprints") == fingerprints
-            and isinstance(values, dict)
-            and values.keys() == set(versions)
-            and all(
-                isinstance(column, list)
-                and len(column) == len(fingerprints)
-                and all(value is None or isinstance(value, (bool, int, float, str)) for value in column)
-                for column in values.values()
-            )
-            and snapshot.get("digest") == _evidence_digest(run_id, approval_hash, fingerprints, values)
-        ):
+    if (
+        isinstance(snapshot, dict)
+        and snapshot.keys() == {"format", "fingerprints", "values", "digest"}
+        and type(snapshot["format"]) is int
+        and snapshot["format"] == _EVIDENCE_SNAPSHOT_FORMAT
+        and snapshot["fingerprints"] == fingerprints
+        and isinstance(snapshot["values"], dict)
+        and snapshot["values"].keys() == set(versions)
+        and all(
+            isinstance(column, list)
+            and len(column) == len(fingerprints)
+            and all(value is None or isinstance(value, (bool, int, float, str)) for value in column)
+            for column in snapshot["values"].values()
+        )
+    ):
+        try:
+            values = normalize_json(snapshot["values"])
+        except ValueError:
+            raise _evidence_unverifiable(run_id) from None
+        if snapshot["digest"] == _evidence_digest(run_id, approval_hash, fingerprints, values):
             return values
     raise _evidence_unverifiable(run_id)
 
 
-def _findings_match_evidence(findings: list[FindingRow], households: list[dict[str, Any]]) -> bool:
-    """Check every finding side against the engine answers recorded for the same household."""
-    answers_by_inputs = {
-        canonical_json(household["inputs"]): {
-            result["engine_version"]: result["engine_answer"] for result in household["results"]
-        }
+def _findings_match_evidence(
+    findings: list[FindingRow], households: list[dict[str, Any]], preset_disclosure: str | None
+) -> bool:
+    """Check that findings agree with the approved rule and recorded answers, and cover every current difference."""
+    results_by_inputs = {
+        canonical_json(household["inputs"]): {result["engine_version"]: result for result in household["results"]}
         for household in households
     }
+    compared: set[str] = set()
+    uncovered: set[str] = set()
+    for key, results in results_by_inputs.items():
+        current = results[LIVE_ENGINE_VERSION]
+        if current["expected_answer"] is not None and current["engine_answer"] is not None:
+            compared.add(key)
+        if current["differs"]:
+            uncovered.add(key)
+    if compared and not findings:
+        return False
+
     for finding in findings:
-        for side, inputs in (("left", finding.left_inputs), ("right", finding.right_inputs)):
-            answers = answers_by_inputs.get(canonical_json(inputs))
-            if answers is None or not finding.engine_outputs.keys() <= answers.keys():
+        outputs = finding.engine_outputs
+        if any(not isinstance(sides, dict) or sides.keys() != {"left", "right"} for sides in outputs.values()):
+            return False
+        differs = {LIVE_ENGINE_VERSION: False, HISTORICAL_ENGINE_VERSION: False}
+        for side, inputs, expected in (
+            ("left", finding.left_inputs, finding.expected_left),
+            ("right", finding.right_inputs, finding.expected_right),
+        ):
+            key = canonical_json(inputs)
+            if key not in compared or not outputs.keys() <= results_by_inputs[key].keys():
                 return False
-            for version, answer in answers.items():
-                reported = finding.engine_outputs.get(version, {}).get(side)
-                if canonical_json(reported) != canonical_json(canonical_output_value(answer)):
+            uncovered.discard(key)
+            for version, result in results_by_inputs[key].items():
+                reported = outputs[version][side] if version in outputs else None
+                if canonical_json([expected, reported]) != canonical_json(
+                    [result["expected_answer"], result["engine_answer"]]
+                ):
                     return False
-    return True
+                differs[version] |= result["differs"]
+        label = ReviewLabel.MATCH
+        if differs[LIVE_ENGINE_VERSION]:
+            label = ReviewLabel.NEEDS_REVIEW
+        elif differs[HISTORICAL_ENGINE_VERSION] and preset_disclosure:
+            label = ReviewLabel.KNOWN_HISTORICAL_FIX
+        if finding.review_label is not label:
+            return False
+    return not uncovered
 
 
 def build_approval_target_from_rows(
@@ -418,7 +453,7 @@ def build_approval_target_from_rows(
         schema_version=CONTRACT_SCHEMA_VERSION,
         compilation_id=comp_row["id"],
         clauses=[ClauseSpec.model_validate(c) for c in _loads_if_str(comp_row["clauses_json"])],
-        rule=_loads_if_str(comp_row["rule_ast_json"]),
+        rule=comp_row["rule_ast_json"],
         open_questions=[OpenQuestion.model_validate(q) for q in _loads_if_str(comp_row["open_questions_json"])],
         context_defaults=context_defaults,
         output_variable=OutputVariableSpec.model_validate(_loads_if_str(run_row["output_var_json"])),
@@ -1143,7 +1178,7 @@ class WorkflowService:
             period=run_row["period"],
         )
         _validate_evaluation_scope(pseudo.input_fields, pseudo.output_variable.name, state_code)
-        rule = _loads_if_str(comp_row["rule_ast_json"])
+        rule = comp_row["rule_ast_json"]
         if rule is None:
             raise ApiError(422, "VALIDATION_ERROR", "A non-null compiled rule is required before approval.")
         if not comp_row["checker_valid"]:
@@ -1507,8 +1542,8 @@ class WorkflowService:
                     changed_field=row["changed_field"],
                     left_inputs=_loads_if_str(row["left_inputs_json"]),
                     right_inputs=_loads_if_str(row["right_inputs_json"]),
-                    expected_left=_loads_if_str(row["expected_left"]),
-                    expected_right=_loads_if_str(row["expected_right"]),
+                    expected_left=row["expected_left"],
+                    expected_right=row["expected_right"],
                     engine_outputs=_loads_if_str(row["engine_outputs_json"]),
                     review_label=review_label,
                     data_origin=DataOrigin(row["data_origin"]),
@@ -1595,8 +1630,15 @@ class WorkflowService:
         run_row, _comp_row, _app_row, target, is_preset, include_historical = await self._load_completed_export_context(
             run_id
         )
-        households = invoke_generate_households(self.core, target, is_preset=is_preset)
-        evaluate_rule, _meta = invoke_compile_expression(self.core, target.rule, target)
+        try:
+            households = invoke_generate_households(self.core, target, is_preset=is_preset)
+            evaluate_rule, _meta = invoke_compile_expression(self.core, target.rule, target)
+            fingerprints = [
+                compute_household_fingerprint(household.inputs, target.input_fields) for household in households
+            ]
+        except ValueError as exc:
+            logger.warning("evidence_households_not_reproducible: run_id=%s error=%s", run_id, type(exc).__name__)
+            raise _evidence_unverifiable(run_id) from exc
 
         recorded_versions = [LIVE_ENGINE_VERSION]
         if include_historical:
@@ -1608,20 +1650,20 @@ class WorkflowService:
                 SELECT payload_json
                 FROM run_steps
                 WHERE run_id = %s AND step_type = 'COMPLETE'
-                ORDER BY step_index DESC
-                LIMIT 1
+                LIMIT 2
                 """,
                 (run_id,),
             )
-            complete_step = await step_cur.fetchone()
-        complete_payload = _loads_if_str(complete_step["payload_json"]) if complete_step is not None else None
+            try:
+                complete_steps = await step_cur.fetchall()
+            except (ValueError, psycopg.DataError) as exc:
+                raise _evidence_unverifiable(run_id) from exc
+        complete_payload = complete_steps[0]["payload_json"] if len(complete_steps) == 1 else None
         observed = _read_evidence_snapshot(
             complete_payload.get(EVIDENCE_SNAPSHOT_KEY) if isinstance(complete_payload, dict) else None,
             run_id=run_id,
             approval_hash=run_row["approved_hash"],
-            fingerprints=[
-                compute_household_fingerprint(household.inputs, target.input_fields) for household in households
-            ],
+            fingerprints=fingerprints,
             versions=recorded_versions,
         )
 
@@ -1715,8 +1757,15 @@ class WorkflowService:
             return cached
 
         run_row, target, summary, archive_payload = await self._build_household_evidence(run_id)
-        bundle = await self._build_completed_bundle_from_context(run_id, run_row, target)
-        if not _findings_match_evidence(bundle.findings, archive_payload["households"]):
+        try:
+            bundle = await self._build_completed_bundle_from_context(run_id, run_row, target)
+            verified = _findings_match_evidence(
+                bundle.findings, archive_payload["households"], run_row["preset_disclosure"]
+            )
+        except (ValueError, psycopg.DataError) as exc:
+            logger.warning("evidence_findings_malformed: run_id=%s error=%s", run_id, type(exc).__name__)
+            raise _evidence_unverifiable(run_id) from exc
+        if not verified:
             raise _evidence_unverifiable(run_id)
         zip_bytes = build_export_zip(bundle, archive_payload)
 

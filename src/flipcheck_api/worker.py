@@ -91,17 +91,29 @@ def _current_rss_mb() -> float | None:
 
 
 def _normalize_engine_value(value: Any) -> Any:
-    """Convert numpy scalars or enum wrappers to plain JSON-serializable Python values."""
+    """Convert numpy scalars or enum wrappers to one plain JSON scalar, or raise ValueError."""
     if isinstance(value, dict) and "_enum_name" in value:
-        return value["_enum_name"]
+        return _normalize_engine_value(value["_enum_name"])
     if hasattr(value, "item") and callable(value.item):
-        try:
-            return _normalize_engine_value(value.item())
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            value = value.item()
     if isinstance(value, (list, tuple)) and len(value) == 1:
         return _normalize_engine_value(value[0])
-    return normalize_json(value)
+    normalized = normalize_json(value)
+    if normalized is not None and not isinstance(normalized, (bool, int, float, str)):
+        raise ValueError("engine output is not a single JSON value")
+    return normalized
+
+
+def _usable_cached_values(rows: list[dict[str, Any]]) -> dict[str, Scalar]:
+    """Map fingerprints to stored outputs in the live form, leaving out any that cannot take it."""
+    values: dict[str, Scalar] = {}
+    for row in rows:
+        with contextlib.suppress(ValueError):
+            value = _normalize_engine_value(row["output_json"])
+            if value is not None:
+                values[row["household_fingerprint"]] = value
+    return values
 
 
 def _group_chunks(
@@ -472,10 +484,7 @@ class EngineWorker:
                     """,
                     (LIVE_ENGINE_VERSION, target.period, target.output_variable.name, all_fps),
                 )
-                cached_by_fp = {
-                    r["household_fingerprint"]: _loads_if_str(r["output_json"])
-                    for r in await cached_cur.fetchall()
-                }
+                cached_by_fp = _usable_cached_values(await cached_cur.fetchall())
                 await append_run_step(
                     conn,
                     run_id=run_id,
@@ -539,6 +548,9 @@ class EngineWorker:
                                 normalized_val = _normalize_engine_value(res.value)
                             except ValueError as norm_exc:
                                 rejected.append({"household_id": hid, "error": str(norm_exc)[:200]})
+                                continue
+                            if normalized_val is None:
+                                rejected.append({"household_id": hid, "error": "null output"})
                                 continue
                             engine_values[hid] = normalized_val
                             accepted_rows.append((fp_lookup[hid], normalized_val))
@@ -790,10 +802,7 @@ class EngineWorker:
                 """,
                 (target.period, target.output_variable.name, all_fps),
             )
-            hist_by_fp = {
-                r["household_fingerprint"]: _loads_if_str(r["output_json"])
-                for r in await cur.fetchall()
-            }
+            hist_by_fp = _usable_cached_values(await cur.fetchall())
         return {hh.id: hist_by_fp[fp_by_id[hh.id]] for hh in households if fp_by_id[hh.id] in hist_by_fp}
 
     def _attach_historical_outputs(
