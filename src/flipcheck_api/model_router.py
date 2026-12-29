@@ -31,6 +31,9 @@ DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 ANTHROPIC_VERSION = "2026-10-21"
 ONE_MILLION = Decimal("1000000")
 QUANT_6 = Decimal("0.000001")
+# Far above any model's context window; a larger count is not a real token count.
+MAX_PLAUSIBLE_TOKENS = 10_000_000
+TRUNCATED_STOP_REASONS = frozenset({"max_tokens", "length", "MAX_TOKENS"})
 
 # Verified against official Anthropic, OpenAI, and Google documentation (USD per 1M tokens).
 # Haiku 5.5 uses <= 100k vs > 100k prompt length tiers; OpenAI Sol/Terra use <= 272k vs > 272k.
@@ -189,6 +192,33 @@ class ModelCallError(ApiError):
 
     def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(status_code=502, code="MODEL_PROVIDER_ERROR", message=message, details=details)
+
+
+class ProviderResponseError(ValueError):
+    """A provider response without a usable draft. Carries a reason code, never provider text."""
+
+    def __init__(self, message: str, code: str = "INVALID_PAYLOAD") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _check_stop_reason(field: str, value: Any, expected: str) -> None:
+    if value is None or value == expected:
+        return
+    truncated = isinstance(value, str) and value in TRUNCATED_STOP_REASONS
+    raise ProviderResponseError(
+        f"Provider response has an unusable {field}",
+        "TRUNCATED_OUTPUT" if truncated else "INCOMPLETE_OUTPUT",
+    )
+
+
+def _token_count(value: Any) -> int | None:
+    """Return a provider token count (absent counts as 0), or None when it is impossible."""
+    if value is None:
+        return 0
+    if type(value) is int and 0 <= value <= MAX_PLAUSIBLE_TOKENS:
+        return value
+    return None
 
 
 _SCHEMA_OVERHEAD_BYTES = len(
@@ -449,50 +479,66 @@ class ModelRouter:
         }
         return url, headers, body
 
-    def _extract_usage_tokens(self, provider: str, data: dict[str, Any]) -> tuple[int, int, int, int, int] | None:
+    def _extract_usage_tokens(self, provider: str, data: Any) -> tuple[int, int, int, int, int] | None:
+        """Return (input, output, cache write 5m, cache read, cache write 1h), or None when usage is unusable.
+
+        A successful call always bills some input and some output, so a missing, zero or
+        impossible count means the real charge is unknown.
+        """
+        usage = data.get("usageMetadata" if provider == "google" else "usage") if isinstance(data, dict) else None
+        if not isinstance(usage, dict):
+            return None
+
+        def nested(name: str) -> dict[str, Any]:
+            value = usage.get(name)
+            return value if isinstance(value, dict) else {}
+
         if provider == "anthropic":
-            usage = data.get("usage")
-            if not isinstance(usage, dict):
-                return None
-            in_tok = int(usage.get("input_tokens") or 0)
-            out_tok = int(usage.get("output_tokens") or 0)
-            cw_total = int(usage.get("cache_creation_input_tokens") or 0)
-            cw_detail = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
-            cw_1h = int((cw_detail or {}).get("ephemeral_1h_input_tokens") or 0)
-            cw_5m = max(0, cw_total - cw_1h) if cw_total >= cw_1h else cw_total
-            cr_tok = int(usage.get("cache_read_input_tokens") or 0)
-            return in_tok, out_tok, cw_5m, cr_tok, cw_1h
+            raw = (
+                usage.get("input_tokens"),
+                usage.get("output_tokens"),
+                usage.get("cache_creation_input_tokens"),
+                usage.get("cache_read_input_tokens"),
+                nested("cache_creation").get("ephemeral_1h_input_tokens"),
+            )
+        elif provider == "openai":
+            raw = (
+                usage.get("prompt_tokens"),
+                usage.get("completion_tokens"),
+                None,
+                nested("prompt_tokens_details").get("cached_tokens"),
+                None,
+            )
+        elif provider == "google":
+            raw = (
+                usage.get("promptTokenCount"),
+                usage.get("candidatesTokenCount"),
+                None,
+                usage.get("cachedContentTokenCount"),
+                None,
+            )
+        else:
+            return None
 
-        if provider == "openai":
-            usage = data.get("usage")
-            if not isinstance(usage, dict):
-                return None
-            prompt_tok = int(usage.get("prompt_tokens") or 0)
-            out_tok = int(usage.get("completion_tokens") or 0)
-            details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
-            cr_tok = int((details or {}).get("cached_tokens") or 0)
-            in_tok = max(0, prompt_tok - cr_tok)
-            return in_tok, out_tok, 0, cr_tok, 0
-
-        if provider == "google":
-            usage = data.get("usageMetadata")
-            if not isinstance(usage, dict):
-                return None
-            prompt_tok = int(usage.get("promptTokenCount") or 0)
-            out_tok = int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0)
-            cr_tok = int(usage.get("cachedContentTokenCount") or 0)
-            in_tok = max(0, prompt_tok - cr_tok)
-            return in_tok, out_tok, 0, cr_tok, 0
-
-        return None
+        counts = [_token_count(value) for value in raw]
+        thoughts = _token_count(usage.get("thoughtsTokenCount")) if provider == "google" else 0
+        if thoughts is None or any(count is None for count in counts):
+            return None
+        in_tok, out_tok, cw_total, cr_tok, cw_1h = (count or 0 for count in counts)
+        out_tok += thoughts
+        if provider != "anthropic":
+            # These providers include cached tokens in the prompt count.
+            in_tok -= cr_tok
+        cw_5m = cw_total - cw_1h
+        if in_tok < 0 or cw_5m < 0 or out_tok == 0 or in_tok + cw_total + cr_tok == 0:
+            return None
+        return in_tok, out_tok, cw_5m, cr_tok, cw_1h
 
     def _parse_provider_response(
         self, candidate: ModelCandidate, data: dict[str, Any]
     ) -> tuple[CompilationPayload, int, int, int, int, int]:
         if candidate.provider == "anthropic":
-            stop_reason = data.get("stop_reason")
-            if stop_reason is not None and stop_reason != "end_turn":
-                raise ValueError(f"Anthropic response stopped with stop_reason={stop_reason!r}")
+            _check_stop_reason("stop_reason", data.get("stop_reason"), "end_turn")
             blocks = data.get("content") or []
             text_parts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
             if not text_parts:
@@ -505,9 +551,7 @@ class ModelRouter:
             choices = data.get("choices") or []
             if not choices:
                 raise ValueError("OpenAI response missing choices")
-            finish_reason = choices[0].get("finish_reason")
-            if finish_reason is not None and finish_reason != "stop":
-                raise ValueError(f"OpenAI response stopped with finish_reason={finish_reason!r}")
+            _check_stop_reason("finish_reason", choices[0].get("finish_reason"), "stop")
             raw_text = choices[0]["message"]["content"]
             in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._extract_usage_tokens("openai", data) or (0, 0, 0, 0, 0)
             return _decode_compilation_payload(raw_text), in_tok, out_tok, cw_tok, cr_tok, cw_1h
@@ -516,9 +560,7 @@ class ModelRouter:
             cands = data.get("candidates") or []
             if not cands:
                 raise ValueError("Google response missing candidates")
-            finish_reason = cands[0].get("finishReason")
-            if finish_reason is not None and finish_reason != "STOP":
-                raise ValueError(f"Google response stopped with finishReason={finish_reason!r}")
+            _check_stop_reason("finishReason", cands[0].get("finishReason"), "STOP")
             parts = cands[0].get("content", {}).get("parts", [])
             raw_text = "".join(
                 p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")
@@ -539,12 +581,18 @@ class ModelRouter:
             raise ModelCallError("No model provider API keys are configured.")
 
         last_spend_reason: str | None = None
-        last_error: str | None = None
+        failures: list[str] = []
         client_owned = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=self.timeout_seconds)
 
         try:
             for index, candidate in enumerate(self.candidates):
+                label = f"{candidate.provider}/{candidate.model_id}"
+                if (candidate.provider.strip().lower(), candidate.model_id.strip().lower()) not in MODEL_PRICING:
+                    # A price-table gap is a configuration error, so stop instead of silently using the fallback.
+                    failures.append(f"{label} not sent UNKNOWN_PRICE")
+                    logger.error("model_call_unknown_price: %s", failures[-1])
+                    break
                 estimated_usd = estimate_call_cost_usd(
                     candidate.provider,
                     candidate.model_id,
@@ -581,98 +629,98 @@ class ModelRouter:
                     url, headers, body = self._build_google_request(candidate, system_prompt, user_prompt)
                 else:
                     await self.spend_guard.release_spend(reservation_id=res_id)
-                    last_error = f"Unsupported provider {candidate.provider}"
+                    failures.append(f"{label} not sent UNSUPPORTED_PROVIDER")
                     continue
 
                 try:
                     resp = await client.post(url, headers=headers, json=body, timeout=self.timeout_seconds)
-                except httpx.TimeoutException as exc:
+                except httpx.TimeoutException:
                     await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
-                    last_error = f"{candidate.provider}/{candidate.model_id} timeout: {exc}"
-                    logger.warning("model_call_timeout: %s", last_error)
+                    failures.append(f"{label} no response TIMEOUT")
+                    logger.warning("model_call_timeout: %s", failures[-1])
                     continue
-                except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
-                    await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
-                    last_error = f"{candidate.provider}/{candidate.model_id} transport error after request was sent: {exc}"
-                    logger.warning("model_call_transport_error_unknown_outcome: %s", last_error)
-                    continue
-                except httpx.HTTPError as exc:
+                except (httpx.ConnectError, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.LocalProtocolError):
                     await self.spend_guard.release_spend(reservation_id=res_id)
-                    last_error = f"{candidate.provider}/{candidate.model_id} transport error: {exc}"
-                    logger.warning("model_call_transport_error: %s", last_error)
+                    failures.append(f"{label} no response NOT_SENT")
+                    logger.warning("model_call_transport_error: %s", failures[-1])
+                    continue
+                except httpx.HTTPError:
+                    # The request may have reached the provider, so the outcome and the charge are unknown.
+                    await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
+                    failures.append(f"{label} no response CONNECTION_LOST")
+                    logger.warning("model_call_transport_error_unknown_outcome: %s", failures[-1])
                     continue
 
                 latency_ms = max(0, int((time.monotonic() - started) * 1000))
 
-                if resp.status_code == 429 or resp.status_code >= 500:
-                    await self.spend_guard.release_spend(reservation_id=res_id)
-                    last_error = f"{candidate.provider}/{candidate.model_id} HTTP {resp.status_code}"
-                    logger.warning("model_call_retryable_status: %s", last_error)
-                    continue
-
                 if resp.status_code >= 400:
                     await self.spend_guard.release_spend(reservation_id=res_id)
-                    last_error = f"{candidate.provider}/{candidate.model_id} HTTP {resp.status_code}: {resp.text[:300]}"
-                    logger.error("model_call_client_error: %s", last_error)
+                    if resp.status_code == 429:
+                        code = "RATE_LIMITED"
+                    elif resp.status_code >= 500:
+                        code = "PROVIDER_UNAVAILABLE"
+                    else:
+                        code = "REQUEST_REJECTED"
+                    failures.append(f"{label} HTTP {resp.status_code} {code}")
+                    logger.warning("model_call_error_status: %s", failures[-1])
                     continue
 
+                payload: CompilationPayload | None = None
+                usage: tuple[int, int, int, int, int] | None = None
+                failure_code = "INVALID_PAYLOAD"
                 try:
                     raw_json = resp.json()
-                    payload, in_tok, out_tok, cw_tok, cr_tok, cw_1h = self._parse_provider_response(candidate, raw_json)
-                except Exception as exc:
-                    # The provider responded 200 OK and likely billed us; settle conservatively.
-                    fallback_cost = estimated_usd
-                    try:
-                        parsed_json = resp.json()
-                        usage_tuple = self._extract_usage_tokens(candidate.provider, parsed_json)
-                        if usage_tuple is not None:
-                            u_in, u_out, u_cw, u_cr, u_cw1h = usage_tuple
-                            if u_in or u_out or u_cw or u_cr or u_cw1h:
-                                fallback_cost = compute_actual_cost_usd(
-                                    candidate.provider,
-                                    candidate.model_id,
-                                    input_tokens=u_in,
-                                    output_tokens=u_out,
-                                    cache_creation_input_tokens=u_cw,
-                                    cache_read_input_tokens=u_cr,
-                                    cache_creation_1h_input_tokens=u_cw1h,
-                                )
-                    except Exception:
-                        pass
-                    await self.spend_guard.settle_spend(reservation_id=res_id, actual_usd=fallback_cost)
-                    last_error = f"{candidate.provider}/{candidate.model_id} invalid JSON payload: {exc}"
-                    logger.warning("model_call_invalid_payload: %s", last_error)
+                    usage = self._extract_usage_tokens(candidate.provider, raw_json)
+                    payload = self._parse_provider_response(candidate, raw_json)[0]
+                except ProviderResponseError as exc:
+                    failure_code = exc.code
+                except Exception:
+                    # Parser errors quote the provider body, so only the reason code is kept.
+                    pass
+
+                # The provider answered and likely billed us, whether or not the draft is usable.
+                in_tok, out_tok, cw_tok, cr_tok, cw_1h = usage or (0, 0, 0, 0, 0)
+                if usage is None:
+                    await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
+                    cost_usd = estimated_usd
+                    logger.warning("model_call_usage_unusable: %s held_usd=%s", label, estimated_usd)
+                else:
+                    cost_usd = compute_actual_cost_usd(
+                        candidate.provider,
+                        candidate.model_id,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        cache_creation_input_tokens=cw_tok,
+                        cache_read_input_tokens=cr_tok,
+                        cache_creation_1h_input_tokens=cw_1h,
+                    )
+                    await self.spend_guard.settle_spend(reservation_id=res_id, actual_usd=cost_usd)
+
+                if payload is None:
+                    failures.append(f"{label} HTTP {resp.status_code} {failure_code}")
+                    logger.warning("model_call_invalid_payload: %s", failures[-1])
                     continue
 
-                actual_usd = compute_actual_cost_usd(
-                    candidate.provider,
-                    candidate.model_id,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    cache_creation_input_tokens=cw_tok,
-                    cache_read_input_tokens=cr_tok,
-                    cache_creation_1h_input_tokens=cw_1h,
-                )
-                await self.spend_guard.settle_spend(reservation_id=res_id, actual_usd=actual_usd)
                 return ModelCompileOutcome(
                     payload=payload,
                     provider=candidate.provider,
                     model_id=candidate.model_id,
                     input_tokens=in_tok + cw_tok + cw_1h + cr_tok,
                     output_tokens=out_tok,
-                    cost_usd=actual_usd,
+                    cost_usd=cost_usd,
                     latency_ms=latency_ms,
                     fallback_used=index > 0,
                 )
 
-            if last_spend_reason is not None and last_error is None:
+            failure_text = "; ".join(failures)
+            if last_spend_reason is not None and not failures:
                 raise SpendCapExceededError(last_spend_reason)
-            if last_spend_reason is not None and last_error is not None:
+            if last_spend_reason is not None:
                 raise SpendCapExceededError(
                     last_spend_reason,
-                    message=f"Model call failed ({last_error}) and fallback hit spend cap ({last_spend_reason})",
+                    message=f"Model call failed ({failure_text}) and fallback hit spend cap ({last_spend_reason})",
                 )
-            raise ModelCallError(last_error or "All model providers failed.")
+            raise ModelCallError(failure_text or "All model providers failed.")
         finally:
             if client_owned:
                 await client.aclose()
