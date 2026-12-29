@@ -409,11 +409,11 @@ async def test_server_side_preset_matching_n5(db):
             json=make_run_request_dict(rule_text="Spoofed text", use_cached_preset=True),
             headers={"Idempotency-Key": "preset-spoof"},
         )
-        assert r_spoof.status_code == 201
-        assert r_spoof.json()["data_origin"] == "LIVE_ENGINE"
+        assert r_spoof.status_code == 422
+        assert r_spoof.json()["details"]["reason"] == "CACHED_PRESET_MISS"
         async with db.connection() as conn:
             cur = await conn.execute("SELECT COUNT(*) AS cnt FROM spend_ledger")
-            assert (await cur.fetchone())["cnt"] == 1
+            assert (await cur.fetchone())["cnt"] == 0
 
 
 @pytest.mark.asyncio
