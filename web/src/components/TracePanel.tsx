@@ -107,6 +107,8 @@ function summarizePayload(step: RunStepEvent, origins: Record<string, SourceOrig
 }
 
 export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilationOrigins = {} }: TracePanelProps) {
+  // The stream ends by itself after the final step. Without that step, "closed" is still a problem.
+  const runFinished = steps.some((step) => step.step_type === "COMPLETE" && step.status === "COMPLETE");
   const sseLabel =
     sseState === "connected"
       ? "connected"
@@ -115,7 +117,9 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
         : sseState === "reconnecting"
           ? "reconnecting"
           : sseState === "closed"
-            ? "closed"
+            ? runFinished
+              ? "run finished"
+              : "closed"
             : "waiting";
 
   return (

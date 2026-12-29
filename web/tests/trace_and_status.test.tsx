@@ -127,3 +127,12 @@ describe("TransparencyBar status and testing badge (D6, D8)", () => {
     expect(screen.getByText(/engine answers computed live in this run/)).toBeInTheDocument();
   });
 });
+
+it.each([
+  ["COMPLETE", "COMPLETE", /Live feed: run finished/],
+  ["ENGINE_CHUNK", "COMPLETE", /Live feed: closed/],
+  ["ERROR", "FAILED", /Live feed: closed/],
+] as const)("closed feed whose last step is %s %s", (step_type, status, label) => {
+  render(<TracePanel steps={[makeStep({ step_type, status })]} sseState="closed" lastEventId={9} onReconnect={() => {}} />);
+  expect(screen.getByText(label)).toBeVisible();
+});
