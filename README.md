@@ -31,7 +31,7 @@ The approved rule says the answer should flip. The calculator's answer does not.
 - API: https://flipcheck-api.up.railway.app
 - Evaluation: [summary in this repository](docs/EVALUATION-SUMMARY.md)
 
-**Status on 2026-12-29:** tested locally in Docker; no public deployment has been verified and the app has not yet made a live model call.
+**Status on 2026-12-29:** the public deployment on Railway passed its smoke checks on all three saved examples. The deployed app has not yet made a live model call.
 
 ## Two-minute tour
 
