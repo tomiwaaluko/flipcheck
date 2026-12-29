@@ -4,7 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { AgplFooter, AgplSourceControls } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
-import { ExecutionFindingsPanel, type ZipDownloadOutcome } from "@/components/ExecutionFindingsPanel";
+import {
+  ExecutionFindingsPanel,
+  type CoverageFetchStatus,
+  type ZipDownloadOutcome,
+} from "@/components/ExecutionFindingsPanel";
 import { HonestyBanner } from "@/components/HonestyBanner";
 import { LinkifiedText } from "@/components/LinkifiedText";
 import { RuleSetupPanel } from "@/components/RuleSetupPanel";
@@ -15,7 +19,6 @@ import {
   SubmissionIdempotencyTracker,
   flipcheckApi,
   formatValidationReason,
-  nullIfNotFound,
   subscribeRunEvents,
 } from "@/lib/api";
 import { friendlyApiError } from "@/lib/copy";
@@ -217,7 +220,12 @@ export function FlipcheckWorkspace() {
   const [steps, setSteps] = useState<RunStepEvent[]>([]);
   const [job, setJob] = useState<EngineJobResponse | null>(null);
   const [findings, setFindings] = useState<FindingRow[]>([]);
+  const [findingsStatus, setFindingsStatus] = useState<CoverageFetchStatus>("idle");
+  const [findingsError, setFindingsError] = useState<string | null>(null);
   const [householdSummary, setHouseholdSummary] = useState<HouseholdSummaryResponse | null>(null);
+  const [householdSummaryStatus, setHouseholdSummaryStatus] = useState<CoverageFetchStatus>("idle");
+  const [householdSummaryError, setHouseholdSummaryError] = useState<string | null>(null);
+  const [householdSummaryErrorReason, setHouseholdSummaryErrorReason] = useState<string | null>(null);
   const [presetExtras, setPresetExtras] = useState<PresetExtrasResponse | null>(null);
   const [extrasState, setExtrasState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [compilationOrigins, setCompilationOrigins] = useState<Record<string, SourceOrigin>>({});
@@ -259,6 +267,9 @@ export function FlipcheckWorkspace() {
   const screenUnsavedEditsRef = useRef(false);
   const lastSyncedServerApprovalHashRef = useRef<string | null>(null);
   const restoreSeqRef = useRef(0);
+  const completionGenRef = useRef(0);
+  const completionInFlightRef = useRef<{ runId: string; gen: number } | null>(null);
+  const completionAttemptedRef = useRef<string | null>(null);
   const requestedOriginsRef = useRef<Set<string>>(new Set());
   const engineRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const engineRetryAttemptsRef = useRef(0);
@@ -377,9 +388,89 @@ export function FlipcheckWorkspace() {
     setScreenStateCode(nextState);
   }, []);
 
+  const resetCompletionState = useCallback(() => {
+    completionGenRef.current += 1;
+    completionInFlightRef.current = null;
+    completionAttemptedRef.current = null;
+    setFindings([]);
+    setFindingsStatus("idle");
+    setFindingsError(null);
+    setHouseholdSummary(null);
+    setHouseholdSummaryStatus("idle");
+    setHouseholdSummaryError(null);
+    setHouseholdSummaryErrorReason(null);
+  }, []);
+
+  const loadCompletionEvidence = useCallback(
+    async (runId: string, options: { force?: boolean; seq?: number } = {}) => {
+      const seq = options.seq ?? restoreSeqRef.current;
+      if (!options.force && completionInFlightRef.current?.runId === runId) return;
+      if (!options.force && completionAttemptedRef.current === runId) return;
+
+      const gen = ++completionGenRef.current;
+      completionInFlightRef.current = { runId, gen };
+      completionAttemptedRef.current = runId;
+      const isStale = () =>
+        restoreSeqRef.current !== seq ||
+        activeRunIdRef.current !== runId ||
+        completionGenRef.current !== gen;
+
+      setFindingsStatus("loading");
+      setFindingsError(null);
+      setHouseholdSummaryStatus("loading");
+      setHouseholdSummaryError(null);
+      setHouseholdSummaryErrorReason(null);
+
+      const [findingsResult, summaryResult] = await Promise.allSettled([
+        flipcheckApi.getFindings(runId),
+        flipcheckApi.getHouseholdSummary(runId),
+      ]);
+
+      if (isStale()) return;
+      completionInFlightRef.current = null;
+
+      if (findingsResult.status === "fulfilled") {
+        setFindings(findingsResult.value);
+        setFindingsStatus("ready");
+      } else {
+        setFindings([]);
+        setFindingsStatus("error");
+        setFindingsError(formatError(findingsResult.reason));
+      }
+
+      if (summaryResult.status === "fulfilled") {
+        const summary = summaryResult.value;
+        if (summary.run_id !== runId) {
+          setHouseholdSummary(null);
+          setHouseholdSummaryStatus("error");
+          setHouseholdSummaryError("The server returned a household summary for a different run.");
+          setHouseholdSummaryErrorReason(null);
+        } else {
+          setHouseholdSummary(summary);
+          setHouseholdSummaryStatus("ready");
+          setHouseholdSummaryError(null);
+          setHouseholdSummaryErrorReason(null);
+        }
+      } else {
+        const err = summaryResult.reason;
+        const reason =
+          err instanceof ApiClientError && typeof err.details?.reason === "string"
+            ? err.details.reason
+            : null;
+        setHouseholdSummary(null);
+        setHouseholdSummaryStatus("error");
+        setHouseholdSummaryError(formatError(err));
+        setHouseholdSummaryErrorReason(reason);
+      }
+    },
+    []
+  );
+
   const clearRunState = useCallback(() => {
     setActiveRequest(null);
     setRun(null);
+    activeRunIdRef.current = null;
+    runStatusRef.current = null;
     setCompilation(null);
     setApprovalPreview(null);
     setApprovedStateCode(null);
@@ -391,8 +482,7 @@ export function FlipcheckWorkspace() {
     setLastLockedHash(null);
     setSteps([]);
     setJob(null);
-    setFindings([]);
-    setHouseholdSummary(null);
+    resetCompletionState();
     setCompilationOrigins({});
     requestedOriginsRef.current = new Set();
     setSseState("idle");
@@ -402,7 +492,7 @@ export function FlipcheckWorkspace() {
     setNewSubmissionOffer(null);
     setGateError(null);
     setExecError(null);
-  }, []);
+  }, [resetCompletionState]);
 
   /** Loads a whole check back from the API: status, rule draft, approval, progress and results. */
   const restoreRun = useCallback(
@@ -418,7 +508,6 @@ export function FlipcheckWorkspace() {
         const latestJob = JOB_RUN_STATUSES.has(latestRun.status)
           ? await flipcheckApi.getJob(runId).catch(() => null)
           : null;
-        const latestFindings = latestRun.status === "COMPLETE" ? await flipcheckApi.getFindings(runId) : [];
         const details = await recoverRunDetails(latestRun, comp);
         if (seq !== restoreSeqRef.current) return;
 
@@ -434,10 +523,14 @@ export function FlipcheckWorkspace() {
         screenUnsavedEditsRef.current = false;
         lastSyncedServerApprovalHashRef.current = details.preview?.approval_hash ?? null;
         setJob(latestJob);
-        setFindings(latestFindings);
+        activeRunIdRef.current = runId;
+        runStatusRef.current = latestRun.status;
         setRun(latestRun);
         writeRunParam(runId);
         rememberLastRunId(runId);
+        if (latestRun.status === "COMPLETE") {
+          void loadCompletionEvidence(runId, { force: true, seq });
+        }
       } catch (err) {
         if (seq !== restoreSeqRef.current) return;
         const missing = err instanceof ApiClientError && (err.status === 404 || err.status === 422);
@@ -467,7 +560,7 @@ export function FlipcheckWorkspace() {
         if (seq === restoreSeqRef.current) setRestorePhase("ready");
       }
     },
-    [clearRunState, recordCompilation]
+    [clearRunState, loadCompletionEvidence, recordCompilation]
   );
 
   // On load: open the check named in the address bar, or else the last one this browser had open.
@@ -536,9 +629,7 @@ export function FlipcheckWorkspace() {
         }
       }
       if (latestRun.status === "COMPLETE") {
-        const f = await flipcheckApi.getFindings(runId);
-        if (isStale()) return;
-        setFindings(f);
+        void loadCompletionEvidence(runId, { seq });
       }
       if (!latestRun.approved_hash) {
         if (lastSyncedServerApprovalHashRef.current !== null || compilationChanged) {
@@ -564,7 +655,7 @@ export function FlipcheckWorkspace() {
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
       }
     },
-    [recordCompilation]
+    [loadCompletionEvidence, recordCompilation]
   );
 
   // SSE subscription with Last-Event-ID reconnect
@@ -648,9 +739,7 @@ export function FlipcheckWorkspace() {
             setJob(latestJob);
             setRun(latestRun);
             if (latestRun.status === "COMPLETE") {
-              const f = await flipcheckApi.getFindings(runId);
-              if (isStale()) return;
-              setFindings(f);
+              void loadCompletionEvidence(runId, { seq });
             }
           } catch {
             // Ignore transient polling error; SSE/next tick retries
@@ -664,7 +753,7 @@ export function FlipcheckWorkspace() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [run?.id, run?.status, syncRunAndArtifacts]);
+  }, [run?.id, run?.status, loadCompletionEvidence, syncRunAndArtifacts]);
 
   // Who wrote the first draft: read the drafted revision itself, so the live feed never guesses.
   useEffect(() => {
@@ -714,24 +803,6 @@ export function FlipcheckWorkspace() {
       cancelled = true;
     };
   }, [runCaseId]);
-
-  // Household-level counts exist once the tests are complete
-  const completedRunId = run?.status === "COMPLETE" ? run.id : null;
-  useEffect(() => {
-    setHouseholdSummary(null);
-    if (!completedRunId) return;
-    let cancelled = false;
-    nullIfNotFound(flipcheckApi.getHouseholdSummary(completedRunId))
-      .then((summary) => {
-        if (!cancelled) setHouseholdSummary(summary);
-      })
-      .catch(() => {
-        // The pair table still shows; only the household counts are left out.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [completedRunId]);
 
   async function handleStartRun(
     request: RunCreateRequest,
@@ -1025,9 +1096,7 @@ export function FlipcheckWorkspace() {
       setJob(latestJob);
       setRun(latestRun);
       if (latestRun.status === "COMPLETE") {
-        const f = await flipcheckApi.getFindings(targetRunId);
-        if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-        setFindings(f);
+        await loadCompletionEvidence(targetRunId, { force: true, seq });
       }
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
@@ -1323,6 +1392,11 @@ export function FlipcheckWorkspace() {
                     onDownloadBundle={handleDownloadBundle}
                     onDownloadZip={handleDownloadZip}
                     householdSummary={householdSummary}
+                    findingsStatus={findingsStatus}
+                    findingsError={findingsError}
+                    householdSummaryStatus={householdSummaryStatus}
+                    householdSummaryError={householdSummaryError}
+                    householdSummaryErrorReason={householdSummaryErrorReason}
                     olderComparison={olderComparison}
                     approvalMatchesScreen={approvedMatchesScreen}
                     clauses={approvalPreview?.target.clauses ?? compilation?.clauses}

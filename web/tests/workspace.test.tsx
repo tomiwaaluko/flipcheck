@@ -174,7 +174,7 @@ describe("opening a check from its link (D1)", () => {
     expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("NJ");
     expect(screen.getByText("pair-0000")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Tests complete/ })).toBeDisabled();
-    expect(await screen.findByText("252 households were tested")).toBeInTheDocument();
+    expect(await screen.findByText("252 households were generated")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download evidence package (.zip)" })).toBeEnabled();
     // The live feed is re-attached to the restored run from the beginning.
     expect(subscribeRunEvents).toHaveBeenCalledWith(RUN_ID, expect.anything(), expect.objectContaining({ initialLastEventId: null }));
