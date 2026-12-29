@@ -16,7 +16,6 @@ export interface ExtractedThreshold {
 }
 
 export interface NullBranchInfo {
-  path: number[];
   pathLabel: string;
   conditionSummary: string;
   branchSide: "then" | "else" | "root";
@@ -337,15 +336,16 @@ export function summarizeClauseCompilation(
 }
 
 /**
- * Find undecided (`null`) branches inside the rule AST.
+ * Find undecided (`null`) outcome branches inside the rule AST.
+ * Only outcome positions (root and `if` then/else branches) are inspected;
+ * operator operands (e.g. `eq(var(age), null)`) and `coalesce` sentinels are ignored.
  */
 export function findNullBranches(rule: unknown): NullBranchInfo[] {
   const out: NullBranchInfo[] = [];
 
-  function walk(node: unknown, path: number[], pathParts: string[], condVars: Set<string>): void {
+  function walk(node: unknown, pathParts: string[], condVars: Set<string>): void {
     if (node === null) {
       out.push({
-        path,
         pathLabel: pathParts.join(" -> ") || "root",
         conditionSummary: pathParts.join(" AND ") || "entire rule",
         branchSide: "root",
@@ -359,99 +359,31 @@ export function findNullBranches(rule: unknown): NullBranchInfo[] {
       const nextVars = collectVars(node[1], new Set(condVars));
       if (node[2] === null) {
         out.push({
-          path: [...path, 2],
           pathLabel: [...pathParts, `IF ${condStr}`].join(" -> "),
           conditionSummary: condStr,
           branchSide: "then",
           vars: Array.from(nextVars),
         });
       } else {
-        walk(node[2], [...path, 2], [...pathParts, `IF ${condStr}`], nextVars);
+        walk(node[2], [...pathParts, `IF ${condStr}`], nextVars);
       }
       if (node[3] === null) {
         out.push({
-          path: [...path, 3],
           pathLabel: [...pathParts, `ELSE NOT (${condStr})`].join(" -> "),
           conditionSummary: `NOT (${condStr})`,
           branchSide: "else",
           vars: Array.from(nextVars),
         });
       } else {
-        walk(node[3], [...path, 3], [...pathParts, `ELSE NOT (${condStr})`], nextVars);
+        walk(node[3], [...pathParts, `ELSE NOT (${condStr})`], nextVars);
       }
-      return;
     }
-    // Note: coalesce intentionally uses `null` as sentinel in branches like `if(eq(size,2), 52034.45, null)`,
-    // so do not recurse into coalesce children as undecided rule outcomes.
-    if (node[0] === "coalesce") return;
-    for (let i = 1; i < node.length; i++) {
-      walk(node[i], [...path, i], pathParts, condVars);
-    }
+    // Intentionally do not recurse into operator operands or coalesce sentinels:
+    // only root and `if` then/else branches are rule outcome positions.
   }
 
-  walk(rule, [], [], new Set());
+  walk(rule, [], new Set());
   return out;
-}
-
-function pathsEqual(a: readonly number[], b: readonly number[]): boolean {
-  return a.length === b.length && a.every((v, idx) => v === b[idx]);
-}
-
-function replaceNullAtPath(
-  node: unknown,
-  path: readonly number[],
-  depth: number,
-  resolvedValue: boolean | number | string
-): { ok: true; value: unknown } | { ok: false; reason: string } {
-  if (depth === path.length) {
-    if (node !== null) {
-      return { ok: false, reason: "Target branch is no longer undecided (null)." };
-    }
-    return { ok: true, value: resolvedValue };
-  }
-  if (!isAstNode(node)) {
-    return { ok: false, reason: "Target path does not traverse a valid AST node." };
-  }
-  if (node[0] === "coalesce") {
-    return { ok: false, reason: "Refusing to modify a null sentinel inside coalesce." };
-  }
-  const childIdx = path[depth];
-  if (!Number.isInteger(childIdx) || childIdx < 1 || childIdx >= node.length) {
-    return { ok: false, reason: "Target path index is out of bounds." };
-  }
-  const childResult = replaceNullAtPath(node[childIdx], path, depth + 1, resolvedValue);
-  if (!childResult.ok) return childResult;
-  const cloned = [...node];
-  cloned[childIdx] = childResult.value;
-  return { ok: true, value: cloned };
-}
-
-/**
- * Apply a value to one unambiguous undecided outcome path (`null`) outside `coalesce`.
- * Refuses when zero or multiple undecided branches exist, when the path does not match
- * the sole undecided branch, or when the path enters a `coalesce` node.
- */
-export function applySingleNullBranchInAst(
-  rule: unknown,
-  expectedPath: readonly number[],
-  resolvedValue: boolean | number | string
-): { ok: true; rule: unknown } | { ok: false; reason: string } {
-  const nulls = findNullBranches(rule);
-  if (nulls.length !== 1) {
-    return {
-      ok: false,
-      reason:
-        nulls.length === 0
-          ? "There are no undecided outcome branches left to apply."
-          : "Multiple undecided branches exist; edit each branch explicitly in the rule JSON.",
-    };
-  }
-  if (!pathsEqual(nulls[0].path, expectedPath)) {
-    return { ok: false, reason: "The undecided branch path changed before apply." };
-  }
-  const replaced = replaceNullAtPath(rule, expectedPath, 0, resolvedValue);
-  if (!replaced.ok) return replaced;
-  return { ok: true, rule: replaced.value };
 }
 
 /**

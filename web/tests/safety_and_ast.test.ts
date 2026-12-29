@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  applySingleNullBranchInAst,
   extractNumbersFromQuote,
   findNullBranches,
   summarizeClauseCompilation,
@@ -93,26 +92,18 @@ describe("AST threshold extraction and null branch resolution", () => {
     expect(lines.some((l) => l.includes("spm_unit_size"))).toBe(false);
   });
 
-  it("finds and applies only a single unambiguous null branch without touching coalesce sentinels", () => {
+  it("finds only outcome-position undecided null branches and ignores coalesce sentinels and operator operands", () => {
     const nulls = findNullBranches(r12Rule);
     expect(nulls).toHaveLength(1);
     expect(nulls[0].branchSide).toBe("else");
 
-    const applied = applySingleNullBranchInAst(r12Rule, nulls[0].path, false);
-    expect(applied.ok).toBe(true);
-    if (!applied.ok) return;
-    const resolved = applied.rule as unknown[];
-    expect(resolved[3]).toBe(false);
-    // coalesce sentinel inside condition remains untouched
-    expect(findNullBranches(resolved)).toHaveLength(0);
+    // Operator operands with null are never counted as undecided rule outcomes.
+    expect(findNullBranches(["eq", ["var", "age"], null])).toEqual([]);
+    expect(findNullBranches(["if", ["eq", ["var", "age"], null], true, false])).toEqual([]);
 
-    // Refuses to touch a coalesce sentinel path directly
-    const badPath = applySingleNullBranchInAst(r12Rule, [1, 2, 1, 1, 3], false);
-    expect(badPath.ok).toBe(false);
-
-    // Refuses when multiple undecided outcome branches exist
+    // Coalesce sentinels inside conditions are ignored.
     const twoNullRule = ["if", ["gt", ["var", "spm_unit_size"], 1], null, null];
-    expect(applySingleNullBranchInAst(twoNullRule, [2], true).ok).toBe(false);
+    expect(findNullBranches(twoNullRule)).toHaveLength(2);
   });
 
   it("does not attribute section, chapter, rule, or citation numbers as compiled rule conditions (Defect 2)", () => {

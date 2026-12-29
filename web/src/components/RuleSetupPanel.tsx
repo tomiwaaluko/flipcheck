@@ -29,6 +29,8 @@ interface RuleSetupPanelProps {
   submitError: string | null;
   cachedMissOffer?: RunCreateRequest | null;
   onStartLiveAfterMiss?: () => Promise<void>;
+  newSubmissionOffer?: RunCreateRequest | null;
+  onStartNewPaidSubmission?: () => Promise<void>;
   onRetryBootstrap: () => void;
   onStartRun: (request: RunCreateRequest, mode: "tour" | "live") => Promise<void>;
 }
@@ -49,6 +51,8 @@ export function RuleSetupPanel({
   submitError,
   cachedMissOffer = null,
   onStartLiveAfterMiss,
+  newSubmissionOffer = null,
+  onStartNewPaidSubmission,
   onRetryBootstrap,
   onStartRun,
 }: RuleSetupPanelProps) {
@@ -158,7 +162,7 @@ export function RuleSetupPanel({
     const jur = jurisdiction.trim().toUpperCase();
     if (!/^[A-Z]{2}$/.test(jur) || (jur !== "US" && !isSupportedStateCode(jur))) {
       setFormValidationError(
-        `Unsupported code "${jur || ""}". Enter a supported two-letter US state or DC, or US for a federal rule. [STATE_INVALID]`
+        `Unsupported code "${jur || ""}". Enter a supported state, DC, territory, or armed-forces code, or US for a federal rule. [STATE_INVALID]`
       );
       return;
     }
@@ -297,6 +301,17 @@ export function RuleSetupPanel({
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 Start live draft (calls paid model)
+              </button>
+            ) : null}
+            {newSubmissionOffer && onStartNewPaidSubmission ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void onStartNewPaidSubmission()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Start new submission (new paid model call)
               </button>
             ) : null}
           </div>

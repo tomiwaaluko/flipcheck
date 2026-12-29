@@ -126,7 +126,6 @@ beforeEach(() => {
 afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
-  vi.restoreAllMocks();
   openUrl("");
 });
 
@@ -419,12 +418,16 @@ describe("Item 5: compilation ID binding and 409 handling without losing unsaved
 
       const err409 = new ApiClientError(409, "STALE_APPROVAL_HASH", "Rule revision changed on the server.");
       if (action === "save") api.createRevision.mockRejectedValueOnce(err409);
-      if (action === "preview") api.previewApproval.mockRejectedValueOnce(err409);
       if (action === "approve") api.approveRun.mockRejectedValueOnce(err409);
       if (action === "execute") api.executeRun.mockRejectedValueOnce(err409);
 
       render(<FlipcheckWorkspace />);
       expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+
+      if (action === "preview") {
+        // Set rejection after recoverRunDetails finishes its initial mount preview.
+        api.previewApproval.mockRejectedValueOnce(err409);
+      }
 
       if (action === "save") {
         fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
@@ -575,26 +578,32 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
   });
 
   it("continues working in-memory if sessionStorage throws", async () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("storage blocked");
     });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("storage blocked");
     });
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new Error("storage blocked");
     });
 
-    api.createRun
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce(makeRun());
+    try {
+      api.createRun
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(makeRun());
 
-    render(<FlipcheckWorkspace />);
-    fireEvent.click(await screen.findByRole("button", { name: /View saved walkthrough/i }));
-    await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: /View saved walkthrough/i }));
-    expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
-    expect(api.createRun.mock.calls[1][1]).toBe(api.createRun.mock.calls[0][1]);
+      render(<FlipcheckWorkspace />);
+      fireEvent.click(await screen.findByRole("button", { name: /View saved walkthrough/i }));
+      await screen.findByRole("alert");
+      fireEvent.click(screen.getByRole("button", { name: /View saved walkthrough/i }));
+      expect(await screen.findByText("3. Review the rule, then approve it")).toBeInTheDocument();
+      expect(api.createRun.mock.calls[1][1]).toBe(api.createRun.mock.calls[0][1]);
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 
   it("guards double-clicks synchronously with a ref so only one request is sent", async () => {
