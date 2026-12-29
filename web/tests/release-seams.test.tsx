@@ -581,3 +581,113 @@ it.each([["custom run", null], ["example without older results", "R12"]])(
     });
   }
 );
+
+const SUGGESTED_RULE = ["le", ["var", "ms_ccpp_countable_income"], 7788];
+const SAVED_REVISION = { ...DECIDED_COMPILATION, id: NEXT_COMPILATION_ID, revision: 2, rule: SUGGESTED_RULE };
+const preservedPanel = () => screen.queryByRole("region", { name: "Preserved unsaved edits" });
+
+async function loadSuggestionAndSave() {
+  api.getPresetExtras.mockResolvedValue({
+    ...EXTRAS,
+    suggested_revision: { note: "Synthetic note.", approval_text: "Synthetic answer.", rule: SUGGESTED_RULE },
+  });
+  await openRun({ approved_hash: null });
+  fireEvent.click(await screen.findByRole("button", { name: "Load the suggested correction into the editor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
+}
+
+it.each(["save response", "SSE sync"])(
+  "does not call this tab's own saved revision unsaved when the %s comes first",
+  async (first) => {
+    const saved = deferred<typeof SAVED_REVISION>();
+    api.createRevision.mockReturnValue(saved.promise);
+    await loadSuggestionAndSave();
+    api.getRun.mockResolvedValue(makeRun({ active_compilation_id: NEXT_COMPILATION_ID, approved_hash: null }));
+    api.getCompilation.mockResolvedValue(SAVED_REVISION);
+    const revisionEvent = makeStep({ step_type: "REVISION", step_index: 3 });
+    if (first === "SSE sync") await onEvent(revisionEvent);
+    await act(async () => saved.resolve(SAVED_REVISION));
+    if (first === "save response") await onEvent(revisionEvent);
+    expect(await screen.findByText(/^Revision 2 ·/)).toBeVisible();
+    expect(preservedPanel()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview approval fingerprint" })).toBeEnabled();
+
+    api.previewApproval.mockResolvedValue(approvalFor(NEW_HASH, "MS", NEXT_COMPILATION_ID));
+    api.approveRun.mockResolvedValue(
+      makeRun({ active_compilation_id: NEXT_COMPILATION_ID, approved_hash: NEW_HASH })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview approval fingerprint" }));
+    await screen.findByText(NEW_HASH);
+    fireEvent.click(screen.getByRole("button", { name: "Approve and lock this rule" }));
+    await screen.findByRole("button", { name: "Approved and locked" });
+    expect(preservedPanel()).not.toBeInTheDocument();
+  }
+);
+
+it("keeps edits whose save failed, collapsed, until this tab saves them", async () => {
+  api.createRevision.mockRejectedValueOnce(new ApiClientError(409, "STALE_BASE_COMPILATION", "Stale."));
+  await loadSuggestionAndSave();
+  const otherId = "44444444-4444-4444-8444-444444444444";
+  api.getRun.mockResolvedValue(makeRun({ active_compilation_id: otherId, approved_hash: null }));
+  api.getCompilation.mockResolvedValue({ ...DECIDED_COMPILATION, id: otherId, revision: 2 });
+  await onEvent(makeStep({ step_type: "REVISION", step_index: 3 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load latest active revision" }));
+  await screen.findByText(/^Revision 2 ·/);
+
+  expect(preservedPanel()).toBeVisible();
+  const json = preservedPanel()!.querySelector("pre")!;
+  expect(json).toHaveTextContent("7788");
+  expect(json).not.toBeVisible();
+  fireEvent.click(screen.getByText("Show the unsaved rule JSON"));
+  expect(json).toBeVisible();
+
+  api.createRevision.mockResolvedValue({ ...SAVED_REVISION, revision: 3 });
+  fireEvent.click(screen.getByRole("button", { name: "Load the suggested correction into the editor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
+  await screen.findByText(/^Revision 3 ·/);
+  expect(preservedPanel()).not.toBeInTheDocument();
+});
+
+it("keeps an unsaved draft when this tab later saves a different rule", async () => {
+  await openRun({ approved_hash: null });
+  fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+  fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), { target: { value: "7711" } });
+  const otherId = "44444444-4444-4444-8444-444444444444";
+  api.getRun.mockResolvedValue(makeRun({ active_compilation_id: otherId, approved_hash: null }));
+  api.getCompilation.mockResolvedValue({ ...DECIDED_COMPILATION, id: otherId, revision: 2 });
+  await onEvent(makeStep({ step_type: "REVISION", step_index: 3 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load latest active revision" }));
+  await screen.findByText(/^Revision 2 ·/);
+  api.createRevision.mockResolvedValue({ ...SAVED_REVISION, revision: 3 });
+  fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), { target: { value: "7788" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
+  await screen.findByText(/^Revision 3 ·/);
+  expect(preservedPanel()).toHaveTextContent("7711");
+});
+
+it.each([[0, "lucide-info"], [2, "lucide-triangle-alert"]])(
+  "with %s current differences the coverage icon is %s",
+  async (currentDiffering, icon) => {
+    api.getPresetExtras.mockResolvedValue(OLDER_EXTRAS);
+    api.getHouseholdSummary.mockResolvedValue({
+      ...makeCleanSummary(),
+      versions: [
+        { ...makeCleanSummary().versions[0], households_differing: currentDiffering },
+        { engine_version: "2.239.12", role: "saved_older", households_compared: 24, households_differing: 3 },
+      ],
+    });
+    api.getFindings.mockResolvedValue([{
+      ...MATCH_FINDING,
+      review_label: currentDiffering ? "NEEDS_REVIEW" : "KNOWN_HISTORICAL_FIX",
+      engine_outputs: {
+        "2.239.23": { left: !currentDiffering, right: false },
+        "2.239.12": { left: false, right: false },
+      },
+    }]);
+    await openRun({ status: "COMPLETE" });
+    await screen.findByText("pair-0000");
+    const status = screen.getByRole("status", { name: "Coverage status" });
+    expect(status.querySelector("svg")).toHaveClass(icon);
+    expect(screen.getByText("vs")).toHaveClass("text-slate-600");
+  }
+);
