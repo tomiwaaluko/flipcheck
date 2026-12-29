@@ -1,0 +1,175 @@
+{
+  "case_id": "CA_MEDICAID_1619B",
+  "disclosure": "Current-release NEEDS REVIEW demonstration on policyengine-us 2.239.23, not a bug claim. The saved rule was written during development by an AI coding agent, after testing the calculator. It is not output from the app's drafting model and has not been checked by an independent expert. The quoted official text is 42 CFR 435.120 from GovInfo's CFR edition dated 2025-10-01; the paragraph has been in force since 1990-08-17 and the demo period is 2025-06. A pinned-engine probe returned false when section 1619(b) status was the sole affirmative SSI-receipt fact, while this scoped reading of the quoted text expects true. That engine/expectation gap was already reported upstream as PolicyEngine/policyengine-us issue #12528 (open, created 2026-12-14, https://github.com/PolicyEngine/policyengine-us/issues/12528); it is not a Flipcheck discovery.",
+  "provenance": {
+    "approved_rule": {
+      "author": "AI coding agent (WP19 implementation agent), scoped interpretation written during development",
+      "note": "Written after reading the official text and probing the engine. It is a review expectation for a demo, not independent accuracy evidence.",
+      "rule": [
+        "or",
+        [
+          "gt",
+          [
+            "var",
+            "ssi"
+          ],
+          0
+        ],
+        [
+          "var",
+          "receives_ssi"
+        ],
+        [
+          "var",
+          "medicaid_ltss_has_section_1619b_ssi_status"
+        ]
+      ],
+      "written_after_seeing_engine_behavior": true
+    },
+    "current_release_probe": {
+      "boundary_input_file": "local generated artifact (not committed): .tmp/wp19-current-boundary-input.json",
+      "boundary_mismatch_rows": 2,
+      "boundary_output_file": "local generated artifact (not committed): .tmp/wp19-current-boundary-output.json",
+      "boundary_rejected_rows": 0,
+      "boundary_rows": 12,
+      "engine_version": "2.239.23",
+      "image": "zyx-wp19-engine:2.239.23",
+      "input_override_check_file": "local generated artifact (not committed): .tmp/wp19_check_set_input.out",
+      "key_observation": "CA, medicaid_ltss_has_section_1619b_ssi_status=true for 2025-06, ssi=0, receives_ssi=false -> is_ssi_recipient_for_medicaid=false for 2025; positive ssi or receives_ssi=true -> true. The direct input check confirmed the 2025-06 indicator itself evaluated true.",
+      "method": "12-household deterministic boundary sweep executed through production flipcheck_engine.runner.evaluate_chunk inside the pinned local Docker image",
+      "no_bug_claim": true,
+      "output_file": "local generated artifact (not committed): .tmp/wp19_medicaid_1619b_probe_2025.out",
+      "probe_file": "scripts/probes/wp19_medicaid_1619b_probe_2025.py",
+      "production_runner_output_file": "local generated artifact (not committed): .tmp/wp19-runner-boundary-output.json",
+      "production_runner_probe_file": "scripts/probes/wp19_runner_boundary_probe.py",
+      "state_classification_observed": "SECTION_1634",
+      "input_override_probe_file": "scripts/probes/wp19_check_set_input.py"
+    },
+    "official_source": {
+      "accessed": "2026-12-23",
+      "effective_period_note": "The paragraph was published in 1990 and appears in the 2025-10-01 annual CFR edition; the demo period is 2025-06.",
+      "govinfo_edition_date": "2025-10-01",
+      "paragraph_source_date": "1990-08-17",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title42-vol4/xhtml/CFR-2025-title42-vol4-sec435-120.html"
+    },
+    "preset_created_at": "2026-12-23T04:55:11Z",
+    "preset_created_by": "WP19 implementation agent",
+    "recorded_compilation": {
+      "fake_or_nonmodel_label": "not output from the app's drafting model",
+      "note": "The RECORDED_TRACE data_origin is used only to provide the zero-LLM tour mode required by the product; this payload must not be presented as output from the app's drafting model.",
+      "origin": "cached compilation written by an AI coding agent during development; not output from the app's drafting model, and no model call when it is loaded",
+      "source_origin": "HUMAN_REVISION"
+    }
+  },
+  "recorded_compilation": {
+    "abstain": false,
+    "abstain_reason": "",
+    "clauses": [
+      {
+        "fields": [
+          "ssi",
+          "receives_ssi"
+        ],
+        "id": "C1",
+        "quote": "the agency must provide Medicaid to aged, blind, and disabled individuals or couples who are receiving or are deemed to be receiving SSI",
+        "type": "condition"
+      },
+      {
+        "fields": [
+          "medicaid_ltss_has_section_1619b_ssi_status"
+        ],
+        "id": "C2",
+        "quote": "Receiving benefits under section 1619(a) of the Act or in section 1619(b) status",
+        "type": "condition"
+      }
+    ],
+    "notes": "Written during development by an AI coding agent, not output from the app's drafting model; no model call was made in this run. It was written after reading the cited regulation and probing policyengine-us 2.239.23. The probe fact is only that the engine returns false when the section 1619(b) indicator is the sole affirmative receipt fact; this preset makes no claim about upstream intent or whether upstream classifies that behavior as a bug.",
+    "open_questions": [],
+    "rule": [
+      "or",
+      [
+        "gt",
+        [
+          "var",
+          "ssi"
+        ],
+        0
+      ],
+      [
+        "var",
+        "receives_ssi"
+      ],
+      [
+        "var",
+        "medicaid_ltss_has_section_1619b_ssi_status"
+      ]
+    ],
+    "unmapped_sentences": [
+      {
+        "index": 1,
+        "reason": "Paragraphs (a) and (b) describe particular cash-SSI receipt situations already covered by the scoped receives_ssi and positive-ssi facts."
+      },
+      {
+        "index": 2,
+        "reason": "The cross-reference to 20 CFR 416.260 through 416.269 governs SSA's determination of section 1619 status; this preset takes that determination as the supplied medicaid_ltss_has_section_1619b_ssi_status input."
+      }
+    ]
+  },
+  "request": {
+    "case_id": "CA_MEDICAID_1619B",
+    "input_fields": [
+      {
+        "definition": "US state or territory code; values: CA",
+        "entity": "household",
+        "name": "state_code",
+        "type": "enum",
+        "unit": "none"
+      },
+      {
+        "definition": "Monthly Supplemental Security Income cash benefit",
+        "entity": "person",
+        "name": "ssi",
+        "type": "float",
+        "unit": "USD/month"
+      },
+      {
+        "definition": "Whether the person receives Supplemental Security Income",
+        "entity": "person",
+        "name": "receives_ssi",
+        "type": "bool",
+        "unit": "none"
+      },
+      {
+        "definition": "SSA-confirmed Social Security Act section 1619(b) protected zero-cash SSI status",
+        "entity": "person",
+        "name": "medicaid_ltss_has_section_1619b_ssi_status",
+        "type": "bool",
+        "unit": "none"
+      }
+    ],
+    "jurisdiction": "CA",
+    "output_variable": {
+      "definition": "Scoped Medicaid SSI-recipient category indicator",
+      "entity": "person",
+      "name": "is_ssi_recipient_for_medicaid",
+      "type": "bool"
+    },
+    "period": "2025-06",
+    "rule_text": "Scoped rule: for a California person in June 2025, decide whether the person counts as receiving or being deemed to receive SSI for the Medicaid SSI-recipient category. Treat a positive monthly SSI cash benefit or an affirmative receives_ssi fact as receiving SSI. Treat SSA-confirmed section 1619(b) protected zero-cash status as being deemed to receive SSI. This preset is limited to California's Section 1634 pathway and does not model Section 209(b) states, income or resource tests, immigration rules, disability adjudication, or full Medicaid eligibility.\n\n--- 42 CFR 435.120 ---\nExcept as allowed under \u00a7 435.121, the agency must provide Medicaid to aged, blind, and disabled individuals or couples who are receiving or are deemed to be receiving SSI. This includes individuals who are\u2014 (a) Receiving SSI pending a final determination of blindness or disability; (b) Receiving SSI under an agreement with the Social Security Administration to dispose of resources that exceed the SSI dollar limits on resources; or (c) Receiving benefits under section 1619(a) of the Act or in section 1619(b) status (blind individuals or those with disabling impairments whose income equals or exceeds a specific Supplemental Security Income limit). (Regulations at 20 CFR 416.260 through 416.269 contain requirements governing determinations of eligibility under this provision.) For purposes of this paragraph (c), this mandatory categorically needy group of individuals includes those qualified severely impaired individuals defined in section 1905(q) of the Act. [55 FR 33705, Aug. 17, 1990]",
+    "sources": [
+      {
+        "accessed": "2026-12-23",
+        "citation": "42 CFR 435.120, Individuals receiving SSI (annual CFR edition dated 2025-10-01; paragraph in force since 1990-08-17)",
+        "text": "Except as allowed under \u00a7 435.121, the agency must provide Medicaid to aged, blind, and disabled individuals or couples who are receiving or are deemed to be receiving SSI. This includes individuals who are\u2014 (a) Receiving SSI pending a final determination of blindness or disability; (b) Receiving SSI under an agreement with the Social Security Administration to dispose of resources that exceed the SSI dollar limits on resources; or (c) Receiving benefits under section 1619(a) of the Act or in section 1619(b) status (blind individuals or those with disabling impairments whose income equals or exceeds a specific Supplemental Security Income limit). (Regulations at 20 CFR 416.260 through 416.269 contain requirements governing determinations of eligibility under this provision.) For purposes of this paragraph (c), this mandatory categorically needy group of individuals includes those qualified severely impaired individuals defined in section 1905(q) of the Act. [55 FR 33705, Aug. 17, 1990]",
+        "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title42-vol4/xhtml/CFR-2025-title42-vol4-sec435-120.html"
+      }
+    ],
+    "use_cached_preset": false
+  },
+  "schema_version": "flipcheck-preset/v1",
+  "seeded_historical_results": [],
+  "suggested_context_defaults": {
+    "state_code": "CA"
+  },
+  "title": "California Medicaid section 1619(b) SSI deeming (current release)"
+}

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flipcheck"
+version = "0.1.0"
+description = "Human-approved regulatory clause compiler and PolicyEngine verification service (AGPL-3.0)"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic==2.12.5",
+    "fastapi==0.135.1",
+    "uvicorn",
+    "psycopg[binary]",
+    "httpx",
+    "policyengine-us==2.239.23",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-asyncio",
+    "asyncpg",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
