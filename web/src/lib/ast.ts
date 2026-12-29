@@ -16,10 +16,16 @@ export interface ExtractedThreshold {
 }
 
 export interface NullBranchInfo {
+  path: number[];
   pathLabel: string;
   conditionSummary: string;
   branchSide: "then" | "else" | "root";
   vars: string[];
+}
+
+export interface DiffLine {
+  kind: "same" | "remove" | "add";
+  text: string;
 }
 
 function isAstNode(v: unknown): v is [string, ...unknown[]] {
@@ -336,9 +342,10 @@ export function summarizeClauseCompilation(
 export function findNullBranches(rule: unknown): NullBranchInfo[] {
   const out: NullBranchInfo[] = [];
 
-  function walk(node: unknown, pathParts: string[], condVars: Set<string>): void {
+  function walk(node: unknown, path: number[], pathParts: string[], condVars: Set<string>): void {
     if (node === null) {
       out.push({
+        path,
         pathLabel: pathParts.join(" -> ") || "root",
         conditionSummary: pathParts.join(" AND ") || "entire rule",
         branchSide: "root",
@@ -352,23 +359,25 @@ export function findNullBranches(rule: unknown): NullBranchInfo[] {
       const nextVars = collectVars(node[1], new Set(condVars));
       if (node[2] === null) {
         out.push({
+          path: [...path, 2],
           pathLabel: [...pathParts, `IF ${condStr}`].join(" -> "),
           conditionSummary: condStr,
           branchSide: "then",
           vars: Array.from(nextVars),
         });
       } else {
-        walk(node[2], [...pathParts, `IF ${condStr}`], nextVars);
+        walk(node[2], [...path, 2], [...pathParts, `IF ${condStr}`], nextVars);
       }
       if (node[3] === null) {
         out.push({
+          path: [...path, 3],
           pathLabel: [...pathParts, `ELSE NOT (${condStr})`].join(" -> "),
           conditionSummary: `NOT (${condStr})`,
           branchSide: "else",
           vars: Array.from(nextVars),
         });
       } else {
-        walk(node[3], [...pathParts, `ELSE NOT (${condStr})`], nextVars);
+        walk(node[3], [...path, 3], [...pathParts, `ELSE NOT (${condStr})`], nextVars);
       }
       return;
     }
@@ -376,33 +385,118 @@ export function findNullBranches(rule: unknown): NullBranchInfo[] {
     // so do not recurse into coalesce children as undecided rule outcomes.
     if (node[0] === "coalesce") return;
     for (let i = 1; i < node.length; i++) {
-      walk(node[i], pathParts, condVars);
+      walk(node[i], [...path, i], pathParts, condVars);
     }
   }
 
-  walk(rule, [], new Set());
+  walk(rule, [], [], new Set());
   return out;
 }
 
-/**
- * Replace top-level/outcome `null` branches (outside `coalesce`) with `resolvedValue`.
- * Returns a deep-cloned AST with `null` outcomes resolved.
- */
-export function resolveNullBranchesInAst(rule: unknown, resolvedValue: boolean | number | string): unknown {
-  if (rule === null) return resolvedValue;
-  if (!isAstNode(rule)) return rule;
+function pathsEqual(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((v, idx) => v === b[idx]);
+}
 
-  const [op, ...args] = rule;
-  if (op === "coalesce") {
-    return rule;
+function replaceNullAtPath(
+  node: unknown,
+  path: readonly number[],
+  depth: number,
+  resolvedValue: boolean | number | string
+): { ok: true; value: unknown } | { ok: false; reason: string } {
+  if (depth === path.length) {
+    if (node !== null) {
+      return { ok: false, reason: "Target branch is no longer undecided (null)." };
+    }
+    return { ok: true, value: resolvedValue };
   }
-  if (op === "if" && args.length === 3) {
+  if (!isAstNode(node)) {
+    return { ok: false, reason: "Target path does not traverse a valid AST node." };
+  }
+  if (node[0] === "coalesce") {
+    return { ok: false, reason: "Refusing to modify a null sentinel inside coalesce." };
+  }
+  const childIdx = path[depth];
+  if (!Number.isInteger(childIdx) || childIdx < 1 || childIdx >= node.length) {
+    return { ok: false, reason: "Target path index is out of bounds." };
+  }
+  const childResult = replaceNullAtPath(node[childIdx], path, depth + 1, resolvedValue);
+  if (!childResult.ok) return childResult;
+  const cloned = [...node];
+  cloned[childIdx] = childResult.value;
+  return { ok: true, value: cloned };
+}
+
+/**
+ * Apply a value to one unambiguous undecided outcome path (`null`) outside `coalesce`.
+ * Refuses when zero or multiple undecided branches exist, when the path does not match
+ * the sole undecided branch, or when the path enters a `coalesce` node.
+ */
+export function applySingleNullBranchInAst(
+  rule: unknown,
+  expectedPath: readonly number[],
+  resolvedValue: boolean | number | string
+): { ok: true; rule: unknown } | { ok: false; reason: string } {
+  const nulls = findNullBranches(rule);
+  if (nulls.length !== 1) {
+    return {
+      ok: false,
+      reason:
+        nulls.length === 0
+          ? "There are no undecided outcome branches left to apply."
+          : "Multiple undecided branches exist; edit each branch explicitly in the rule JSON.",
+    };
+  }
+  if (!pathsEqual(nulls[0].path, expectedPath)) {
+    return { ok: false, reason: "The undecided branch path changed before apply." };
+  }
+  const replaced = replaceNullAtPath(rule, expectedPath, 0, resolvedValue);
+  if (!replaced.ok) return replaced;
+  return { ok: true, rule: replaced.value };
+}
+
+/**
+ * Compute a concise line-by-line diff between two text snapshots for reviewer inspection.
+ */
+export function diffLines(before: string, after: string): DiffLine[] {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  const n = a.length;
+  const m = b.length;
+  // Cap DP size for huge pasted JSON; fall back to block remove/add if oversized.
+  if (n * m > 40_000) {
+    if (before === after) return a.map((text) => ({ kind: "same", text }));
     return [
-      "if",
-      args[0],
-      resolveNullBranchesInAst(args[1], resolvedValue),
-      resolveNullBranchesInAst(args[2], resolvedValue),
+      ...a.map((text) => ({ kind: "remove" as const, text })),
+      ...b.map((text) => ({ kind: "add" as const, text })),
     ];
   }
-  return [op, ...args.map((child) => resolveNullBranchesInAst(child, resolvedValue))];
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ kind: "same", text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ kind: "remove", text: a[i] });
+      i += 1;
+    } else {
+      out.push({ kind: "add", text: b[j] });
+      j += 1;
+    }
+  }
+  while (i < n) {
+    out.push({ kind: "remove", text: a[i++] });
+  }
+  while (j < m) {
+    out.push({ kind: "add", text: b[j++] });
+  }
+  return out;
 }

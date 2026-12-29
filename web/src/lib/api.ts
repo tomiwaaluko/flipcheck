@@ -54,6 +54,79 @@ export function parseRetryAfterSeconds(raw: string | null | undefined): number |
   return Number(trimmed);
 }
 
+/** Supported two-letter US evaluation state codes (50 states plus DC). */
+export const SUPPORTED_US_STATE_CODES: ReadonlySet<string> = new Set([
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL",
+  "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME",
+  "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH",
+  "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI",
+  "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI",
+  "WY",
+]);
+
+export function isSupportedStateCode(code: string): boolean {
+  return SUPPORTED_US_STATE_CODES.has(code.trim().toUpperCase());
+}
+
+/** Plain-text explanations for server `details.reason` validation codes. */
+export function formatValidationReason(reason: unknown): string | null {
+  if (typeof reason !== "string" || !reason.trim()) return null;
+  const key = reason.trim();
+  const messages: Record<string, string> = {
+    STATE_REQUIRED:
+      "A custom rule must declare state_code in its household facts with a supported US state or DC. [STATE_REQUIRED]",
+    STATE_INVALID:
+      "The selected state_code is not a supported US state or DC. Choose a valid two-letter code such as CA, MS, or NJ. [STATE_INVALID]",
+    OUTPUT_IS_INPUT:
+      "The output variable cannot also be listed as an input field. Remove it from the household facts list and try again. [OUTPUT_IS_INPUT]",
+    DUPLICATE_FIELD:
+      "Each input field may only be declared once. Remove the duplicate field and try again. [DUPLICATE_FIELD]",
+    CACHED_PRESET_MISS:
+      "This saved example no longer matches a recorded walkthrough, so no run was created and no model was called. Use the button below to explicitly start a live paid model draft instead. [CACHED_PRESET_MISS]",
+  };
+  return messages[key] ?? null;
+}
+
+function canonicalizeValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  const record = value as Record<string, unknown>;
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(record).sort()) {
+    if (record[key] !== undefined) {
+      sorted[key] = canonicalizeValue(record[key]);
+    }
+  }
+  return sorted;
+}
+
+export function stableRequestFingerprint(payload: unknown): string {
+  return JSON.stringify(canonicalizeValue(payload));
+}
+
+/**
+ * Maintains one idempotency key per submission body: kept across transport retries,
+ * replaced when the body changes or when explicitly reset for a new submission.
+ */
+export class SubmissionIdempotencyTracker {
+  private currentFingerprint: string | null = null;
+  private currentKey: string | null = null;
+
+  keyFor(payload: unknown, options: { forceNew?: boolean } = {}): string {
+    const fp = stableRequestFingerprint(payload);
+    if (options.forceNew || this.currentKey === null || this.currentFingerprint !== fp) {
+      this.currentFingerprint = fp;
+      this.currentKey = `web-${crypto.randomUUID()}`;
+    }
+    return this.currentKey;
+  }
+
+  reset(): void {
+    this.currentFingerprint = null;
+    this.currentKey = null;
+  }
+}
+
 async function toApiError(res: Response): Promise<ApiClientError> {
   let parsed: Partial<ApiErrorBody> | null = null;
   try {

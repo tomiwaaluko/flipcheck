@@ -13,10 +13,12 @@ import {
   ShieldAlert,
   Unlock,
 } from "lucide-react";
+import { isSupportedStateCode } from "@/lib/api";
 import {
+  applySingleNullBranchInAst,
+  diffLines,
   findNullBranches,
   formatAstInline,
-  resolveNullBranchesInAst,
   summarizeClauseCompilation,
 } from "@/lib/ast";
 import { LinkifiedText } from "@/components/LinkifiedText";
@@ -132,7 +134,6 @@ export function ApprovalGatePanel({
     JSON.stringify(compilation.rule, null, 2) ?? "null"
   );
   const [ruleParseError, setRuleParseError] = useState<string | null>(null);
-  const [applyToNullBranches, setApplyToNullBranches] = useState<boolean>(true);
   const [selectedClauseId, setSelectedClauseId] = useState<string | null>(null);
   const [editingClauseIdx, setEditingClauseIdx] = useState<number | null>(null);
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
@@ -219,10 +220,18 @@ export function ApprovalGatePanel({
 
   function handleAnswerQuestion(qIdx: number, val: Scalar) {
     setDraftQuestions((prev) => prev.map((q, idx) => (idx === qIdx ? { ...q, resolved_value: val } : q)));
-    if (applyToNullBranches && val !== null && parsedDraftRule.ok && nullBranches.length > 0) {
-      const updatedAst = resolveNullBranchesInAst(parsedDraftRule.value, val);
-      setRuleJsonText(JSON.stringify(updatedAst, null, 2));
+    markUnsavedEdits(true);
+  }
+
+  function handleApplySingleNullBranch(val: Scalar) {
+    if (val === null || !parsedDraftRule.ok || nullBranches.length !== 1) return;
+    const result = applySingleNullBranchInAst(parsedDraftRule.value, nullBranches[0].path, val);
+    if (!result.ok) {
+      setRuleParseError(result.reason);
+      return;
     }
+    setRuleParseError(null);
+    setRuleJsonText(JSON.stringify(result.rule, null, 2));
     markUnsavedEdits(true);
   }
 
@@ -266,8 +275,37 @@ export function ApprovalGatePanel({
   }
 
   const normalizedState = stateCode.trim().toUpperCase();
-  const stateValid = /^[A-Z]{2}$/.test(normalizedState);
+  const stateValid = /^[A-Z]{2}$/.test(normalizedState) && isSupportedStateCode(normalizedState);
+  const stateDiffersFromJurisdiction =
+    stateValid && normalizedState !== run.jurisdiction.trim().toUpperCase();
   const unresolvedQuestions = draftQuestions.filter((q) => q.resolved_value === null);
+  const savedRuleText = useMemo(() => JSON.stringify(compilation.rule, null, 2) ?? "null", [compilation.rule]);
+  const draftRuleDiff = useMemo(() => {
+    if (!hasUnsavedEdits || !parsedDraftRule.ok) return [];
+    const nextText = JSON.stringify(parsedDraftRule.value, null, 2) ?? "null";
+    if (nextText === savedRuleText) return [];
+    return diffLines(savedRuleText, nextText);
+  }, [hasUnsavedEdits, parsedDraftRule, savedRuleText]);
+  const changedQuestions = useMemo(() => {
+    if (!hasUnsavedEdits) return [];
+    return draftQuestions
+      .map((q, idx) => {
+        const prev = compilation.open_questions[idx];
+        if (!prev || prev.resolved_value === q.resolved_value) return null;
+        return { id: q.id, before: prev.resolved_value, after: q.resolved_value };
+      })
+      .filter((item): item is { id: string; before: Scalar; after: Scalar } => item !== null);
+  }, [hasUnsavedEdits, draftQuestions, compilation.open_questions]);
+  const changedClauses = useMemo(() => {
+    if (!hasUnsavedEdits) return [];
+    return draftClauses
+      .map((c, idx) => {
+        const prev = compilation.clauses[idx];
+        if (!prev || (prev.type === c.type && prev.quote === c.quote)) return null;
+        return { id: c.id, typeChanged: prev.type !== c.type, quoteChanged: prev.quote !== c.quote };
+      })
+      .filter((item): item is { id: string; typeChanged: boolean; quoteChanged: boolean } => item !== null);
+  }, [hasUnsavedEdits, draftClauses, compilation.clauses]);
   const otherCheckerWarnings = compilation.checker_warnings.filter((w) => !isRestatedCheckerWarning(w));
   const fromSavedWalkthrough = run.data_origin === "RECORDED_TRACE";
   // Approval needs the automatic checks to pass (the server refuses otherwise). Unanswered
@@ -487,16 +525,18 @@ export function ApprovalGatePanel({
               </p>
             ) : (
               <div className="mt-3 space-y-3">
-                {nullBranches.length > 0 ? (
-                  <label className="flex items-center gap-2 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-950">
-                    <input
-                      type="checkbox"
-                      checked={applyToNullBranches}
-                      onChange={(e) => setApplyToNullBranches(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-300"
-                    />
-                    Use each answer for the matching undecided branch in the structured rule logic
-                  </label>
+                {nullBranches.length > 1 ? (
+                  <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                    Multiple branches are undecided ({nullBranches.length}). Answers above never overwrite the rule
+                    automatically; edit each branch explicitly in the advanced rule logic JSON editor below.
+                  </p>
+                ) : null}
+                {nullBranches.length === 1 ? (
+                  <p className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-950">
+                    Answers never change the rule automatically. One undecided branch remains (
+                    <span className="font-mono">{nullBranches[0].pathLabel}</span>); you can apply an answer to it
+                    explicitly or edit the JSON below.
+                  </p>
                 ) : null}
 
                 {draftQuestions.map((q, qIdx) => (
@@ -560,6 +600,17 @@ export function ApprovalGatePanel({
                         Current: <strong>{formatScalar(q.resolved_value)}</strong>
                       </span>
                     </div>
+                    {!isRunImmutable && !busy && parsedDraftRule.ok && nullBranches.length === 1 && q.resolved_value !== null ? (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleApplySingleNullBranch(q.resolved_value)}
+                          className="rounded border border-blue-700 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-900 hover:bg-blue-100"
+                        >
+                          Apply {formatScalar(q.resolved_value)} to the single undecided branch
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -753,6 +804,61 @@ export function ApprovalGatePanel({
               })}
             </div>
 
+            {hasUnsavedEdits ? (
+              <div
+                role="region"
+                aria-label="Unsaved changes diff"
+                className="mt-3 space-y-2 rounded-md border border-amber-300 bg-amber-50/50 p-3 text-xs"
+              >
+                <p className="font-semibold text-amber-950">
+                  Unsaved changes diff (save your revision, then request a fresh server preview)
+                </p>
+                {changedQuestions.length > 0 ? (
+                  <ul className="space-y-0.5 font-mono text-[11px] text-slate-800">
+                    {changedQuestions.map((ch) => (
+                      <li key={ch.id}>
+                        {ch.id}: <span className="rounded bg-red-100 px-1 text-red-900">{formatScalar(ch.before)}</span>{" "}
+                        → <span className="rounded bg-emerald-100 px-1 text-emerald-900">{formatScalar(ch.after)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {changedClauses.length > 0 ? (
+                  <ul className="space-y-0.5 text-[11px] text-slate-800">
+                    {changedClauses.map((ch) => (
+                      <li key={ch.id}>
+                        Clause <span className="font-mono font-semibold">{ch.id}</span> edited (
+                        {[ch.typeChanged ? "role" : null, ch.quoteChanged ? "quote" : null].filter(Boolean).join(", ")})
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {draftRuleDiff.length > 0 ? (
+                  <pre className="max-h-48 overflow-auto rounded border border-slate-200 bg-slate-950 p-2 font-mono text-[11px] leading-relaxed text-slate-100">
+                    {draftRuleDiff.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          line.kind === "remove"
+                            ? "bg-red-950/80 text-red-200"
+                            : line.kind === "add"
+                              ? "bg-emerald-950/80 text-emerald-200"
+                              : "text-slate-300"
+                        }
+                      >
+                        {line.kind === "remove" ? "- " : line.kind === "add" ? "+ " : "  "}
+                        {line.text}
+                      </div>
+                    ))}
+                  </pre>
+                ) : !parsedDraftRule.ok ? (
+                  <p className="text-[11px] text-red-700">Rule JSON cannot be diffed until syntax errors are fixed.</p>
+                ) : (
+                  <p className="text-[11px] text-slate-600">Rule logic JSON is unchanged from the saved revision.</p>
+                )}
+              </div>
+            ) : null}
+
             {!isRunImmutable ? (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                 <span className="text-[11px] text-slate-600">
@@ -811,7 +917,8 @@ export function ApprovalGatePanel({
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="approve-state-code" className="block text-xs font-medium text-slate-700">
-                  State used in every test <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
+                  Evaluation state used in every test{" "}
+                  <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
                 </label>
                 <input
                   id="approve-state-code"
@@ -827,6 +934,18 @@ export function ApprovalGatePanel({
                   }}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
                 />
+                {normalizedState && !stateValid ? (
+                  <p className="mt-1 text-[11px] text-red-700">
+                    Enter a supported two-letter US state or DC (STATE_INVALID).
+                  </p>
+                ) : null}
+                {stateDiffersFromJurisdiction ? (
+                  <p className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-950">
+                    Evaluation state ({normalizedState}) differs from rule jurisdiction (
+                    {run.jurisdiction.toUpperCase()}). This override is allowed and will be pinned in the approval
+                    fingerprint and carried on every generated test household.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label htmlFor="approve-reviewer-label" className="block text-xs font-medium text-slate-700">

@@ -10,7 +10,14 @@ import { LinkifiedText } from "@/components/LinkifiedText";
 import { RuleSetupPanel } from "@/components/RuleSetupPanel";
 import { TracePanel } from "@/components/TracePanel";
 import { TransparencyBar } from "@/components/TransparencyBar";
-import { ApiClientError, flipcheckApi, nullIfNotFound, subscribeRunEvents } from "@/lib/api";
+import {
+  ApiClientError,
+  SubmissionIdempotencyTracker,
+  flipcheckApi,
+  formatValidationReason,
+  nullIfNotFound,
+  subscribeRunEvents,
+} from "@/lib/api";
 import { friendlyApiError } from "@/lib/copy";
 import {
   isRunId,
@@ -80,6 +87,8 @@ function isTransientNetworkError(err: unknown): boolean {
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
+    const reasonMessage = formatValidationReason(err.details?.reason);
+    if (reasonMessage) return reasonMessage;
     return friendlyApiError(err.code, err.message, err.retryAfterSeconds);
   }
   if (err instanceof Error) {
@@ -212,10 +221,12 @@ export function FlipcheckWorkspace() {
   // Action busy/error states
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const [cachedMissOffer, setCachedMissOffer] = useState<RunCreateRequest | null>(null);
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [execBusy, setExecBusy] = useState(false);
   const [execError, setExecError] = useState<string | null>(null);
+  const idempotencyTrackerRef = useRef<SubmissionIdempotencyTracker>(new SubmissionIdempotencyTracker());
 
   const runStatusRef = useRef<string | null>(null);
   runStatusRef.current = run?.status ?? null;
@@ -370,6 +381,7 @@ export function FlipcheckWorkspace() {
     setSseState("idle");
     setLastEventId(null);
     setSetupError(null);
+    setCachedMissOffer(null);
     setGateError(null);
     setExecError(null);
   }, []);
@@ -695,12 +707,15 @@ export function FlipcheckWorkspace() {
   async function handleStartRun(request: RunCreateRequest, mode: "tour" | "live") {
     setSetupBusy(true);
     setSetupError(null);
+    setCachedMissOffer(null);
     setGateError(null);
     setExecError(null);
 
     try {
-      const idempotencyKey = `web-${crypto.randomUUID()}`;
+      const idempotencyKey = idempotencyTrackerRef.current.keyFor(request);
       const created = await flipcheckApi.createRun(request, idempotencyKey);
+      // Successful submission: next identical submit is a new submission and gets a fresh key.
+      idempotencyTrackerRef.current.reset();
       const seq = ++restoreSeqRef.current;
       clearRunState();
       setNotice(null);
@@ -723,10 +738,34 @@ export function FlipcheckWorkspace() {
         setCompilation(comp);
       }
     } catch (err) {
+      // Keep the idempotency key for transport errors, 408, 429, and 5xx so retries reuse it.
+      // Reset for deterministic 4xx rejections so an intentional resubmission gets a new key.
+      if (
+        err instanceof ApiClientError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 408 &&
+        err.status !== 429
+      ) {
+        idempotencyTrackerRef.current.reset();
+      }
+      if (
+        err instanceof ApiClientError &&
+        err.status === 422 &&
+        err.details?.reason === "CACHED_PRESET_MISS" &&
+        request.use_cached_preset
+      ) {
+        setCachedMissOffer({ ...request, use_cached_preset: false });
+      }
       setSetupError(formatError(err));
     } finally {
       setSetupBusy(false);
     }
+  }
+
+  async function handleStartLiveAfterMiss() {
+    if (!cachedMissOffer) return;
+    await handleStartRun(cachedMissOffer, "live");
   }
 
   async function handleRerunLive() {
@@ -818,6 +857,11 @@ export function FlipcheckWorkspace() {
       return true;
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        if (err instanceof ApiClientError && err.status === 409 && err.code === "STALE_APPROVAL_HASH") {
+          setApprovalPreview(null);
+          setApprovedStateCode(null);
+          lastSyncedServerApprovalHashRef.current = null;
+        }
         setGateError(formatError(err));
       }
       return false;
@@ -1061,6 +1105,8 @@ export function FlipcheckWorkspace() {
                 engineStarting={engineStarting}
                 submitting={setupBusy}
                 submitError={setupError}
+                cachedMissOffer={cachedMissOffer}
+                onStartLiveAfterMiss={handleStartLiveAfterMiss}
                 onRetryBootstrap={retryBootstrap}
                 onStartRun={handleStartRun}
               />
