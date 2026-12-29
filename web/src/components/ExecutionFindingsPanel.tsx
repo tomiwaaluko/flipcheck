@@ -100,9 +100,9 @@ interface ExecutionFindingsPanelProps {
   householdSummaryErrorReason?: string | null;
   /**
    * Set only when this example really has saved results from an older engine version
-   * (or when the server could not say). Null hides the comparison option.
+   * (or when that is not known yet, or could not be read). Null hides the comparison option.
    */
-  olderComparison?: { version: string | null } | null;
+  olderComparison?: { version: string | null; details?: "loading" | "unavailable" } | null;
   olderComparisonCheck?: OlderComparisonCheck;
   /** Loads the findings and household summary again, without the job. Runs only on a click. */
   onRetryEvidence?: () => void;
@@ -623,6 +623,17 @@ export function ExecutionFindingsPanel({
             </button>
           </div>
         </div>
+
+        {canExecute && olderComparison?.details ? (
+          <p role="status" className="mt-3 text-xs text-slate-600">
+            {olderComparison.details === "loading"
+              ? "Details for this example are still loading."
+              : "Details for this example could not be loaded."}{" "}
+            {includeHistorical
+              ? "Older results will be compared if this example has any saved."
+              : "This run will not compare with an older version."}
+          </p>
+        ) : null}
 
         {!run.approved_hash && run.status === "AWAITING_APPROVAL" ? (
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">

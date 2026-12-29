@@ -140,7 +140,7 @@ export function ApprovalGatePanel({
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
   const [showAblation, setShowAblation] = useState<boolean>(false);
 
-  const [stateCode, setStateCode] = useState<string>(
+  const [draftStateCode, setDraftStateCode] = useState<string>(
     initialStateCode !== null
       ? initialStateCode
       : run.jurisdiction.toUpperCase() === "US"
@@ -197,7 +197,7 @@ export function ApprovalGatePanel({
     if (initialStateCode === syncedInitialStateRef.current) return;
     syncedInitialStateRef.current = initialStateCode;
     if (initialStateCode !== null && !userEditedStateRef.current && !hasUnsavedEditsRef.current) {
-      setStateCode(initialStateCode);
+      setDraftStateCode(initialStateCode);
     }
   }, [initialStateCode]);
 
@@ -221,6 +221,14 @@ export function ApprovalGatePanel({
   );
 
   const isStaleCompilation = Boolean(run.active_compilation_id && run.active_compilation_id !== compilation.id);
+  // A finished run shows the state it was tested with, not a choice this reviewer never approved.
+  const testedState =
+    run.status === "COMPLETE" && !isStaleCompilation && !hasUnsavedEdits ? initialStateCode : null;
+  const stateCode = testedState || draftStateCode;
+  const untestedState =
+    testedState && userEditedStateRef.current && draftStateCode.trim().toUpperCase() !== testedState.toUpperCase()
+      ? draftStateCode.trim()
+      : null;
   const previewMatchesCompilation =
     Boolean(approvalPreview) &&
     !isStaleCompilation &&
@@ -1014,7 +1022,7 @@ export function ApprovalGatePanel({
                   onChange={(e) => {
                     const next = e.target.value.toUpperCase();
                     userEditedStateRef.current = true;
-                    setStateCode(next);
+                    setDraftStateCode(next);
                     onStateCodeChange?.(next);
                   }}
                   className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
@@ -1022,6 +1030,11 @@ export function ApprovalGatePanel({
                 {normalizedState && !stateValid ? (
                   <p className="mt-1 text-[11px] text-red-700">
                     Enter a supported two-letter state, DC, territory, or armed-forces code (STATE_INVALID).
+                  </p>
+                ) : null}
+                {untestedState ? (
+                  <p className="mt-1 text-[11px] text-amber-900">
+                    Your unsaved state choice ({untestedState}) was not tested.
                   </p>
                 ) : null}
                 {stateDiffersFromJurisdiction ? (

@@ -69,6 +69,8 @@ const ENGINE_NETWORK_RETRY_MAX_ATTEMPTS = 5;
 
 /** How long a finished run waits for its recorded execution step before the older comparison counts as unconfirmed. */
 const EXECUTE_STEP_WAIT_MS = 10_000;
+/** Overlapping reads that disagree are settled by one more read, this long after the last disagreement. */
+const RUN_CONFLICT_SETTLE_MS = 250;
 
 type RestorePhase = "checking" | "restoring" | "ready";
 
@@ -245,7 +247,9 @@ export function FlipcheckWorkspace() {
   const [sseState, setSseState] = useState<"idle" | "connecting" | "connected" | "reconnecting" | "closed">("idle");
   const [lastEventId, setLastEventId] = useState<number | null>(null);
   const [sseReconnectKey, setSseReconnectKey] = useState(0);
-  const [executeStepOverdue, setExecuteStepOverdue] = useState(false);
+  /** Stays set for this run, so a reconnect cannot turn a stated result back into "checking". */
+  const [olderUnconfirmed, setOlderUnconfirmed] = useState(false);
+  const [runConflicts, setRunConflicts] = useState(0);
 
   // Action busy/error states
   const [setupBusy, setSetupBusy] = useState(false);
@@ -271,6 +275,7 @@ export function FlipcheckWorkspace() {
   activeRunIdRef.current = run?.id ?? null;
   const runOrderRef = useRef(new RunSnapshotOrder());
   const latestRunRef = useRef<RunResponse | null>(null);
+  const jobTicketRef = useRef(0);
   const activeRequestRef = useRef<RunCreateRequest | null>(null);
   activeRequestRef.current = activeRequest;
   const compilationRef = useRef<CompilationResponse | null>(null);
@@ -404,11 +409,40 @@ export function FlipcheckWorkspace() {
 
   /** Shows a run snapshot unless a newer one is already on screen. */
   const applyRun = useCallback((next: RunResponse, ticket: number): boolean => {
+    const shown = latestRunRef.current;
+    if (
+      shown &&
+      runOrderRef.current.overlaps(ticket) &&
+      (shown.active_compilation_id !== next.active_compilation_id ||
+        shown.approved_hash !== next.approved_hash ||
+        shown.status !== next.status)
+    ) {
+      setRunConflicts((count) => count + 1);
+    }
     if (!runOrderRef.current.accept(next, ticket)) return false;
     latestRunRef.current = next;
     setRun(next);
     return true;
   }, []);
+
+  /** Reads the run and its job together. Job progress is optional and never holds back the run. */
+  const refreshRunAndJob = useCallback(
+    async (runId: string): Promise<RunResponse | null> => {
+      const seq = restoreSeqRef.current;
+      const isStale = () => restoreSeqRef.current !== seq || activeRunIdRef.current !== runId;
+      const ticket = runOrderRef.current.begin();
+      const jobRead = flipcheckApi.getJob(runId).catch(() => null);
+      const latestRun = await flipcheckApi.getRun(runId);
+      if (isStale() || !applyRun(latestRun, ticket)) return null;
+      void jobRead.then((latestJob) => {
+        if (!latestJob || isStale() || ticket < jobTicketRef.current) return;
+        jobTicketRef.current = ticket;
+        setJob(latestJob);
+      });
+      return latestRun;
+    },
+    [applyRun]
+  );
 
   const resetCompletionState = useCallback(() => {
     completionGenRef.current += 1;
@@ -493,6 +527,8 @@ export function FlipcheckWorkspace() {
     setRun(null);
     runOrderRef.current.reset();
     latestRunRef.current = null;
+    setRunConflicts(0);
+    setOlderUnconfirmed(false);
     activeRunIdRef.current = null;
     runStatusRef.current = null;
     setCompilation(null);
@@ -678,6 +714,7 @@ export function FlipcheckWorkspace() {
         if (approvalPreviewRef.current && approvalPreviewRef.current.approval_hash !== latestRun.approved_hash) {
           setApprovalPreview(null);
         }
+        setApprovedStateCode(null);
         const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
         if (isStale()) return;
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
@@ -697,6 +734,20 @@ export function FlipcheckWorkspace() {
     },
     [applyRun, recordCompilation]
   );
+
+  // When overlapping reads disagreed, one of them may have been wrongly preferred. This read
+  // starts after both, so it is always the newer one.
+  useEffect(() => {
+    const runId = activeRunIdRef.current;
+    if (runConflicts === 0 || !runId) return;
+    const timer = setTimeout(() => {
+      if (activeRunIdRef.current !== runId) return;
+      void syncRunAndArtifacts(runId).catch(() => {
+        // The next event or poll tries again.
+      });
+    }, RUN_CONFLICT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [runConflicts, syncRunAndArtifacts]);
 
   // Whichever path saw the run finish, its results are loaded once. A layout effect starts
   // before the finished run is painted, so it is never shown without a loading state.
@@ -778,13 +829,7 @@ export function FlipcheckWorkspace() {
               }
               return;
             }
-            const ticket = runOrderRef.current.begin();
-            const [latestJob, latestRun] = await Promise.all([
-              flipcheckApi.getJob(runId),
-              flipcheckApi.getRun(runId),
-            ]);
-            if (isStale() || !applyRun(latestRun, ticket)) return;
-            setJob(latestJob);
+            await refreshRunAndJob(runId);
           } catch {
             // Ignore transient polling error; SSE/next tick retries
           }
@@ -797,7 +842,7 @@ export function FlipcheckWorkspace() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [run?.id, run?.status, applyRun, syncRunAndArtifacts]);
+  }, [run?.id, run?.status, refreshRunAndJob, syncRunAndArtifacts]);
 
   // Who wrote the first draft: read the drafted revision itself, so the live feed never guesses.
   useEffect(() => {
@@ -825,11 +870,10 @@ export function FlipcheckWorkspace() {
 
   const runComplete = run?.status === "COMPLETE";
   useEffect(() => {
-    setExecuteStepOverdue(false);
     if (!run?.id || !runComplete) return;
-    const timer = setTimeout(() => setExecuteStepOverdue(true), EXECUTE_STEP_WAIT_MS);
+    const timer = setTimeout(() => setOlderUnconfirmed(true), EXECUTE_STEP_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [run?.id, runComplete, sseReconnectKey]);
+  }, [run?.id, runComplete]);
 
   // Extra facts about an example: its disclosure, whether older saved results exist, and any suggested correction
   const runCaseId = run?.case_id ?? null;
@@ -1164,16 +1208,10 @@ export function FlipcheckWorkspace() {
     if (!run) return;
     const targetRunId = run.id;
     const seq = restoreSeqRef.current;
+    const evidenceFailed = findingsStatus === "error" || householdSummaryStatus === "error";
     try {
-      const ticket = runOrderRef.current.begin();
-      const [latestJob, latestRun] = await Promise.all([
-        flipcheckApi.getJob(targetRunId),
-        flipcheckApi.getRun(targetRunId),
-      ]);
-      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-      if (!applyRun(latestRun, ticket)) return;
-      setJob(latestJob);
-      if (latestRun.status === "COMPLETE") {
+      const latestRun = await refreshRunAndJob(targetRunId);
+      if (latestRun?.status === "COMPLETE" && evidenceFailed && !completionInFlightRef.current) {
         await loadCompletionEvidence(targetRunId, { force: true, seq });
       }
     } catch (err) {
@@ -1235,14 +1273,15 @@ export function FlipcheckWorkspace() {
   }
 
   const disclosure = run ? run.preset_disclosure ?? presetExtras?.disclosure ?? null : null;
-  const olderComparison =
-    extrasState === "ready"
+  // Until an example's details are known, ask for the comparison anyway: the server only makes it
+  // when saved older results exist.
+  const olderComparison = !run?.case_id
+    ? null
+    : extrasState === "ready"
       ? presetExtras?.has_saved_older_results
         ? { version: presetExtras.older_engine_version }
         : null
-      : extrasState === "unavailable" && run?.case_id
-        ? { version: null }
-        : null;
+      : { version: null, details: extrasState === "unavailable" ? ("unavailable" as const) : ("loading" as const) };
   // The server only compares with an older version when the example has saved older results.
   const olderComparisonPossible =
     Boolean(run?.case_id) && !(extrasState === "ready" && !presetExtras?.has_saved_older_results);
@@ -1250,11 +1289,18 @@ export function FlipcheckWorkspace() {
     (step) => step.step_type === "APPROVAL_GATE" && step.payload?.action === "execute_queued"
   );
   const executeStepMissing =
-    executeStepOverdue || sseState === "closed" || steps.some((step) => step.step_type === "COMPLETE");
+    olderUnconfirmed || sseState === "closed" || steps.some((step) => step.step_type === "COMPLETE");
   const olderComparisonCheck: OlderComparisonCheck =
     executeStepKnown || !olderComparisonPossible ? "settled" : executeStepMissing ? "unconfirmed" : "waiting";
+  useEffect(() => {
+    if (runComplete && olderComparisonCheck === "unconfirmed") setOlderUnconfirmed(true);
+  }, [runComplete, olderComparisonCheck]);
   const runStopped = run ? run.status === "FAILED" || run.status === "HALTED_SPEND_CAP" : false;
-  const effectiveScreenState = (screenStateCode ?? approvedStateCode ?? run?.jurisdiction ?? "").trim().toUpperCase();
+  // A finished run shows the state it was tested with, even if this reviewer had typed another one.
+  const testedState = runComplete && !screenUnsavedEdits ? approvedStateCode : null;
+  const effectiveScreenState = (testedState || (screenStateCode ?? approvedStateCode ?? run?.jurisdiction ?? ""))
+    .trim()
+    .toUpperCase();
   const approvedMatchesScreen = Boolean(
     run?.approved_hash &&
       compilation &&

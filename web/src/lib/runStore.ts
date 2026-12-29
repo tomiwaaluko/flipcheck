@@ -35,9 +35,14 @@ export class RunSnapshotOrder {
     return ++this.clock;
   }
 
+  /** True when this read was under way as the last accepted answer arrived, so their order is only a best guess. */
+  overlaps(ticket: number): boolean {
+    return this.last !== null && ticket < this.last.acceptedAt;
+  }
+
   accept(run: RunResponse, ticket: number): boolean {
     const updatedAt = sortableTimestamp(run.updated_at);
-    if (this.last && ticket < this.last.acceptedAt) {
+    if (this.last && this.overlaps(ticket)) {
       if (updatedAt < this.last.updatedAt) return false;
       if (updatedAt === this.last.updatedAt && ticket < this.last.ticket) return false;
     }
