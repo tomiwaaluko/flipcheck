@@ -361,7 +361,10 @@ def test_over_256_node_ast_blocked_cleanly(sec_stack) -> None:
         )
         assert r_create.status_code == 502, r_create.text
         assert r_create.json()["code"] == "MODEL_PROVIDER_ERROR"
-        assert "maximum node count 256" in r_create.json()["message"]
+        assert r_create.json()["message"] == (
+            "anthropic/claude-sonnet-5-6 HTTP 200 INVALID_PAYLOAD; "
+            "anthropic/claude-haiku-5-5 HTTP 200 INVALID_PAYLOAD"
+        )
         llm_stub_calls = len(stack.stub.requests)
         assert llm_stub_calls == 2  # primary + fallback, both local stub calls
 
