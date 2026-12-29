@@ -245,3 +245,22 @@ summary::marker { color: var(--accent); }
   .context-note { padding: 10px; gap: 6px; }
   .disclosure-copy details:not([open]) { display: block; margin: 4px 0 0; }
 }
+
+.review h3, .setup h3:not(.example h3), [role=dialog] h3 {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -.015em;
+}
+.review [id^="clause-"] { scroll-margin: 24px; }
+.review .approval-lock h3 { font-size: 22px; }
+.approval-lock label { font-weight: 600; }
+.approval-lock input:not([type="checkbox"]) { padding-block: 10px; }
+:is(input, select, textarea):not([type="checkbox"]) { border-color: #809397; min-width: 0; max-width: 100%; }
+:is(input, textarea)::placeholder { color: var(--muted); }
+input[type="checkbox"] { width: 18px; height: 18px; }
+:where(.review, .setup) button { min-height: 28px; }
+@media (max-width: 740px) {
+  .review .approval-lock button { width: 100%; justify-content: center; }
+  :is(input, textarea, select).text-sm { font-size: 16px; }
+}

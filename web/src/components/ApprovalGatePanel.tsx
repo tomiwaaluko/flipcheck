@@ -382,16 +382,16 @@ export function ApprovalGatePanel({
   const approvalInputsReady = compilation.checker_valid && (!hasOpenItems || acceptOpenItems);
 
   return (
-    <section aria-label="Clause-by-clause human approval gate" className="space-y-4">
+    <section id="review" aria-label="Clause-by-clause human approval gate" className="review space-y-5">
       {/* Header & Lock Banner */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="work-panel">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="section-title">
                 3. Review the rule, then approve it
               </h2>
-              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">
                 Revision {compilation.revision} ·{" "}
                 {describeRevisionOrigin(
                   compilation.source_origin,
@@ -401,23 +401,23 @@ export function ApprovalGatePanel({
                 )}
               </span>
               {compilation.checker_valid ? (
-                <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-900">
+                <span className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-sm font-medium text-teal-900">
                   <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Quotes and logic passed automatic checks
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-950">
+                <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-sm font-medium text-amber-950">
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                   Needs attention before approval
                 </span>
               )}
             </div>
-            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
+            <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-600">
               Compare each quote with the numbers and branches Flipcheck compiled. Answer the open questions,
               then lock your approval. Any later edit breaks the lock and must be approved again before testing.
             </p>
             {compilation.notes.trim() ? (
-              <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-700 [overflow-wrap:anywhere]">
+              <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]">
                 <span className="font-semibold">
                   {compilation.source_origin === "HUMAN_REVISION"
                     ? "Note saved with this rule: "
@@ -430,13 +430,13 @@ export function ApprovalGatePanel({
 
           <div className="flex flex-wrap items-center gap-2">
             {isLocked ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-950">
-                <Lock className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <span className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-teal-300 bg-teal-50 px-3 py-1.5 text-sm font-semibold text-teal-950">
+                <Lock className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
                 Approved and locked
-                <span className="font-mono text-[11px] text-emerald-800">fingerprint {run.approved_hash?.slice(0, 12)}…</span>
+                <span className="font-mono text-sm text-teal-800">fingerprint {run.approved_hash?.slice(0, 12)}…</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950">
+              <span className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-950">
                 <Unlock className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
                 {editsWereNotTested
                   ? "Unsaved edits kept, but not tested"
@@ -460,7 +460,7 @@ export function ApprovalGatePanel({
       </div>
 
       {isStaleCompilation ? (
-        <div role="alert" className="space-y-2 rounded-lg border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-950">
+        <div role="alert" className="space-y-2 rounded-lg border-2 border-red-300 bg-red-50 p-3.5 text-sm text-red-950">
           <p className="font-semibold">
             This editor is showing Revision {compilation.revision} ({compilation.id.slice(0, 8)}), which is no longer
             the run's active compilation ({run.active_compilation_id?.slice(0, 8)}).
@@ -493,7 +493,7 @@ export function ApprovalGatePanel({
         <div
           role="region"
           aria-label="Preserved unsaved edits"
-          className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+          className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-semibold">
@@ -503,14 +503,14 @@ export function ApprovalGatePanel({
             <button
               type="button"
               onClick={() => setPreservedUnsaved(null)}
-              className="rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-950 hover:bg-amber-100"
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 text-sm font-medium text-amber-950 hover:bg-amber-100"
             >
               Dismiss preserved edits
             </button>
           </div>
           <details>
             <summary className="cursor-pointer font-medium">Show the unsaved rule JSON</summary>
-            <pre className="mt-2 max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
+            <pre className="mt-2 max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-sm text-slate-100">
               {preservedUnsaved.ruleJsonText}
             </pre>
           </details>
@@ -518,7 +518,7 @@ export function ApprovalGatePanel({
       ) : null}
 
       {errorMsg ? (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
           <div>
             <p className="font-semibold">The approval step could not continue</p>
@@ -528,7 +528,7 @@ export function ApprovalGatePanel({
       ) : null}
 
       {compilation.abstain ? (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           <p className="font-semibold">
             {compilation.source_origin === "HUMAN_REVISION"
               ? "This saved rule is not complete"
@@ -542,15 +542,15 @@ export function ApprovalGatePanel({
       ) : null}
 
       {/* Two-Pane Workspace */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* LEFT PANE: Highlighted Official Regulatory Text + Unmapped Sentence Warnings */}
         <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+          <div className="work-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Official text and matched quotes
               </h3>
-              <span className="text-[11px] text-slate-500">Select a highlighted quote to inspect its clause</span>
+              <span className="text-sm text-slate-600">Select a highlighted quote to inspect its clause</span>
             </div>
 
             <div className="mt-4 space-y-5">
@@ -558,17 +558,17 @@ export function ApprovalGatePanel({
                 const segments = segmentHighlightedText(src.text, draftClauses);
                 const safeHref = safeHttpsHref(src.url);
                 return (
-                  <div key={sIdx} className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3.5">
-                    <div className="flex flex-col gap-1 border-b border-slate-200 pb-2 sm:flex-row sm:items-center sm:justify-between">
-                      <span className="text-xs font-semibold text-slate-900">{src.citation}</span>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <div key={sIdx} className="space-y-3">
+                    <div className="space-y-2 border-b border-slate-200 pb-3">
+                      <span className="text-sm font-semibold text-slate-900">{src.citation}</span>
+                      <div className="flex items-center gap-2 text-sm text-slate-600">
                         <span>Checked {src.accessed}</span>
                         {safeHref ? (
                           <a
                             href={safeHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 font-medium text-blue-700 underline"
+                            className="inline-flex items-center gap-0.5 font-medium text-teal-700 underline"
                           >
                             Source
                             <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -579,20 +579,24 @@ export function ApprovalGatePanel({
                       </div>
                     </div>
 
-                    <div className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800">
+                    <div className="whitespace-pre-wrap font-sans text-[15px] leading-relaxed text-slate-800">
                       {segments.map((seg, segIdx) =>
                         seg.clauseId ? (
                           <button
                             key={segIdx}
                             type="button"
-                            onClick={() => setSelectedClauseId(seg.clauseId)}
+                            aria-pressed={selectedClauseId === seg.clauseId}
+                            onClick={() => {
+                              setSelectedClauseId(seg.clauseId);
+                              document.getElementById(`clause-${seg.clauseId}`)?.focus();
+                            }}
                             className={`inline cursor-pointer rounded px-1 py-0.5 text-left transition ${
                               selectedClauseId === seg.clauseId
-                                ? "bg-amber-300 text-slate-950 ring-2 ring-amber-600"
-                                : "bg-amber-100 text-slate-950 hover:bg-amber-200"
+                                ? "bg-teal-100 text-teal-950 ring-2 ring-teal-700"
+                                : "bg-teal-50 text-teal-950 hover:bg-teal-100"
                             }`}
                           >
-                            <span className="mr-1 inline-block rounded bg-slate-900 px-1 py-0 font-mono text-[10px] font-semibold text-white">
+                            <span className="mr-1 inline-block rounded bg-slate-900 px-1 py-0 font-mono text-sm font-semibold text-white">
                               {seg.clauseId}
                             </span>
                             {seg.text}
@@ -609,26 +613,30 @@ export function ApprovalGatePanel({
           </div>
 
           {/* Unmapped Sentences & Checker Warnings */}
-          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 shadow-sm">
+          <div className={compilation.unmapped_sentences.length
+            ? "rounded-lg bg-amber-50 p-4 text-amber-950"
+            : "rounded-lg bg-white p-4 text-slate-800"}>
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-950">
+              {compilation.unmapped_sentences.length
+                ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                : <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />}
+              <h3 className="text-sm font-semibold">
                 Parts of the official text not yet matched ({compilation.unmapped_sentences.length})
               </h3>
             </div>
-            <p className="mt-1 text-[11px] text-amber-900">
+            <p className="mt-1 text-sm">
               These gaps are shown so no part of the official text is silently skipped.
             </p>
 
             {compilation.unmapped_sentences.length === 0 ? (
-              <p className="mt-2 rounded bg-white/80 px-3 py-2 text-xs text-emerald-900">
+              <p className="mt-2 rounded bg-white/80 px-3 py-2 text-sm text-teal-900">
                 Every official sentence is matched to a quoted clause.
               </p>
             ) : (
-              <div className="mt-2 space-y-2 text-xs">
+              <div className="mt-2 space-y-2 text-sm">
                 {compilation.unmapped_sentences.map((u) => (
                   <div key={u.index} className="rounded border border-amber-200 bg-white p-2.5 text-slate-800">
-                    <span className="mr-1.5 font-mono text-[11px] font-semibold text-amber-900">
+                    <span className="mr-1.5 font-mono text-sm font-semibold text-amber-900">
                       Sentence #{u.index}
                     </span>
                     {u.reason}
@@ -642,27 +650,27 @@ export function ApprovalGatePanel({
         {/* RIGHT PANE: Compiled Clauses + Thresholds + Open Questions + Approval Lock */}
         <div className="space-y-4">
           {/* Open Questions Panel */}
-          <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+          <div className="work-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <HelpCircle className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                <HelpCircle className="h-4 w-4 text-teal-700" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-slate-900">
                   Questions a person must answer ({draftQuestions.length})
                 </h3>
               </div>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-sm text-slate-600">
                 {draftQuestions.filter((q) => q.resolved_value === null).length} unresolved
               </span>
             </div>
 
             {draftQuestions.length === 0 ? (
-              <p className="mt-3 text-xs text-slate-600">
+              <p className="mt-3 text-sm text-slate-600">
                 No unresolved branches were flagged. Check the numbers below, then preview approval.
               </p>
             ) : (
               <div className="mt-3 space-y-3">
                 {nullBranches.length > 0 ? (
-                  <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                  <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                     {nullBranches.length === 1
                       ? "1 undecided outcome branch remains."
                       : `${nullBranches.length} undecided outcome branches remain.`}{" "}
@@ -672,14 +680,14 @@ export function ApprovalGatePanel({
                 ) : null}
 
                 {draftQuestions.map((q, qIdx) => (
-                  <div key={q.id} className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div key={q.id} className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono font-semibold text-slate-900">{q.id}</span>
                       <div className="flex flex-wrap gap-1">
                         {q.affected_clause_ids.map((cid) => (
                           <span
                             key={cid}
-                            className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-800"
+                            className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-sm text-slate-800"
                           >
                             {cid}
                           </span>
@@ -688,7 +696,7 @@ export function ApprovalGatePanel({
                     </div>
                     <p className="text-slate-800">{q.prompt}</p>
                     {q.default_assumption ? (
-                      <p className="text-[11px] text-slate-600">
+                      <p className="text-sm text-slate-600">
                         Default assumption: <code className="font-mono">{q.default_assumption}</code>
                       </p>
                     ) : null}
@@ -698,10 +706,11 @@ export function ApprovalGatePanel({
                       <button
                         type="button"
                         disabled={isRunImmutable || busy}
+                        aria-pressed={q.resolved_value === false}
                         onClick={() => handleAnswerQuestion(qIdx, false)}
-                        className={`rounded border px-2.5 py-1 font-mono text-xs ${
+                        className={`rounded border px-2.5 py-1 font-mono text-sm ${
                           q.resolved_value === false
-                            ? "border-blue-700 bg-blue-700 text-white"
+                            ? "border-teal-700 bg-teal-700 text-white"
                             : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
                         }`}
                       >
@@ -710,10 +719,11 @@ export function ApprovalGatePanel({
                       <button
                         type="button"
                         disabled={isRunImmutable || busy}
+                        aria-pressed={q.resolved_value === true}
                         onClick={() => handleAnswerQuestion(qIdx, true)}
-                        className={`rounded border px-2.5 py-1 font-mono text-xs ${
+                        className={`rounded border px-2.5 py-1 font-mono text-sm ${
                           q.resolved_value === true
-                            ? "border-blue-700 bg-blue-700 text-white"
+                            ? "border-teal-700 bg-teal-700 text-white"
                             : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
                         }`}
                       >
@@ -726,9 +736,9 @@ export function ApprovalGatePanel({
                         value={q.resolved_value === null ? "" : String(q.resolved_value)}
                         onChange={(e) => handleAnswerQuestion(qIdx, parseScalarInput(e.target.value))}
                         placeholder="or type another answer…"
-                        className="w-40 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs"
+                        className="w-full max-w-64 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-sm"
                       />
-                      <span className="ml-auto font-mono text-[11px] text-slate-600">
+                      <span className="ml-auto font-mono text-sm text-slate-600">
                         Current: <strong>{formatScalar(q.resolved_value)}</strong>
                       </span>
                     </div>
@@ -742,7 +752,7 @@ export function ApprovalGatePanel({
             <div
               role="region"
               aria-label="Suggested correction for this example"
-              className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950 shadow-sm"
+              className="rounded-lg border border-teal-200 bg-teal-50 p-4 text-sm text-teal-950"
             >
               <h3 className="text-sm font-semibold">
                 Suggested correction (written by an AI coding agent during development)
@@ -754,7 +764,7 @@ export function ApprovalGatePanel({
                 <span className="font-semibold">What the correction says: </span>
                 {suggestedRevision.approval_text}
               </p>
-              <p className="mt-1.5 leading-relaxed text-indigo-900">
+              <p className="mt-1.5 leading-relaxed text-teal-900">
                 Some corrections cannot be given as a single true/false or number answer above, so you can load this
                 one into the rule editor instead. Loading only fills the editor. Nothing is saved or approved until
                 you press “Save my revision” and then approve the rule yourself.
@@ -764,12 +774,12 @@ export function ApprovalGatePanel({
                   type="button"
                   disabled={busy}
                   onClick={handleLoadSuggestedRevision}
-                  className="rounded-md border border-indigo-700 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                  className="rounded-md border border-teal-700 bg-white px-3 py-1.5 text-sm font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
                 >
                   Load the suggested correction into the editor
                 </button>
                 {suggestionLoaded && hasUnsavedEdits ? (
-                  <span role="status" className="font-medium text-indigo-900">
+                  <span role="status" className="font-medium text-teal-900">
                     Loaded into the editor below — not saved and not approved yet.
                   </span>
                 ) : null}
@@ -778,22 +788,22 @@ export function ApprovalGatePanel({
           ) : null}
 
           {/* Compiled Clauses + Thresholds beside Quotes */}
-          <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+          <div className="work-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Rule clauses and the numbers they produce ({draftClauses.length})
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAstEditor((v) => !v)}
-                className="text-xs font-medium text-blue-700 underline"
+                className="text-sm font-medium text-teal-700 underline"
               >
                 {showAstEditor ? "Hide advanced rule logic" : "Edit advanced rule logic"}
               </button>
             </div>
 
             {parsedDraftRule.ok ? (
-              <details className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-800">
+              <details className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-sm text-slate-800">
                 <summary className="cursor-pointer font-semibold text-slate-700">
                   Technical rule logic (advanced)
                 </summary>
@@ -803,7 +813,7 @@ export function ApprovalGatePanel({
 
             {showAstEditor ? (
               <div className="mt-3 space-y-1.5">
-                <label htmlFor="rule-ast-editor" className="block text-xs font-medium text-slate-700">
+                <label htmlFor="rule-ast-editor" className="block text-sm font-medium text-slate-700">
                   Advanced rule logic JSON{isRunImmutable ? "" : " (edit a number or branch, then save your revision)"}
                 </label>
                 <textarea
@@ -815,9 +825,9 @@ export function ApprovalGatePanel({
                     setRuleJsonText(e.target.value);
                     markUnsavedEdits(true);
                   }}
-                  className="w-full rounded-md border border-slate-300 bg-slate-950 p-2.5 font-mono text-xs text-slate-100"
+                  className="w-full rounded-md border border-slate-300 bg-slate-950 p-2.5 font-mono text-sm text-slate-100"
                 />
-                {ruleParseError ? <p className="text-xs text-red-700">{ruleParseError}</p> : null}
+                {ruleParseError ? <p className="text-sm text-red-700">{ruleParseError}</p> : null}
               </div>
             ) : null}
 
@@ -833,24 +843,29 @@ export function ApprovalGatePanel({
                 return (
                   <div
                     key={clause.id}
+                    id={`clause-${clause.id}`}
+                    tabIndex={-1}
+                    aria-label={`Clause ${clause.id}`}
+                    role="group"
                     onClick={() => setSelectedClauseId(clause.id)}
-                    className={`rounded-md border p-3 text-xs transition ${
-                      isSelected ? "border-blue-600 bg-blue-50/40 ring-1 ring-blue-600" : "border-slate-200 bg-white"
+                    className={`rounded-lg border-l-2 px-3 py-4 text-sm ${
+                      isSelected ? "border-teal-700 bg-teal-50" : "border-slate-200 bg-white"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                        <button type="button" aria-pressed={isSelected}
+                          className="rounded bg-slate-900 px-2 py-1 font-mono text-sm font-semibold text-white">
                           {clause.id}
-                        </span>
-                        <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                        </button>
+                        <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-sm font-medium text-slate-700">
                           {friendlyClauseType(clause.type)}
                         </span>
                         {clause.fields.map((f) => (
                           <span
                             key={f}
                             title={`Technical field: ${f}`}
-                            className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700"
+                            className="rounded bg-slate-100 px-1.5 py-0.5 text-sm text-slate-700"
                           >
                             {inputLabelByName.get(f) ?? humanizeIdentifier(f)}
                           </span>
@@ -863,7 +878,7 @@ export function ApprovalGatePanel({
                             e.stopPropagation();
                             setEditingClauseIdx(isEditing ? null : idx);
                           }}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 text-sm font-medium text-slate-600 hover:text-slate-900"
                         >
                           <Edit3 className="h-3 w-3" aria-hidden="true" />
                           {isEditing ? "Done" : "Edit"}
@@ -874,13 +889,13 @@ export function ApprovalGatePanel({
                     {isEditing ? (
                       <div className="mt-2 space-y-2 border-t border-slate-200 pt-2">
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-700">Clause role</label>
-                          <select
+                          <label htmlFor={`role-${idx}`} className="block text-sm font-medium text-slate-700">Clause role</label>
+                          <select id={`role-${idx}`}
                             value={clause.type}
                             onChange={(e) =>
                               handleClauseChange(idx, { type: e.target.value as ClauseType })
                             }
-                            className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            className="mt-0.5 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
                           >
                             {CLAUSE_TYPES.map((ct) => (
                               <option key={ct} value={ct}>
@@ -890,32 +905,32 @@ export function ApprovalGatePanel({
                           </select>
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-700">Exact quote</label>
-                          <textarea
+                          <label htmlFor={`quote-${idx}`} className="block text-sm font-medium text-slate-700">Exact quote</label>
+                          <textarea id={`quote-${idx}`}
                             rows={2}
                             value={clause.quote}
                             onChange={(e) => handleClauseChange(idx, { quote: e.target.value })}
-                            className="mt-0.5 w-full rounded border border-slate-300 p-1.5 text-xs"
+                            className="mt-0.5 w-full rounded border border-slate-300 p-1.5 text-sm"
                           />
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <blockquote className="rounded border border-slate-100 bg-slate-50 p-2 text-slate-800">
+                      <div className="mt-2 space-y-3">
+                        <blockquote className="pl-3 border-l-2 border-teal-600 text-[15px] text-slate-800">
                           “{clause.quote}”
                         </blockquote>
-                        <div className="rounded border border-blue-100 bg-blue-50/70 p-2">
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-blue-900">
+                        <div className="rounded-md bg-slate-50 p-3">
+                          <p className="text-sm font-semibold text-teal-900">
                             Numbers and branches compiled from this quote
                           </p>
                           {compiledLines.length > 0 ? (
-                            <ul className="mt-1 space-y-1 font-mono text-[11px] text-blue-950">
+                            <ul className="mt-1 space-y-1 font-mono text-sm text-teal-950">
                               {compiledLines.map((line, lIdx) => (
                                 <li key={lIdx}>{line}</li>
                               ))}
                             </ul>
                           ) : (
-                            <p className="mt-1 text-[11px] text-slate-600">
+                            <p className="mt-1 text-sm text-slate-600">
                               This clause carries context or provenance rather than a numeric limit ({friendlyClauseType(clause.type)})
                             </p>
                           )}
@@ -931,7 +946,7 @@ export function ApprovalGatePanel({
               <div
                 role="region"
                 aria-label="Unsaved changes diff"
-                className="mt-3 space-y-2 rounded-md border border-amber-300 bg-amber-50/50 p-3 text-xs"
+                className="mt-3 space-y-2 rounded-md border border-amber-300 bg-amber-50/50 p-3 text-sm"
               >
                 <p className="font-semibold text-amber-950">
                   {editsWereNotTested
@@ -939,17 +954,17 @@ export function ApprovalGatePanel({
                     : "Unsaved changes diff (save your revision, then request a fresh server preview)"}
                 </p>
                 {changedQuestions.length > 0 ? (
-                  <ul className="space-y-0.5 font-mono text-[11px] text-slate-800">
+                  <ul className="space-y-0.5 font-mono text-sm text-slate-800">
                     {changedQuestions.map((ch) => (
                       <li key={ch.id}>
                         {ch.id}: <span className="rounded bg-red-100 px-1 text-red-900">{formatScalar(ch.before)}</span>{" "}
-                        → <span className="rounded bg-emerald-100 px-1 text-emerald-900">{formatScalar(ch.after)}</span>
+                        → <span className="rounded bg-teal-100 px-1 text-teal-900">{formatScalar(ch.after)}</span>
                       </li>
                     ))}
                   </ul>
                 ) : null}
                 {changedClauses.length > 0 ? (
-                  <ul className="space-y-0.5 text-[11px] text-slate-800">
+                  <ul className="space-y-0.5 text-sm text-slate-800">
                     {changedClauses.map((ch) => (
                       <li key={ch.id}>
                         Clause <span className="font-mono font-semibold">{ch.id}</span> edited (
@@ -959,7 +974,7 @@ export function ApprovalGatePanel({
                   </ul>
                 ) : null}
                 {draftRuleDiff.length > 0 ? (
-                  <pre className="max-h-48 overflow-auto rounded border border-slate-200 bg-slate-950 p-2 font-mono text-[11px] leading-relaxed text-slate-100">
+                  <pre tabIndex={0} className="max-h-48 whitespace-pre-wrap overflow-auto rounded border border-slate-200 bg-slate-950 p-2 font-mono text-sm leading-relaxed text-slate-100">
                     {draftRuleDiff.map((line, idx) => (
                       <div
                         key={idx}
@@ -967,7 +982,7 @@ export function ApprovalGatePanel({
                           line.kind === "remove"
                             ? "bg-red-950/80 text-red-200"
                             : line.kind === "add"
-                              ? "bg-emerald-950/80 text-emerald-200"
+                              ? "bg-teal-950/80 text-teal-200"
                               : "text-slate-300"
                         }
                       >
@@ -977,16 +992,16 @@ export function ApprovalGatePanel({
                     ))}
                   </pre>
                 ) : !parsedDraftRule.ok ? (
-                  <p className="text-[11px] text-red-700">Rule JSON cannot be diffed until syntax errors are fixed.</p>
+                  <p className="text-sm text-red-700">Rule JSON cannot be diffed until syntax errors are fixed.</p>
                 ) : (
-                  <p className="text-[11px] text-slate-600">Rule logic JSON is unchanged from the saved revision.</p>
+                  <p className="text-sm text-slate-600">Rule logic JSON is unchanged from the saved revision.</p>
                 )}
               </div>
             ) : null}
 
             {!isRunImmutable ? (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-                <span className="text-[11px] text-slate-600">
+                <span className="text-sm text-slate-600">
                   {hasUnsavedEdits
                     ? "Changes are not saved yet. Save your revision before previewing approval."
                     : "This revision matches what the server has saved."}
@@ -995,7 +1010,7 @@ export function ApprovalGatePanel({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSaveRevisionClick()}
-                  className="rounded-md border border-slate-800 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="rounded-md border border-slate-800 bg-slate-900 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   Save my revision
                 </button>
@@ -1004,18 +1019,18 @@ export function ApprovalGatePanel({
           </div>
 
           {/* Ablation Comparison Toggle */}
-          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="work-panel">
             <button
               type="button"
               aria-expanded={showAblation}
               onClick={() => setShowAblation((v) => !v)}
-              className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-800"
+              className="flex w-full items-center justify-between text-left text-sm font-semibold text-slate-800"
             >
               <span>Why the fully automatic approach was not trusted</span>
               {showAblation ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
             {showAblation ? (
-              <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-700">
+              <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-sm text-slate-700">
                 <p>
                   In the post-hoc analysis of the repaired run, the fully automatic structured reader refused to decide
                   example R12 (Mississippi child care) because the official text referred to priority groups that were not defined in the
@@ -1027,260 +1042,260 @@ export function ApprovalGatePanel({
                   decide whether they were real problems. Flipcheck's fallback is separate and narrower: a person
                   answers missing facts and approves every clause before any engine test.
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-sm text-slate-600">
                   Technical names in the report: structured reader arm F; one-prompt baseline arm O.
                 </p>
               </div>
             ) : null}
           </div>
+        </div>
+      </div>
 
-          {/* Context Defaults & Hash-Bound Approval Controls */}
-          <div className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Confirm the state and lock your approval
-            </h3>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="approve-state-code" className="block text-xs font-medium text-slate-700">
-                  Evaluation state used in every test{" "}
-                  <span className="font-mono text-[10px] text-slate-500">(state_code)</span>
-                </label>
-                <input
-                  id="approve-state-code"
-                  type="text"
-                  maxLength={2}
-                  disabled={isRunImmutable || busy}
-                  value={stateCode}
-                  onChange={(e) => {
-                    const next = e.target.value.toUpperCase();
-                    userEditedStateRef.current = true;
-                    setDraftStateCode(next);
-                    onStateCodeChange?.(next);
-                  }}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs uppercase"
-                />
-                {normalizedState && !stateValid ? (
-                  <p className="mt-1 text-[11px] text-red-700">
-                    Enter a supported two-letter state, DC, territory, or armed-forces code (STATE_INVALID).
-                  </p>
-                ) : null}
-                {untestedState ? (
-                  <p className="mt-1 text-[11px] text-amber-900">
-                    Your unsaved state choice ({untestedState}) was not tested.
-                  </p>
-                ) : null}
-                {stateDiffersFromJurisdiction ? (
-                  <p className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-950">
-                    Evaluation state ({normalizedState}) differs from rule jurisdiction (
-                    {run.jurisdiction.toUpperCase()}). This override is allowed and will be pinned in the approval
-                    fingerprint and carried on every generated test household.
-                  </p>
-                ) : null}
-              </div>
-              <div>
-                <label htmlFor="approve-reviewer-label" className="block text-xs font-medium text-slate-700">
-                  Your reviewer name or label
-                </label>
-                <input
-                  id="approve-reviewer-label"
-                  type="text"
-                  disabled={isRunImmutable || busy}
-                  value={reviewerLabel}
-                  onChange={(e) => setReviewerLabel(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                />
-              </div>
-            </div>
-
-            {previewIsPending ? (
-              <div
-                role="group"
-                aria-label="Locked approval"
-                className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs"
-              >
-                <p className="font-semibold text-slate-800">Locked now</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-900">{run.approved_hash}</p>
-              </div>
+      {/* Context Defaults & Hash-Bound Approval Controls */}
+      <div className="work-panel approval-lock" id="approval">
+        <h3 className="text-sm font-semibold text-slate-900">
+          Confirm the state and lock your approval
+        </h3>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="approve-state-code" className="block text-sm font-medium text-slate-700">
+              Evaluation state used in every test{" "}
+              <span className="font-mono text-sm text-slate-600">(state_code)</span>
+            </label>
+            <input
+              id="approve-state-code"
+              type="text"
+              maxLength={2}
+              disabled={isRunImmutable || busy}
+              value={stateCode}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                userEditedStateRef.current = true;
+                setDraftStateCode(next);
+                onStateCodeChange?.(next);
+              }}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-sm uppercase"
+            />
+            {normalizedState && !stateValid ? (
+              <p className="mt-1 text-sm text-red-700">
+                Enter a supported two-letter state, DC, territory, or armed-forces code (STATE_INVALID).
+              </p>
             ) : null}
-
-            {showPreviewFingerprint && approvalPreview ? (
-              <div
-                role="group"
-                aria-label={previewIsPending ? "Pending approval" : "Approval fingerprint"}
-                className={`mt-3 rounded-md border p-3 text-xs ${
-                  previewIsPending ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"
-                }`}
-              >
-                <p className="font-semibold text-slate-800">
-                  {previewIsPending ? "Pending approval" : "Approval fingerprint"}
-                </p>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-900">
-                  {approvalPreview.approval_hash}
-                </p>
-                <p className="mt-1 text-[11px] text-slate-600">
-                  This fingerprint covers the quoted clauses, rule logic, answers, state, effective period, rule text,
-                  sources, and test target. If any of them change, the rule must be approved again.
-                </p>
-                <details className="mt-1 text-[11px] text-slate-600">
-                  <summary className="cursor-pointer font-medium">Technical fingerprint details</summary>
-                  <p className="mt-1">
-                    schema <code className="font-mono">{approvalPreview.target.schema_version}</code> · revision{" "}
-                    <code className="font-mono">{approvalPreview.target.compilation_id.slice(0, 8)}</code> ·{" "}
-                    {approvalPreview.target.clauses.length} clauses · {approvalPreview.target.open_questions.length}{" "}
-                    questions · state_code={String(approvalPreview.target.context_defaults.state_code)}
-                  </p>
-                </details>
-              </div>
+            {untestedState ? (
+              <p className="mt-1 text-sm text-amber-900">
+                Your unsaved state choice ({untestedState}) was not tested.
+              </p>
             ) : null}
-
-            {!isRunImmutable ? (
-              <div className="mt-4 space-y-2">
-                {!compilation.checker_valid ? (
-                  <div
-                    role="alert"
-                    className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
-                  >
-                    <p className="font-semibold">This rule cannot be approved yet</p>
-                    <p className="mt-0.5">
-                      The automatic quote and logic checks have not passed. Fix the rule or its quotes, save your
-                      revision, and the checks run again.
-                    </p>
-                    {otherCheckerWarnings.length > 0 ? (
-                      <ul className="mt-1 list-disc space-y-0.5 pl-4 [overflow-wrap:anywhere]">
-                        {otherCheckerWarnings.map((w, idx) => (
-                          <li key={idx}>{w}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {compilation.checker_valid &&
-                (hasOpenItems || otherCheckerWarnings.length > 0 || compilation.unmapped_sentences.length > 0) ? (
-                  <div
-                    role="note"
-                    aria-label="Warnings to read before approving"
-                    className="rounded border-2 border-amber-400 bg-amber-50 px-3 py-2.5 text-xs text-amber-950"
-                  >
-                    <p className="flex items-center gap-1.5 font-semibold">
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                      Read this before you approve
-                    </p>
-                    <ul className="mt-1.5 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
-                      {nullBranches.length > 0 ? (
-                        <li>
-                          <strong>
-                            {nullBranches.length} part{nullBranches.length === 1 ? "" : "s"} of this rule{" "}
-                            {nullBranches.length === 1 ? "is" : "are"} still undecided.
-                          </strong>{" "}
-                          A household that lands on an undecided part gets no expected answer, so it is left out of
-                          the comparison with the engine instead of being tested.
-                        </li>
-                      ) : null}
-                      {unresolvedQuestions.length > 0 ? (
-                        <li>
-                          <strong>
-                            {unresolvedQuestions.length} question{unresolvedQuestions.length === 1 ? "" : "s"} above{" "}
-                            {unresolvedQuestions.length === 1 ? "is" : "are"} still unanswered.
-                          </strong>{" "}
-                          The approval will record {unresolvedQuestions.length === 1 ? "it" : "them"} as unanswered.
-                        </li>
-                      ) : null}
-                      {compilation.unmapped_sentences.length > 0 ? (
-                        <li>
-                          {compilation.unmapped_sentences.length} part
-                          {compilation.unmapped_sentences.length === 1 ? "" : "s"} of the official text{" "}
-                          {compilation.unmapped_sentences.length === 1 ? "is" : "are"} not matched to any clause of
-                          this rule. {compilation.unmapped_sentences.length === 1 ? "It is" : "They are"} listed under
-                          “Parts of the official text not yet matched”.
-                        </li>
-                      ) : null}
-                      {otherCheckerWarnings.map((w, idx) => (
-                        <li key={idx}>The automatic checks also reported: {w}</li>
-                      ))}
-                    </ul>
-                    {hasOpenItems ? (
-                      <>
-                        <p className="mt-1.5">
-                          You can answer the questions and save your revision first. Or, if you want to approve the
-                          rule exactly as it is, tick the box.
-                        </p>
-                        <label className="mt-1.5 flex items-start gap-2 font-medium">
-                          <input
-                            type="checkbox"
-                            checked={acceptOpenItems}
-                            disabled={busy || hasUnsavedEdits}
-                            onChange={(e) => setAcceptOpenItems(e.target.checked)}
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300"
-                          />
-                          <span>I have read this and want to approve the rule with these parts left open</span>
-                        </label>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy || hasUnsavedEdits || isStaleCompilation || !stateValid || !approvalInputsReady}
-                  onClick={() => void onPreviewApproval(compilation.id, normalizedState)}
-                  className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  Preview approval fingerprint
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    busy ||
-                    hasUnsavedEdits ||
-                    isStaleCompilation ||
-                    !stateValid ||
-                    !approvalPreview ||
-                    !previewMatchesState ||
-                    !approvalInputsReady ||
-                    isLocked
-                  }
-                  onClick={() => {
-                    if (!approvalPreview) return;
-                    void Promise.resolve(
-                      onApprove(
-                        compilation.id,
-                        approvalPreview.approval_hash,
-                        normalizedState,
-                        reviewerLabel.trim() || "human_reviewer"
-                      )
-                    ).then(
-                      (approved) => {
-                        if (approved === true) {
-                          userEditedStateRef.current = false;
-                        }
-                      },
-                      () => {
-                        // Keep userEditedStateRef set if approval fails so later syncs cannot overwrite the edit.
-                      }
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  {isLocked ? "Approved and locked" : "Approve and lock this rule"}
-                </button>
-
-                {lastLockedHash && !run.approved_hash && onTestStaleExecute ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onTestStaleExecute(lastLockedHash)}
-                    className="ml-auto rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 hover:bg-amber-100"
-                  >
-                    Test that edits break the lock
-                  </button>
-                ) : null}
-                </div>
-              </div>
+            {stateDiffersFromJurisdiction ? (
+              <p className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-sm text-amber-950">
+                Evaluation state ({normalizedState}) differs from rule jurisdiction (
+                {run.jurisdiction.toUpperCase()}). This override is allowed and will be pinned in the approval
+                fingerprint and carried on every generated test household.
+              </p>
             ) : null}
           </div>
+          <div>
+            <label htmlFor="approve-reviewer-label" className="block text-sm font-medium text-slate-700">
+              Your reviewer name or label
+            </label>
+            <input
+              id="approve-reviewer-label"
+              type="text"
+              disabled={isRunImmutable || busy}
+              value={reviewerLabel}
+              onChange={(e) => setReviewerLabel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+            />
+          </div>
         </div>
+
+        {previewIsPending ? (
+          <div
+            role="group"
+            aria-label="Locked approval"
+            className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm"
+          >
+            <p className="font-semibold text-slate-800">Locked now</p>
+            <p className="mt-1 break-all font-mono text-sm text-slate-900">{run.approved_hash}</p>
+          </div>
+        ) : null}
+
+        {showPreviewFingerprint && approvalPreview ? (
+          <div
+            role="group"
+            aria-label={previewIsPending ? "Pending approval" : "Approval fingerprint"}
+            className={`mt-3 rounded-md border p-3 text-sm ${
+              previewIsPending ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"
+            }`}
+          >
+            <p className="font-semibold text-slate-800">
+              {previewIsPending ? "Pending approval" : "Approval fingerprint"}
+            </p>
+            <p className="mt-1 break-all font-mono text-sm text-slate-900">
+              {approvalPreview.approval_hash}
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              This fingerprint covers the quoted clauses, rule logic, answers, state, effective period, rule text,
+              sources, and test target. If any of them change, the rule must be approved again.
+            </p>
+            <details className="mt-1 text-sm text-slate-600">
+              <summary className="cursor-pointer font-medium">Technical fingerprint details</summary>
+              <p className="mt-1">
+                schema <code className="font-mono">{approvalPreview.target.schema_version}</code> · revision{" "}
+                <code className="font-mono">{approvalPreview.target.compilation_id.slice(0, 8)}</code> ·{" "}
+                {approvalPreview.target.clauses.length} clauses · {approvalPreview.target.open_questions.length}{" "}
+                questions · state_code={String(approvalPreview.target.context_defaults.state_code)}
+              </p>
+            </details>
+          </div>
+        ) : null}
+
+        {!isRunImmutable ? (
+          <div className="mt-4 space-y-2">
+            {!compilation.checker_valid ? (
+              <div
+                role="alert"
+                className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900"
+              >
+                <p className="font-semibold">This rule cannot be approved yet</p>
+                <p className="mt-0.5">
+                  The automatic quote and logic checks have not passed. Fix the rule or its quotes, save your
+                  revision, and the checks run again.
+                </p>
+                {otherCheckerWarnings.length > 0 ? (
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 [overflow-wrap:anywhere]">
+                    {otherCheckerWarnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {compilation.checker_valid &&
+            (hasOpenItems || otherCheckerWarnings.length > 0 || compilation.unmapped_sentences.length > 0) ? (
+              <div
+                role="note"
+                aria-label="Warnings to read before approving"
+                className="rounded border-2 border-amber-400 bg-amber-50 px-3 py-2.5 text-sm text-amber-950"
+              >
+                <p className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  Read this before you approve
+                </p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 [overflow-wrap:anywhere]">
+                  {nullBranches.length > 0 ? (
+                    <li>
+                      <strong>
+                        {nullBranches.length} part{nullBranches.length === 1 ? "" : "s"} of this rule{" "}
+                        {nullBranches.length === 1 ? "is" : "are"} still undecided.
+                      </strong>{" "}
+                      A household that lands on an undecided part gets no expected answer, so it is left out of
+                      the comparison with the engine instead of being tested.
+                    </li>
+                  ) : null}
+                  {unresolvedQuestions.length > 0 ? (
+                    <li>
+                      <strong>
+                        {unresolvedQuestions.length} question{unresolvedQuestions.length === 1 ? "" : "s"} above{" "}
+                        {unresolvedQuestions.length === 1 ? "is" : "are"} still unanswered.
+                      </strong>{" "}
+                      The approval will record {unresolvedQuestions.length === 1 ? "it" : "them"} as unanswered.
+                    </li>
+                  ) : null}
+                  {compilation.unmapped_sentences.length > 0 ? (
+                    <li>
+                      {compilation.unmapped_sentences.length} part
+                      {compilation.unmapped_sentences.length === 1 ? "" : "s"} of the official text{" "}
+                      {compilation.unmapped_sentences.length === 1 ? "is" : "are"} not matched to any clause of
+                      this rule. {compilation.unmapped_sentences.length === 1 ? "It is" : "They are"} listed under
+                      “Parts of the official text not yet matched”.
+                    </li>
+                  ) : null}
+                  {otherCheckerWarnings.map((w, idx) => (
+                    <li key={idx}>The automatic checks also reported: {w}</li>
+                  ))}
+                </ul>
+                {hasOpenItems ? (
+                  <>
+                    <p className="mt-1.5">
+                      You can answer the questions and save your revision first. Or, if you want to approve the
+                      rule exactly as it is, tick the box.
+                    </p>
+                    <label className="mt-1.5 flex items-start gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={acceptOpenItems}
+                        disabled={busy || hasUnsavedEdits}
+                        onChange={(e) => setAcceptOpenItems(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300"
+                      />
+                      <span>I have read this and want to approve the rule with these parts left open</span>
+                    </label>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy || hasUnsavedEdits || isStaleCompilation || !stateValid || !approvalInputsReady}
+              onClick={() => void onPreviewApproval(compilation.id, normalizedState)}
+              className="rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Preview approval fingerprint
+            </button>
+            <button
+              type="button"
+              disabled={
+                busy ||
+                hasUnsavedEdits ||
+                isStaleCompilation ||
+                !stateValid ||
+                !approvalPreview ||
+                !previewMatchesState ||
+                !approvalInputsReady ||
+                isLocked
+              }
+              onClick={() => {
+                if (!approvalPreview) return;
+                void Promise.resolve(
+                  onApprove(
+                    compilation.id,
+                    approvalPreview.approval_hash,
+                    normalizedState,
+                    reviewerLabel.trim() || "human_reviewer"
+                  )
+                ).then(
+                  (approved) => {
+                    if (approved === true) {
+                      userEditedStateRef.current = false;
+                    }
+                  },
+                  () => {
+                    // Keep userEditedStateRef set if approval fails so later syncs cannot overwrite the edit.
+                  }
+                );
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              {isLocked ? "Approved and locked" : "Approve and lock this rule"}
+            </button>
+
+            {lastLockedHash && !run.approved_hash && onTestStaleExecute ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onTestStaleExecute(lastLockedHash)}
+                className="ml-auto rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950 hover:bg-amber-100"
+              >
+                Test that edits break the lock
+              </button>
+            ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );
