@@ -14,7 +14,9 @@ from contextlib import asynccontextmanager
 from itertools import permutations
 
 import httpx
+import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from contracts.schemas import (
     LIVE_ENGINE_VERSION,
@@ -87,12 +89,7 @@ def _current_answer(households, household_id):
     return next(result["engine_answer"] for result in row["results"] if result["role"] == "current")
 
 
-class EvidenceDrift(AssertionError):
-    """Only the run-evidence comparison can trigger the expected failure."""
-
-
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=EvidenceDrift, reason="C5: a cold export reads later shared cache observations")
 async def test_completed_export_does_not_gain_observations_after_restart(db):
     core = FakeCore(household_count=4)
     rejected = FakeEngine(reject_ids={"hh-3"})
@@ -125,17 +122,205 @@ async def test_completed_export_does_not_gain_observations_after_restart(db):
         bundle.pop("exported_at")
     assert warm_bundle == cold_bundle == first_bundle
     assert warm_households == first_households, "same-instance export changed after the cache fill"
-    if cold_households != first_households:
-        # Do not mask a new drift pattern behind the known C5 expected failure.
-        assert cold_households["households_tested"] == first_households["households_tested"]
-        assert cold_households["households"][:-1] == first_households["households"][:-1]
-        assert cold_households["households"][-1] == second_households["households"][-1]
-        assert cold_households["versions"] == second_households["versions"]
-        raise EvidenceDrift(
-            f"fresh app, original run: hh-3 engine_answer "
-            f"{_current_answer(first_households, 'hh-3')!r} -> {_current_answer(cold_households, 'hh-3')!r}; "
-            f"coverage {first_households['versions']} -> {cold_households['versions']}"
+    assert cold_households == first_households, "fresh-instance export changed after the cache fill"
+
+
+async def _complete_payloads(db, run_id):
+    async with db.connection() as conn:
+        rows = await (await conn.execute(
+            "SELECT payload_json FROM run_steps WHERE run_id = %s AND step_type = 'COMPLETE'", (run_id,)
+        )).fetchall()
+    return [row["payload_json"] for row in rows]
+
+
+async def _rewrite_complete_payload(db, run_id, payload):
+    """Simulate database corruption by bypassing the append-only trigger."""
+    async with db.transaction() as conn:
+        await conn.execute("ALTER TABLE run_steps DISABLE TRIGGER run_steps_append_only_update")
+        await conn.execute(
+            "UPDATE run_steps SET payload_json = %s WHERE run_id = %s AND step_type = 'COMPLETE'",
+            (Jsonb(payload), run_id),
         )
+        await conn.execute("ALTER TABLE run_steps ENABLE TRIGGER run_steps_append_only_update")
+
+
+async def _assert_unverifiable(db, core, run_id):
+    async with _client(db, core, FakeEngine()) as client:
+        for path in ("household-summary", "export", "export.zip"):
+            response = await client.get(f"/runs/{run_id}/{path}")
+            assert response.status_code == 404, (path, response.text[:300])
+            body = response.json()
+            assert body["code"] == "NOT_FOUND"
+            assert body["details"] == {"reason": "EVIDENCE_UNVERIFIABLE"}
+
+
+def _drop_snapshot(payload):
+    del payload["evidence_snapshot"]
+
+
+def _unknown_format(payload):
+    payload["evidence_snapshot"]["format"] = 2
+
+
+def _not_an_object(payload):
+    payload["evidence_snapshot"] = [1]
+
+
+def _short_values(payload):
+    payload["evidence_snapshot"]["values"][LIVE_ENGINE_VERSION].pop()
+
+
+def _missing_version(payload):
+    payload["evidence_snapshot"]["values"] = {}
+
+
+def _extra_version(payload):
+    payload["evidence_snapshot"]["values"][HISTORICAL_VERSION] = [None] * 4
+
+
+def _nested_value(payload):
+    payload["evidence_snapshot"]["values"][LIVE_ENGINE_VERSION][0] = {"value": True}
+
+
+def _changed_fingerprint(payload):
+    payload["evidence_snapshot"]["fingerprints"][0] = "0" * 64
+
+
+def _reordered_fingerprints(payload):
+    payload["evidence_snapshot"]["fingerprints"].reverse()
+
+
+def _reordered_rows(payload):
+    payload["evidence_snapshot"]["fingerprints"].reverse()
+    payload["evidence_snapshot"]["values"][LIVE_ENGINE_VERSION].reverse()
+
+
+def _reordered_values(payload):
+    payload["evidence_snapshot"]["values"][LIVE_ENGINE_VERSION].reverse()
+
+
+def _invented_observation(payload):
+    values = payload["evidence_snapshot"]["values"][LIVE_ENGINE_VERSION]
+    values[values.index(None)] = False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", [
+    _drop_snapshot, _unknown_format, _not_an_object, _short_values, _missing_version, _extra_version,
+    _nested_value, _changed_fingerprint, _reordered_fingerprints, _reordered_rows, _reordered_values,
+    _invented_observation,
+])
+async def test_missing_or_damaged_snapshot_is_refused_without_cache_fallback(db, damage):
+    core = FakeCore(household_count=4)
+    engine = FakeEngine(reject_ids={"hh-3"})
+    async with _client(db, core, engine) as client:
+        run_id, _, _ = await _create_approved_and_queued(client, "evidence-damage")
+    await _complete_job(db, core, engine, "evidence-damage")
+    [payload] = await _complete_payloads(db, run_id)
+    damage(payload)
+    await _rewrite_complete_payload(db, run_id, payload)
+    await _assert_unverifiable(db, core, run_id)
+
+
+@pytest.mark.asyncio
+async def test_changed_household_generator_is_refused(db):
+    core = FakeCore(household_count=4)
+    async with _client(db, core, FakeEngine()) as client:
+        run_id, _, _ = await _create_approved_and_queued(client, "evidence-generator")
+    await _complete_job(db, core, FakeEngine(), "evidence-generator")
+    await _assert_unverifiable(db, FakeCore(household_count=3), run_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outputs", [
+    {LIVE_ENGINE_VERSION: {"left": False, "right": False}},
+    {LIVE_ENGINE_VERSION: {"left": True, "right": False}, HISTORICAL_VERSION: {"left": True, "right": True}},
+    {},
+], ids=["changed-side", "unrecorded-version", "missing-version"])
+async def test_finding_that_contradicts_snapshot_is_refused(db, outputs):
+    core = FakeCore(household_count=4)
+    async with _client(db, core, FakeEngine()) as client:
+        run_id, _, _ = await _create_approved_and_queued(client, "evidence-finding")
+        await _complete_job(db, core, FakeEngine(), "evidence-finding")
+        [finding] = (await client.get(f"/runs/{run_id}/findings")).json()
+        assert finding["engine_outputs"] == {LIVE_ENGINE_VERSION: {"left": True, "right": False}}
+    async with db.transaction() as conn:
+        await conn.execute("UPDATE findings SET engine_outputs_json = %s WHERE run_id = %s", (Jsonb(outputs), run_id))
+    await _assert_unverifiable(db, core, run_id)
+
+
+class _InterruptedCore(FakeCore):
+    """Interrupt the first scoring call, after every chunk was committed."""
+
+    def __init__(self, interrupt):
+        super().__init__(household_count=4)
+        self.interrupt = interrupt
+
+    def build_findings(self, *args, **kwargs):
+        interrupt, self.interrupt = self.interrupt, None
+        if interrupt is not None:
+            interrupt()
+        return super().build_findings(*args, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_crash_and_requeue_stores_one_snapshot_of_the_completing_attempt(db):
+    def crash():
+        raise RuntimeError("simulated crash before completion")
+
+    core = _InterruptedCore(crash)
+    async with _client(db, core, FakeEngine()) as client:
+        run_id, _, _ = await _create_approved_and_queued(client, "evidence-crash")
+        await _complete_job(db, core, FakeEngine(reject_ids={"hh-3"}), "evidence-crash-1")
+        assert await _complete_payloads(db, run_id) == []
+        retry = FakeEngine()
+        await _complete_job(db, core, retry, "evidence-crash-2")
+        assert retry.calls == [["hh-3"]]
+        [payload] = await _complete_payloads(db, run_id)
+        assert payload["evidence_snapshot"]["values"] == {LIVE_ENGINE_VERSION: [True, True, False, False]}
+        _, households = await _export(client, run_id)
+    assert [_current_answer(households, f"hh-{i}") for i in range(4)] == [True, True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_stale_worker_cannot_write_a_snapshot(db):
+    def lose_lease():
+        with psycopg.connect(require_local_db_url()) as conn:
+            conn.execute(f"SET search_path TO {db.schema}, public")
+            conn.execute("UPDATE engine_jobs SET lease_owner = 'new-owner', attempt = attempt + 1")
+
+    core = _InterruptedCore(lose_lease)
+    async with _client(db, core, FakeEngine()) as client:
+        run_id, _, job_id = await _create_approved_and_queued(client, "evidence-stale")
+        await _complete_job(db, core, FakeEngine(reject_ids={"hh-3"}), "evidence-stale")
+        assert await _complete_payloads(db, run_id) == []
+        assert (await client.get(f"/runs/{run_id}/household-summary")).status_code == 404
+    async with db.transaction() as conn:
+        await conn.execute(
+            "UPDATE engine_jobs SET status = 'QUEUED', lease_owner = NULL, lease_expires_at = NULL WHERE id = %s",
+            (job_id,),
+        )
+    await _complete_job(db, core, FakeEngine(), "evidence-current")
+    [payload] = await _complete_payloads(db, run_id)
+    assert payload["evidence_snapshot"]["values"] == {LIVE_ENGINE_VERSION: [True, True, False, False]}
+
+
+@pytest.mark.asyncio
+async def test_snapshot_is_not_exposed_in_step_responses(db):
+    core = FakeCore(household_count=4)
+    async with _client(db, core, FakeEngine()) as client:
+        run_id, _, _ = await _create_approved_and_queued(client, "evidence-private")
+        await _complete_job(db, core, FakeEngine(), "evidence-private")
+        [payload] = await _complete_payloads(db, run_id)
+        assert payload.keys() == {"findings_count", "progress_total", "evidence_snapshot"}
+        for query in ("", "?after_step=0"):
+            response = await client.get(f"/runs/{run_id}/events{query}")
+            assert response.status_code == 200
+            assert "evidence_snapshot" not in response.text
+            assert payload["evidence_snapshot"]["fingerprints"][0] not in response.text
+            events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+            [complete] = [event for event in events if event["step_type"] == "COMPLETE"]
+            assert complete["payload"] == {"findings_count": 1, "progress_total": 4}
 
 
 def _raw_equal(left, right):
@@ -447,6 +632,16 @@ async def test_preset_artifact_joins_and_passes_offline(db, tmp_path, case_id, s
     assert households["households_tested"] == row_count
     observations = await _engine_observations(db)
     _assert_evidence_join(bundle, households, approved_hash, observations)
+    [payload] = await _complete_payloads(db, run_id)
+    snapshot = payload["evidence_snapshot"]
+    assert len(snapshot["fingerprints"]) == row_count
+    assert snapshot["values"].keys() == {LIVE_ENGINE_VERSION} | ({HISTORICAL_VERSION} if include_historical else set())
+    for version, values in snapshot["values"].items():
+        assert _raw_equal(values, [
+            next((result["engine_answer"] for result in row["results"] if result["engine_version"] == version), None)
+            for row in households["households"]
+        ])
+    assert len(json.dumps(snapshot)) < 32_768
     if include_historical:
         older = next(row for row in households["versions"] if row["engine_version"] == HISTORICAL_VERSION)
         assert older["households_differing"] == historical_differing
