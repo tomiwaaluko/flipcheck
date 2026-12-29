@@ -378,7 +378,7 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
     );
 
     expect(screen.getByRole("status", { name: "Coverage status" })).toHaveTextContent(/full match/i);
-    expect(screen.getByRole("button", { name: "All pairs (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All findings (1)" })).toBeInTheDocument();
   });
 
   it("displays R12 39/252 (saved older) vs 0/252 (current) accurately with findings separate", () => {

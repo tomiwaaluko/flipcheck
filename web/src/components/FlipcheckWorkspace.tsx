@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { AgplFooter, AgplSourceControls } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
 import {
   ExecutionFindingsPanel,
   type CoverageFetchStatus,
+  type OlderComparisonCheck,
   type ZipDownloadOutcome,
 } from "@/components/ExecutionFindingsPanel";
 import { HonestyBanner } from "@/components/HonestyBanner";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/api";
 import { friendlyApiError } from "@/lib/copy";
 import {
+  RunSnapshotOrder,
   clearPendingIdempotency,
   isRunId,
   loadRunRequest,
@@ -64,6 +66,9 @@ const ENGINE_RETRY_MAX_SECONDS = 30;
 const ENGINE_RETRY_MAX_ATTEMPTS = 36;
 /** Bounded retries (1s, 2s, 4s, 8s, 16s) for brief network drops while the server restarts. */
 const ENGINE_NETWORK_RETRY_MAX_ATTEMPTS = 5;
+
+/** How long a finished run waits for its recorded execution step before the older comparison counts as unconfirmed. */
+const EXECUTE_STEP_WAIT_MS = 10_000;
 
 type RestorePhase = "checking" | "restoring" | "ready";
 
@@ -240,6 +245,7 @@ export function FlipcheckWorkspace() {
   const [sseState, setSseState] = useState<"idle" | "connecting" | "connected" | "reconnecting" | "closed">("idle");
   const [lastEventId, setLastEventId] = useState<number | null>(null);
   const [sseReconnectKey, setSseReconnectKey] = useState(0);
+  const [executeStepOverdue, setExecuteStepOverdue] = useState(false);
 
   // Action busy/error states
   const [setupBusy, setSetupBusy] = useState(false);
@@ -263,6 +269,8 @@ export function FlipcheckWorkspace() {
   runStatusRef.current = run?.status ?? null;
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = run?.id ?? null;
+  const runOrderRef = useRef(new RunSnapshotOrder());
+  const latestRunRef = useRef<RunResponse | null>(null);
   const activeRequestRef = useRef<RunCreateRequest | null>(null);
   activeRequestRef.current = activeRequest;
   const compilationRef = useRef<CompilationResponse | null>(null);
@@ -394,6 +402,14 @@ export function FlipcheckWorkspace() {
     setScreenStateCode(nextState);
   }, []);
 
+  /** Shows a run snapshot unless a newer one is already on screen. */
+  const applyRun = useCallback((next: RunResponse, ticket: number): boolean => {
+    if (!runOrderRef.current.accept(next, ticket)) return false;
+    latestRunRef.current = next;
+    setRun(next);
+    return true;
+  }, []);
+
   const resetCompletionState = useCallback(() => {
     completionGenRef.current += 1;
     completionInFlightRef.current = null;
@@ -475,6 +491,8 @@ export function FlipcheckWorkspace() {
   const clearRunState = useCallback(() => {
     setActiveRequest(null);
     setRun(null);
+    runOrderRef.current.reset();
+    latestRunRef.current = null;
     activeRunIdRef.current = null;
     runStatusRef.current = null;
     setCompilation(null);
@@ -537,7 +555,7 @@ export function FlipcheckWorkspace() {
         setJob(latestJob);
         activeRunIdRef.current = runId;
         runStatusRef.current = latestRun.status;
-        setRun(latestRun);
+        applyRun(latestRun, runOrderRef.current.begin());
         writeRunParam(runId);
         rememberLastRunId(runId);
         if (latestRun.status === "COMPLETE") {
@@ -572,7 +590,7 @@ export function FlipcheckWorkspace() {
         if (seq === restoreSeqRef.current) setRestorePhase("ready");
       }
     },
-    [clearRunState, loadCompletionEvidence, recordCompilation]
+    [applyRun, clearRunState, loadCompletionEvidence, recordCompilation]
   );
 
   // On load: open the check named in the address bar, or else the last one this browser had open.
@@ -603,11 +621,15 @@ export function FlipcheckWorkspace() {
   const syncRunAndArtifacts = useCallback(
     async (runId: string) => {
       const seq = restoreSeqRef.current;
-      const isStale = () => restoreSeqRef.current !== seq || activeRunIdRef.current !== runId;
-
+      const ticket = runOrderRef.current.begin();
       const latestRun = await flipcheckApi.getRun(runId);
-      if (isStale()) return;
-      setRun(latestRun);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== runId || !applyRun(latestRun, ticket)) return;
+      // The reads below belong to this snapshot, so they are dropped once a newer one names another rule or approval.
+      const isStale = () =>
+        restoreSeqRef.current !== seq ||
+        activeRunIdRef.current !== runId ||
+        latestRunRef.current?.active_compilation_id !== latestRun.active_compilation_id ||
+        latestRunRef.current?.approved_hash !== latestRun.approved_hash;
 
       let comp: CompilationResponse | null = null;
       let compilationChanged = false;
@@ -642,9 +664,6 @@ export function FlipcheckWorkspace() {
           // Job may not exist if run failed during drafting
         }
       }
-      if (latestRun.status === "COMPLETE") {
-        void loadCompletionEvidence(runId, { seq });
-      }
       if (skipApprovalSync) {
         return;
       }
@@ -676,8 +695,14 @@ export function FlipcheckWorkspace() {
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
       }
     },
-    [loadCompletionEvidence, recordCompilation]
+    [applyRun, recordCompilation]
   );
+
+  // Whichever path saw the run finish, its results are loaded once. A layout effect starts
+  // before the finished run is painted, so it is never shown without a loading state.
+  useLayoutEffect(() => {
+    if (run?.id && run.status === "COMPLETE") void loadCompletionEvidence(run.id);
+  }, [run?.id, run?.status, loadCompletionEvidence]);
 
   // SSE subscription with Last-Event-ID reconnect
   useEffect(() => {
@@ -753,16 +778,13 @@ export function FlipcheckWorkspace() {
               }
               return;
             }
+            const ticket = runOrderRef.current.begin();
             const [latestJob, latestRun] = await Promise.all([
               flipcheckApi.getJob(runId),
               flipcheckApi.getRun(runId),
             ]);
-            if (isStale()) return;
+            if (isStale() || !applyRun(latestRun, ticket)) return;
             setJob(latestJob);
-            setRun(latestRun);
-            if (latestRun.status === "COMPLETE") {
-              void loadCompletionEvidence(runId, { seq });
-            }
           } catch {
             // Ignore transient polling error; SSE/next tick retries
           }
@@ -775,7 +797,7 @@ export function FlipcheckWorkspace() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [run?.id, run?.status, loadCompletionEvidence, syncRunAndArtifacts]);
+  }, [run?.id, run?.status, applyRun, syncRunAndArtifacts]);
 
   // Who wrote the first draft: read the drafted revision itself, so the live feed never guesses.
   useEffect(() => {
@@ -801,9 +823,17 @@ export function FlipcheckWorkspace() {
     };
   }, [run?.id, steps, recordCompilation]);
 
+  const runComplete = run?.status === "COMPLETE";
+  useEffect(() => {
+    setExecuteStepOverdue(false);
+    if (!run?.id || !runComplete) return;
+    const timer = setTimeout(() => setExecuteStepOverdue(true), EXECUTE_STEP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [run?.id, runComplete, sseReconnectKey]);
+
   // Extra facts about an example: its disclosure, whether older saved results exist, and any suggested correction
   const runCaseId = run?.case_id ?? null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPresetExtras(null);
     if (!runCaseId) {
       setExtrasState("idle");
@@ -856,7 +886,7 @@ export function FlipcheckWorkspace() {
         idempotencyTrackerRef.current.reset(request);
       }
       setActiveRequest(request);
-      setRun(created);
+      applyRun(created, runOrderRef.current.begin());
 
       if (created.active_compilation_id) {
         const comp = await flipcheckApi.getCompilation(created.id, created.active_compilation_id);
@@ -909,9 +939,10 @@ export function FlipcheckWorkspace() {
     setApprovalPreview(null);
     setApprovedStateCode(null);
     try {
+      const ticket = runOrderRef.current.begin();
       const latestRun = await flipcheckApi.getRun(targetRunId);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-      setRun(latestRun);
+      applyRun(latestRun, ticket);
     } catch {
       // Still report the conflict message below.
     }
@@ -925,17 +956,25 @@ export function FlipcheckWorkspace() {
   async function handleLoadLatestRevision() {
     if (!run || !run.active_compilation_id) return;
     const targetRunId = run.id;
+    const targetCompilationId = run.active_compilation_id;
     const seq = restoreSeqRef.current;
     setGateBusy(true);
     setGateError(null);
     try {
-      const latestComp = await flipcheckApi.getCompilation(targetRunId, run.active_compilation_id);
+      const latestComp = await flipcheckApi.getCompilation(targetRunId, targetCompilationId);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
+      if (latestRunRef.current?.active_compilation_id !== targetCompilationId) return;
       recordCompilation(latestComp);
       setApprovalPreview(null);
       setApprovedStateCode(null);
       lastSyncedServerApprovalHashRef.current = null;
       setCompilation(latestComp);
+      if (run.status === "COMPLETE") {
+        // The editor is replaced now, so the completed run's approval can be read back for it.
+        screenUnsavedEditsRef.current = false;
+        compilationRef.current = latestComp;
+        await syncRunAndArtifacts(targetRunId);
+      }
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
         setGateError(formatError(err));
@@ -965,15 +1004,24 @@ export function FlipcheckWorkspace() {
       const updatedComp = await flipcheckApi.createRevision(targetRunId, payload);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       recordCompilation(updatedComp);
+      if (latestRunRef.current) {
+        // Saving clears the approval, so reads still under way for the previous revision are out of date.
+        latestRunRef.current = {
+          ...latestRunRef.current,
+          active_compilation_id: updatedComp.id,
+          approved_hash: null,
+        };
+      }
       setCompilation(updatedComp);
       setApprovalPreview(null);
       setApprovedStateCode(null);
       lastSyncedServerApprovalHashRef.current = null;
       screenUnsavedEditsRef.current = false;
       setScreenUnsavedEdits(false);
+      const ticket = runOrderRef.current.begin();
       const updatedRun = await flipcheckApi.getRun(targetRunId);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-      setRun(updatedRun);
+      applyRun(updatedRun, ticket);
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
         if (err instanceof ApiClientError && err.status === 409) {
@@ -1026,6 +1074,7 @@ export function FlipcheckWorkspace() {
     setGateBusy(true);
     setGateError(null);
     try {
+      const ticket = runOrderRef.current.begin();
       const approvedRun = await flipcheckApi.approveRun(targetRunId, {
         compilation_id: compilationId,
         approval_hash: approvalHash,
@@ -1033,7 +1082,10 @@ export function FlipcheckWorkspace() {
         reviewer_label: reviewerLabel,
       });
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return false;
-      setRun(approvedRun);
+      // The event stream can report this same approval first; that still counts as approved.
+      if (!applyRun(approvedRun, ticket) && latestRunRef.current?.approved_hash !== approvedRun.approved_hash) {
+        return false;
+      }
       setLastLockedHash(approvedRun.approved_hash);
       lastSyncedServerApprovalHashRef.current = approvedRun.approved_hash;
       screenStateEditedRef.current = false;
@@ -1091,9 +1143,10 @@ export function FlipcheckWorkspace() {
       });
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
       setJob(startedJob);
+      const ticket = runOrderRef.current.begin();
       const latestRun = await flipcheckApi.getRun(targetRunId);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-      setRun(latestRun);
+      applyRun(latestRun, ticket);
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
         if (err instanceof ApiClientError && err.status === 409) {
@@ -1112,13 +1165,14 @@ export function FlipcheckWorkspace() {
     const targetRunId = run.id;
     const seq = restoreSeqRef.current;
     try {
+      const ticket = runOrderRef.current.begin();
       const [latestJob, latestRun] = await Promise.all([
         flipcheckApi.getJob(targetRunId),
         flipcheckApi.getRun(targetRunId),
       ]);
       if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
+      if (!applyRun(latestRun, ticket)) return;
       setJob(latestJob);
-      setRun(latestRun);
       if (latestRun.status === "COMPLETE") {
         await loadCompletionEvidence(targetRunId, { force: true, seq });
       }
@@ -1127,6 +1181,12 @@ export function FlipcheckWorkspace() {
         setExecError(formatError(err));
       }
     }
+  }
+
+  /** Only a click gets here: the summary shares a rate limit with the downloads, so it never repeats by itself. */
+  function handleRetryEvidence() {
+    if (!run || completionInFlightRef.current?.runId === run.id) return;
+    void loadCompletionEvidence(run.id, { force: true });
   }
 
   async function handleDownloadBundle(): Promise<ExportBundle | null> {
@@ -1183,6 +1243,16 @@ export function FlipcheckWorkspace() {
       : extrasState === "unavailable" && run?.case_id
         ? { version: null }
         : null;
+  // The server only compares with an older version when the example has saved older results.
+  const olderComparisonPossible =
+    Boolean(run?.case_id) && !(extrasState === "ready" && !presetExtras?.has_saved_older_results);
+  const executeStepKnown = steps.some(
+    (step) => step.step_type === "APPROVAL_GATE" && step.payload?.action === "execute_queued"
+  );
+  const executeStepMissing =
+    executeStepOverdue || sseState === "closed" || steps.some((step) => step.step_type === "COMPLETE");
+  const olderComparisonCheck: OlderComparisonCheck =
+    executeStepKnown || !olderComparisonPossible ? "settled" : executeStepMissing ? "unconfirmed" : "waiting";
   const runStopped = run ? run.status === "FAILED" || run.status === "HALTED_SPEND_CAP" : false;
   const effectiveScreenState = (screenStateCode ?? approvedStateCode ?? run?.jurisdiction ?? "").trim().toUpperCase();
   const approvedMatchesScreen = Boolean(
@@ -1432,6 +1502,8 @@ export function FlipcheckWorkspace() {
                     householdSummaryError={householdSummaryError}
                     householdSummaryErrorReason={householdSummaryErrorReason}
                     olderComparison={olderComparison}
+                    olderComparisonCheck={olderComparisonCheck}
+                    onRetryEvidence={handleRetryEvidence}
                     approvalMatchesScreen={approvedMatchesScreen}
                     clauses={approvalPreview?.target.clauses ?? compilation?.clauses}
                   />

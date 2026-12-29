@@ -51,7 +51,7 @@ describe("household counts (D4)", () => {
     );
     expect(note).toHaveTextContent(/1 finding: 1 pair\./);
     expect(note).toHaveTextContent(/Counted separately from household counts above\./);
-    expect(screen.getByRole("button", { name: "All pairs (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All findings (1)" })).toBeInTheDocument();
   });
 
   it("says how many households could not be compared", () => {
