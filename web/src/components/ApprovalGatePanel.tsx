@@ -53,6 +53,17 @@ function isRestatedCheckerWarning(warning: string): boolean {
   );
 }
 
+/** Content of a draft, so a preserved copy can be recognised once the same content is saved. */
+function draftKey(clauses: ClauseSpec[], questions: OpenQuestion[], ruleJsonText: string): string {
+  let rule: unknown = ruleJsonText;
+  try {
+    rule = JSON.parse(ruleJsonText);
+  } catch {
+    // Text that is not valid JSON is compared as typed.
+  }
+  return JSON.stringify([clauses, questions, rule]);
+}
+
 interface ApprovalGatePanelProps {
   run: RunResponse;
   sources: SourceExcerpt[];
@@ -62,6 +73,8 @@ interface ApprovalGatePanelProps {
   lastLockedHash: string | null;
   busy: boolean;
   errorMsg: string | null;
+  /** Revision most recently saved from this tab. */
+  savedCompilationId?: string | null;
   onSaveRevision: (payload: {
     base_compilation_id: string;
     clauses: ClauseSpec[];
@@ -119,6 +132,7 @@ export function ApprovalGatePanel({
   lastLockedHash,
   busy,
   errorMsg,
+  savedCompilationId = null,
   onSaveRevision,
   onPreviewApproval,
   onApprove,
@@ -155,7 +169,11 @@ export function ApprovalGatePanel({
     previousRevision: number;
     previousCompilationId: string;
     ruleJsonText: string;
+    key: string;
   } | null>(null);
+  const draftKeyRef = useRef<() => string>(() => "");
+  draftKeyRef.current = () => draftKey(draftClauses, draftQuestions, ruleJsonText);
+  const submittedDraftKeyRef = useRef<string | null>(null);
   const syncedCompilationIdRef = useRef<string>(compilation.id);
   const syncedRevisionRef = useRef<number>(compilation.revision);
   const ruleJsonTextRef = useRef<string>(ruleJsonText);
@@ -169,11 +187,14 @@ export function ApprovalGatePanel({
   // If switching compilation IDs while edits are unsaved, preserve and show the unsaved text.
   useEffect(() => {
     if (syncedCompilationIdRef.current === compilation.id) return;
-    if (hasUnsavedEditsRef.current) {
+    const savedHere =
+      compilation.id === savedCompilationId && draftKeyRef.current() === submittedDraftKeyRef.current;
+    if (hasUnsavedEditsRef.current && !savedHere) {
       setPreservedUnsaved({
         previousRevision: syncedRevisionRef.current,
         previousCompilationId: syncedCompilationIdRef.current,
         ruleJsonText: ruleJsonTextRef.current,
+        key: draftKeyRef.current(),
       });
     }
     syncedCompilationIdRef.current = compilation.id;
@@ -188,7 +209,14 @@ export function ApprovalGatePanel({
     setAcceptOpenItems(false);
     setSuggestionLoaded(false);
     onUnsavedEditsChange?.(false);
-  }, [compilation, onUnsavedEditsChange]);
+  }, [compilation, onUnsavedEditsChange, savedCompilationId]);
+
+  // This tab's own save succeeded, so a copy of that same draft preserved earlier is not unsaved.
+  useEffect(() => {
+    if (savedCompilationId === null) return;
+    const submitted = submittedDraftKeyRef.current;
+    setPreservedUnsaved((prev) => (prev && prev.key === submitted ? null : prev));
+  }, [savedCompilationId]);
 
   // Only sync a newly confirmed server state_code when the user has not edited the field
   // and there are no unsaved rule/clause edits (matching FlipcheckWorkspace's guard).
@@ -302,6 +330,7 @@ export function ApprovalGatePanel({
       setRuleParseError(`The advanced rule logic is not valid JSON: ${parsedDraftRule.error}`);
       return;
     }
+    submittedDraftKeyRef.current = draftKeyRef.current();
     await onSaveRevision({
       base_compilation_id: compilation.id,
       clauses: draftClauses,
@@ -479,9 +508,12 @@ export function ApprovalGatePanel({
               Dismiss preserved edits
             </button>
           </div>
-          <pre className="max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
-            {preservedUnsaved.ruleJsonText}
-          </pre>
+          <details>
+            <summary className="cursor-pointer font-medium">Show the unsaved rule JSON</summary>
+            <pre className="mt-2 max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
+              {preservedUnsaved.ruleJsonText}
+            </pre>
+          </details>
         </div>
       ) : null}
 

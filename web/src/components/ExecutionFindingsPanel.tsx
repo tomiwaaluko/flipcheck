@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  Info,
   Play,
   RefreshCw,
   ServerCrash,
@@ -997,7 +998,10 @@ export function ExecutionFindingsPanel({
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
             ) : coverage.kind === "loading" ||
               coverage.kind === "unconfirmed" ||
-              coverage.kind === "older_comparison_waiting" ? null : (
+              coverage.kind === "older_comparison_waiting" ? null : coverage.kind === "differences_found" &&
+              !coverage.currentHasDifferences ? (
+              <Info className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+            ) : (
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             )}
             <span>
@@ -1256,7 +1260,7 @@ export function ExecutionFindingsPanel({
                         <td className="block px-3 py-1.5 md:table-cell md:py-3">
                           <MobileCellLabel>The two households</MobileCellLabel>
                           <div className="font-mono font-semibold text-slate-900">
-                            {leftChanged} <span className="text-slate-400">vs</span> {rightChanged}
+                            {leftChanged} <span className="text-slate-600">vs</span> {rightChanged}
                           </div>
                           {otherInputs ? (
                             <div className="mt-1 font-mono text-[11px] text-slate-600 [overflow-wrap:anywhere]">{otherInputs}</div>

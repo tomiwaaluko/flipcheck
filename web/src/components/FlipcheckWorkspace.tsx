@@ -229,6 +229,8 @@ export function FlipcheckWorkspace() {
   const [approvedStateCode, setApprovedStateCode] = useState<string | null>(null);
   const [screenStateCode, setScreenStateCode] = useState<string | null>(null);
   const [screenUnsavedEdits, setScreenUnsavedEdits] = useState<boolean>(false);
+  /** The last revision this tab itself saved, so its text is not reported as unsaved. */
+  const [savedCompilationId, setSavedCompilationId] = useState<string | null>(null);
   const [lastLockedHash, setLastLockedHash] = useState<string | null>(null);
   const [steps, setSteps] = useState<RunStepEvent[]>([]);
   const [job, setJob] = useState<EngineJobResponse | null>(null);
@@ -1057,6 +1059,7 @@ export function FlipcheckWorkspace() {
         };
       }
       setCompilation(updatedComp);
+      setSavedCompilationId(updatedComp.id);
       setApprovalPreview(null);
       setApprovedStateCode(null);
       lastSyncedServerApprovalHashRef.current = null;
@@ -1514,6 +1517,7 @@ export function FlipcheckWorkspace() {
                     lastLockedHash={lastLockedHash}
                     busy={gateBusy}
                     errorMsg={gateError}
+                    savedCompilationId={savedCompilationId}
                     onSaveRevision={handleSaveRevision}
                     onPreviewApproval={handlePreviewApproval}
                     onApprove={handleApprove}

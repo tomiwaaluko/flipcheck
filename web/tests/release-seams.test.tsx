@@ -634,7 +634,7 @@ it("keeps edits whose save failed, collapsed, until this tab saves them", async 
   fireEvent.click(await screen.findByRole("button", { name: "Load latest active revision" }));
   await screen.findByText(/^Revision 2 ·/);
 
-  expect(preservedPanel()).toBeVisible();
+  await waitFor(() => expect(preservedPanel()).toBeVisible());
   const json = preservedPanel()!.querySelector("pre")!;
   expect(json).toHaveTextContent("7788");
   expect(json).not.toBeVisible();
@@ -645,7 +645,7 @@ it("keeps edits whose save failed, collapsed, until this tab saves them", async 
   fireEvent.click(screen.getByRole("button", { name: "Load the suggested correction into the editor" }));
   fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
   await screen.findByText(/^Revision 3 ·/);
-  expect(preservedPanel()).not.toBeInTheDocument();
+  await waitFor(() => expect(preservedPanel()).not.toBeInTheDocument());
 });
 
 it("keeps an unsaved draft when this tab later saves a different rule", async () => {
@@ -662,6 +662,7 @@ it("keeps an unsaved draft when this tab later saves a different rule", async ()
   fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), { target: { value: "7788" } });
   fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
   await screen.findByText(/^Revision 3 ·/);
+  await act(async () => {});
   expect(preservedPanel()).toHaveTextContent("7711");
 });
 
