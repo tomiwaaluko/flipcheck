@@ -158,15 +158,21 @@ async function recoverRunDetails(run: RunResponse, compilation: CompilationRespo
     }
   } else if (!preview && compilation && compilation.checker_valid && compilation.rule !== null) {
     try {
-      // A preview stores nothing on the server; it only echoes what would be approved.
+      // Never send "US" as an evaluation state_code. For an unapproved federal rule, probe with
+      // a supported state only to recover the request metadata, and leave stateCode empty so the
+      // reviewer must explicitly choose their own evaluation state before preview/approval.
+      const isFederal = run.jurisdiction.toUpperCase() === "US";
+      const probeState = isFederal ? "CA" : run.jurisdiction;
       const candidate = await flipcheckApi.previewApproval(run.id, {
         compilation_id: compilation.id,
-        context_defaults: { state_code: run.jurisdiction },
+        context_defaults: { state_code: probeState },
       });
       request = requestFromApprovalTarget(candidate.target, run);
-      if (run.approved_hash && candidate.approval_hash === run.approved_hash) {
+      if (isFederal && !run.approved_hash) {
+        stateCode = "";
+      } else if (run.approved_hash && candidate.approval_hash === run.approved_hash) {
         preview = candidate;
-        stateCode = run.jurisdiction;
+        stateCode = probeState;
       }
     } catch {
       // Fall through to the other sources.
@@ -428,7 +434,13 @@ export function FlipcheckWorkspace() {
         setCompilation(comp);
         setApprovalPreview(details.preview);
         setApprovedStateCode(details.stateCode);
-        setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+        setScreenStateCode(
+          details.stateCode !== null
+            ? details.stateCode
+            : latestRun.jurisdiction.toUpperCase() === "US"
+              ? ""
+              : latestRun.jurisdiction
+        );
         setScreenUnsavedEdits(false);
         screenStateEditedRef.current = false;
         screenUnsavedEditsRef.current = false;
@@ -506,13 +518,15 @@ export function FlipcheckWorkspace() {
 
       let comp: CompilationResponse | null = null;
       let compilationChanged = false;
+      let skipApprovalSync = false;
       if (latestRun.active_compilation_id) {
         if (
           screenUnsavedEditsRef.current &&
           compilationRef.current &&
           latestRun.active_compilation_id !== compilationRef.current.id
         ) {
-          // Do not discard unsaved edits; clear approval preview/lock so the stale banner shows.
+          // Do not discard unsaved edits or show another tab's approved fingerprint beside them.
+          skipApprovalSync = true;
           lastSyncedServerApprovalHashRef.current = null;
           setApprovalPreview(null);
           setApprovedStateCode(null);
@@ -540,6 +554,9 @@ export function FlipcheckWorkspace() {
         if (isStale()) return;
         setFindings(f);
       }
+      if (skipApprovalSync) {
+        return;
+      }
       if (!latestRun.approved_hash) {
         if (lastSyncedServerApprovalHashRef.current !== null || compilationChanged) {
           lastSyncedServerApprovalHashRef.current = null;
@@ -547,6 +564,10 @@ export function FlipcheckWorkspace() {
           setApprovedStateCode(null);
         }
       } else if (lastSyncedServerApprovalHashRef.current !== latestRun.approved_hash) {
+        // Clear any previous tab's fingerprint immediately so stale hashes are never shown.
+        if (approvalPreviewRef.current && approvalPreviewRef.current.approval_hash !== latestRun.approved_hash) {
+          setApprovalPreview(null);
+        }
         const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
         if (isStale()) return;
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
@@ -589,6 +610,7 @@ export function FlipcheckWorkspace() {
           if (
             ev.step_type === "CHECK_AST" ||
             ev.step_type === "REVISION" ||
+            ev.step_type === "APPROVAL_GATE" ||
             ev.step_type === "ENGINE_CHUNK" ||
             ev.step_type === "COMPLETE" ||
             ev.step_type === "ERROR"
@@ -755,11 +777,13 @@ export function FlipcheckWorkspace() {
       const seq = ++restoreSeqRef.current;
       clearRunState();
       setNotice(null);
-      saveRunRequest(created.id, request);
-      writeRunParam(created.id);
-      rememberLastRunId(created.id);
-      // Clear persisted pending key only after the returned run ID is recorded.
-      idempotencyTrackerRef.current.reset();
+      const savedRequest = saveRunRequest(created.id, request);
+      const savedInUrl = writeRunParam(created.id);
+      const savedInStorage = rememberLastRunId(created.id);
+      // Clear this body's pending entry only once the run ID is durably recoverable.
+      if (savedInUrl || savedInStorage || savedRequest) {
+        idempotencyTrackerRef.current.reset(request);
+      }
       setActiveRequest(request);
       setRun(created);
 
@@ -776,7 +800,7 @@ export function FlipcheckWorkspace() {
         err instanceof ApiClientError &&
         (err.status === 400 || err.status === 413 || err.status === 422)
       ) {
-        idempotencyTrackerRef.current.reset();
+        idempotencyTrackerRef.current.reset(request);
       }
       if (
         err instanceof ApiClientError &&
@@ -1213,8 +1237,18 @@ export function FlipcheckWorkspace() {
             ) : (
               <div className="space-y-6">
                 {setupError ? (
-                  <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                    {setupError}
+                  <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <p>{setupError}</p>
+                    {newSubmissionOffer ? (
+                      <button
+                        type="button"
+                        disabled={setupBusy}
+                        onClick={() => void handleStartNewPaidSubmission()}
+                        className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        Start new submission (new paid model call)
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

@@ -140,7 +140,13 @@ export function ApprovalGatePanel({
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
   const [showAblation, setShowAblation] = useState<boolean>(false);
 
-  const [stateCode, setStateCode] = useState<string>(initialStateCode || run.jurisdiction);
+  const [stateCode, setStateCode] = useState<string>(
+    initialStateCode !== null
+      ? initialStateCode
+      : run.jurisdiction.toUpperCase() === "US"
+        ? ""
+        : run.jurisdiction
+  );
   const [reviewerLabel, setReviewerLabel] = useState<string>("human_reviewer");
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
   const [acceptOpenItems, setAcceptOpenItems] = useState<boolean>(false);
@@ -190,7 +196,7 @@ export function ApprovalGatePanel({
   useEffect(() => {
     if (initialStateCode === syncedInitialStateRef.current) return;
     syncedInitialStateRef.current = initialStateCode;
-    if (initialStateCode && !userEditedStateRef.current && !hasUnsavedEditsRef.current) {
+    if (initialStateCode !== null && !userEditedStateRef.current && !hasUnsavedEditsRef.current) {
       setStateCode(initialStateCode);
     }
   }, [initialStateCode]);
@@ -214,11 +220,20 @@ export function ApprovalGatePanel({
     [inputFields]
   );
 
-  const previewMatchesState =
-    approvalPreview?.target.compilation_id === compilation.id &&
-    String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
-
   const isStaleCompilation = Boolean(run.active_compilation_id && run.active_compilation_id !== compilation.id);
+  const previewMatchesCompilation =
+    Boolean(approvalPreview) &&
+    !isStaleCompilation &&
+    approvalPreview?.target.compilation_id === compilation.id;
+  const previewMatchesState =
+    previewMatchesCompilation &&
+    String(approvalPreview?.target.context_defaults.state_code ?? "") === stateCode.trim().toUpperCase();
+  const showPreviewFingerprint =
+    Boolean(approvalPreview) &&
+    !isStaleCompilation &&
+    !hasUnsavedEdits &&
+    previewMatchesState &&
+    (!run.approved_hash || approvalPreview?.approval_hash === run.approved_hash);
 
   // Never claim the rule is locked unless we have the server's verified approval target
   // matching the exact active revision and state currently displayed on screen.
@@ -1004,7 +1019,7 @@ export function ApprovalGatePanel({
               </div>
             </div>
 
-            {approvalPreview ? (
+            {showPreviewFingerprint && approvalPreview ? (
               <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
                 <p className="font-semibold text-slate-800">Approval fingerprint</p>
                 <p className="mt-1 break-all font-mono text-[11px] text-slate-900">

@@ -112,6 +112,7 @@ function readEditorJson(): unknown {
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  clearPendingIdempotency();
   openUrl("");
   for (const mock of Object.values(api)) mock.mockReset();
   subscribeRunEvents.mockReset();
@@ -552,7 +553,7 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
   it("persists pending idempotency key + hash (no raw rule text) before sending and reuses it across reload", async () => {
     let observedStorageDuringSend: string | null = null;
     api.createRun.mockImplementationOnce(async () => {
-      observedStorageDuringSend = window.sessionStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY);
+      observedStorageDuringSend = window.localStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY);
       throw new TypeError("Failed to fetch");
     });
 
@@ -562,10 +563,13 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
 
     expect(observedStorageDuringSend).not.toBeNull();
     expect(observedStorageDuringSend!).not.toContain(REQUEST.rule_text);
-    const saved = JSON.parse(observedStorageDuringSend!);
+    const savedList = JSON.parse(observedStorageDuringSend!) as Array<{ key: string; bodyHash: string; createdAt: number }>;
+    expect(Array.isArray(savedList)).toBe(true);
+    const saved = savedList[0];
     expect(saved.key).toBe(api.createRun.mock.calls[0][1]);
     expect(typeof saved.bodyHash).toBe("string");
     expect(saved.bodyHash.length).toBeGreaterThanOrEqual(32);
+    expect(typeof saved.createdAt).toBe("number");
 
     // Simulate a full page reload (unmount + remount new component instance).
     first.unmount();
@@ -576,7 +580,7 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
 
     expect(api.createRun.mock.calls[1][1]).toBe(saved.key);
     // Cleared after the returned run ID is recorded.
-    expect(window.sessionStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).toBeNull();
   });
 
   it("continues working in-memory if sessionStorage throws", async () => {
@@ -643,7 +647,7 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
     fireEvent.click(await screen.findByRole("button", { name: /Draft rule clauses live/i }));
     await screen.findByRole("alert");
     const firstKey = api.createRun.mock.calls[0][1];
-    expect(window.sessionStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).not.toBeNull();
+    expect(window.localStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Draft rule clauses live/i }));
     await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(2));
@@ -663,7 +667,7 @@ describe("C4 UI: persistence across reload, double-click guard, status-code retr
     fireEvent.click(await screen.findByRole("button", { name: /Draft rule clauses live/i }));
     await screen.findByRole("alert");
     const firstKey = api.createRun.mock.calls[0][1];
-    expect(window.sessionStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(PENDING_IDEMPOTENCY_STORAGE_KEY)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Draft rule clauses live/i }));
     await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(2));
