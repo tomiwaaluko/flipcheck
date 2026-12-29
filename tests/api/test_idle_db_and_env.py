@@ -172,6 +172,19 @@ async def test_health_does_not_ping_db_and_checks_pool_and_worker(db):
         counter.uninstall()
 
 
+async def _wait_until_quiet(counter: DbCallCounter, *, quiet_seconds: float = 0.25, timeout: float = 10.0) -> None:
+    """Wait for finite startup or wrap-up work. Several 0.05 s poll intervals must pass with no DB call."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        before = counter.total
+        await asyncio.sleep(quiet_seconds)
+        if counter.total == before:
+            counter.reset()
+            return
+    pytest.fail(f"DB calls never stopped while idle: {counter.total}")
+
+
 @pytest.mark.asyncio
 async def test_idle_worker_reaper_and_health_make_zero_db_calls(db):
     """Over a simulated idle period (~8x poll/reaper intervals), zero DB calls occur and advisory lock is released."""
@@ -199,8 +212,7 @@ async def test_idle_worker_reaper_and_health_make_zero_db_calls(db):
         app.state.expect_worker_running = True
 
         # Allow initial startup sweep + empty queue check to finish.
-        await asyncio.sleep(0.15)
-        counter.reset()
+        await _wait_until_quiet(counter)
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             for _ in range(4):
@@ -239,8 +251,7 @@ async def test_idle_worker_wakes_on_enqueue_completes_job_and_returns_idle(db):
         app.state.expect_worker_running = True
 
         # Let worker and reaper enter idle sleep.
-        await asyncio.sleep(0.15)
-        counter.reset()
+        await _wait_until_quiet(counter)
         await asyncio.sleep(0.2)
         assert counter.total == 0
 
@@ -259,8 +270,7 @@ async def test_idle_worker_wakes_on_enqueue_completes_job_and_returns_idle(db):
             assert final_status == "COMPLETE"
 
         # Wait past one reaper sweep so it observes empty active set, then verify quiet again.
-        await asyncio.sleep(0.2)
-        counter.reset()
+        await _wait_until_quiet(counter)
         await asyncio.sleep(0.3)
         assert counter.total == 0, f"Expected zero DB calls after job completed, got {counter.total}"
         assert worker._has_advisory_lock is False
