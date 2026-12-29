@@ -412,3 +412,172 @@ it("says processed and findings, because skipped households and single checks ar
   expect(await screen.findByRole("button", { name: "All findings (2)" })).toBeVisible();
   expect(screen.getByText(/^Processed/)).toHaveTextContent("Processed 24 of 24 cutoff households");
 });
+
+it("loads both the completed revision and its actual evaluation state after local edits", async () => {
+  await openRun({ approved_hash: null });
+  fireEvent.change(screen.getByLabelText(/State used in every test/i), { target: { value: "CA" } });
+  fireEvent.click(screen.getByRole("button", { name: /Edit advanced rule logic/i }));
+  fireEvent.change(screen.getByLabelText(/Advanced rule logic JSON/i), { target: { value: "7711" } });
+  api.getRun.mockResolvedValue(
+    makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH, active_compilation_id: NEXT_COMPILATION_ID })
+  );
+  api.getCompilation.mockResolvedValue({ ...DECIDED_COMPILATION, id: NEXT_COMPILATION_ID, revision: 2 });
+  api.getApproval.mockResolvedValue(approvalFor(APPROVED_HASH, "MS", NEXT_COMPILATION_ID));
+  await onEvent(makeStep({ step_type: "COMPLETE" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load the completed revision" }));
+  await screen.findByText(/^Revision 2 ·/);
+  await waitFor(() => expect(screen.getByLabelText(/State used in every test/i)).toHaveValue("MS"));
+  expect(screen.getByText("Approved and locked")).toBeVisible();
+  expect(screen.getByText(/Your unsaved state choice \(CA\) was not tested/)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Preserved unsaved edits" })).toHaveTextContent("7711");
+});
+
+it("keeps completion evidence in flight when a progress refresh lands on the same completed run", async () => {
+  const summary = deferred<HouseholdSummaryResponse>();
+  api.getHouseholdSummary.mockReturnValue(summary.promise);
+  await openRun({ status: "COMPLETE" });
+  const refresh = screen.getByRole("button", { name: "Refresh progress" });
+  await act(async () => refresh.click());
+  expect(api.getHouseholdSummary).toHaveBeenCalledTimes(1);
+  expect(api.getFindings).toHaveBeenCalledTimes(1);
+  await act(async () => summary.resolve(makeCleanSummary()));
+  await act(async () => refresh.click());
+  expect(api.getHouseholdSummary).toHaveBeenCalledTimes(1);
+  expect(api.getFindings).toHaveBeenCalledTimes(1);
+});
+
+it("recovers the authoritative revision when the newer overlapping read has an older timestamp", async () => {
+  const original = makeRun({ approved_hash: APPROVED_HASH, updated_at: "2026-12-22T20:00:02Z" });
+  const newer = makeRun({
+    active_compilation_id: NEXT_COMPILATION_ID,
+    approved_hash: null,
+    updated_at: "2026-12-22T20:00:01Z",
+  });
+  await openRun(original);
+  const staleRead = deferred<typeof original>();
+  const newerRead = deferred<typeof newer>();
+  api.getRun.mockReturnValueOnce(staleRead.promise).mockReturnValueOnce(newerRead.promise).mockResolvedValue(newer);
+  api.getCompilation.mockImplementation((_run: string, id: string) =>
+    Promise.resolve(id === NEXT_COMPILATION_ID ? { ...DECIDED_COMPILATION, id, revision: 2 } : DECIDED_COMPILATION)
+  );
+  await onEvent(gateEvent(3));
+  await onEvent(makeStep({ step_index: 4, step_type: "REVISION" }));
+  await act(async () => staleRead.resolve(original));
+  await act(async () => newerRead.resolve(newer));
+  expect(await screen.findByText(/^Revision 2 ·/)).toBeVisible();
+  expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument();
+});
+
+it("does not reset an unconfirmed verdict to waiting when reconnecting", async () => {
+  api.getPresetExtras.mockResolvedValue(OLDER_EXTRAS);
+  await openRun({ status: "COMPLETE" });
+  const callbacks = subscribeRunEvents.mock.calls[0][1];
+  await act(async () => callbacks.onStatusChange("closed", null));
+  const verdict = screen.getByRole("status", { name: "Coverage status" });
+  expect(verdict).toHaveTextContent(/could not be confirmed/i);
+  subscribeRunEvents.mockImplementation((_runId, nextCallbacks) => {
+    nextCallbacks.onStatusChange("connecting", null);
+    return () => {};
+  });
+  await act(async () => screen.getByRole("button", { name: "Reconnect live feed" }).click());
+  expect(verdict).toHaveTextContent(/could not be confirmed/i);
+  const next = subscribeRunEvents.mock.lastCall![1];
+  await act(async () => next.onEvent(makeStep({
+    step_type: "APPROVAL_GATE",
+    payload: { action: "execute_queued", include_seeded_historical: false },
+  })));
+  expect(verdict).toHaveTextContent(/^Full match/);
+});
+
+it.each(["R12", "R05"])("does not silently skip older evidence when %s extras are slow", async (case_id) => {
+  const extras = deferred<PresetExtrasResponse>();
+  api.getPresetExtras.mockReturnValue(extras.promise);
+  api.executeRun.mockReturnValue(new Promise(() => {}));
+  await openRun({ case_id });
+  const run = screen.getByRole("button", { name: "Run the tests" });
+  expect(run).toBeEnabled();
+  expect(screen.getByText(/still loading\. Older results will be compared if this example has any saved/)).toBeVisible();
+  await act(async () => run.click());
+  expect(api.executeRun).toHaveBeenCalledWith(RUN_ID, {
+    approval_hash: APPROVED_HASH,
+    include_seeded_historical: true,
+  });
+});
+
+it("loads completion when polling sees COMPLETE even if the progress endpoint is failing", async () => {
+  await openRun({ status: "RUNNING_ENGINE" });
+  api.getRun.mockResolvedValue(makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH }));
+  api.getJob.mockRejectedValue(new Error("Progress temporarily unavailable"));
+  expect(await screen.findByRole("button", { name: "Tests complete" }, { timeout: 2000 })).toBeVisible();
+  expect(api.getHouseholdSummary).toHaveBeenCalledTimes(1);
+});
+
+it("corrects an accepted snapshot that only looked newer, with one follow-up read", async () => {
+  const original = makeRun({ approved_hash: APPROVED_HASH, updated_at: "2026-12-22T20:00:02Z" });
+  const newer = makeRun({ approved_hash: null, updated_at: "2026-12-22T20:00:01Z" });
+  await openRun(original);
+  const staleRead = deferred<typeof original>();
+  const newerRead = deferred<typeof newer>();
+  api.getRun.mockReturnValueOnce(staleRead.promise).mockReturnValueOnce(newerRead.promise).mockResolvedValue(newer);
+  await onEvent(gateEvent(3));
+  await onEvent(gateEvent(4));
+  await act(async () => newerRead.resolve(newer));
+  await act(async () => staleRead.resolve(original));
+  const before = api.getRun.mock.calls.length;
+  await waitFor(() => expect(screen.queryByText(APPROVED_HASH)).not.toBeInTheDocument());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  });
+  expect(api.getRun).toHaveBeenCalledTimes(before + 1);
+});
+
+it("does not read again when overlapping reads agree", async () => {
+  await openRun();
+  const reads = [deferred<ReturnType<typeof makeRun>>(), deferred<ReturnType<typeof makeRun>>()];
+  api.getRun.mockReturnValueOnce(reads[0].promise).mockReturnValueOnce(reads[1].promise);
+  await onEvent(gateEvent(3));
+  await onEvent(gateEvent(4));
+  const before = api.getRun.mock.calls.length;
+  for (const read of reads) await act(async () => read.resolve(makeRun({ approved_hash: APPROVED_HASH })));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  });
+  expect(api.getRun).toHaveBeenCalledTimes(before);
+});
+
+it("applies the run from Refresh progress when the job read fails", async () => {
+  await openRun({ status: "FAILED" });
+  api.getRun.mockResolvedValue(makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH }));
+  api.getJob.mockRejectedValue(new Error("Progress temporarily unavailable"));
+  await act(async () => screen.getByRole("button", { name: "Refresh progress" }).click());
+  expect(await screen.findByRole("button", { name: "Tests complete" })).toBeVisible();
+  expect(api.getHouseholdSummary).toHaveBeenCalledTimes(1);
+});
+
+it("lets the reviewer run and says what is compared when the example details fail to load", async () => {
+  api.getPresetExtras.mockRejectedValue(new Error("Extras unavailable"));
+  api.executeRun.mockReturnValue(new Promise(() => {}));
+  await openRun();
+  expect(await screen.findByText(/could not be loaded\. Older results will be compared if this example has any saved/)).toBeVisible();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also compare with saved results/ }));
+  expect(screen.getByText(/could not be loaded\. This run will not compare with an older version/)).toBeVisible();
+  await act(async () => screen.getByRole("button", { name: "Run the tests" }).click());
+  expect(api.executeRun).toHaveBeenCalledWith(RUN_ID, {
+    approval_hash: APPROVED_HASH,
+    include_seeded_historical: false,
+  });
+});
+
+it.each([["custom run", null], ["example without older results", "R12"]])(
+  "never asks for older results: %s",
+  async (_label, case_id) => {
+    api.executeRun.mockReturnValue(new Promise(() => {}));
+    await openRun({ case_id });
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: /Also compare/ })).not.toBeInTheDocument());
+    await act(async () => screen.getByRole("button", { name: "Run the tests" }).click());
+    expect(api.executeRun).toHaveBeenCalledWith(RUN_ID, {
+      approval_hash: APPROVED_HASH,
+      include_seeded_historical: false,
+    });
+  }
+);
