@@ -60,7 +60,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-sm hover:bg-slate-100"
+          className="source-trigger"
         >
           <Code2 className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
           License & source code (AGPL-3.0)
@@ -197,7 +197,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
 export function AgplFooter({ sourceOffer, sourceError, onRetry }: AgplSourceModalProps) {
   return (
     <footer className="mt-auto border-t border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-4 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div className="page-width flex flex-col gap-3 py-5 text-sm text-slate-600 md:flex-row md:items-center md:justify-between">
         <div className="space-y-0.5">
           <p className="font-medium text-slate-800">
             Flipcheck — open source under the AGPL-3.0 license; the exact source of this deployment is offered here

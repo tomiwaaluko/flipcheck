@@ -73,6 +73,21 @@ export function TransparencyBar({
   const spendNum = run ? Number(run.total_cost_usd) : 0;
   const spendPct = Math.min(100, Math.round(((Number.isFinite(spendNum) ? spendNum : 0) / RUN_SPEND_CAP_USD) * 100));
 
+  if (!run) {
+    return (
+      <section aria-label="Model transparency and spend meter" className="idle-spend">
+        <span className="inline-flex items-center gap-2">
+          <Cpu size={17} aria-hidden="true" />
+          No check is running yet.
+          <span className="sr-only">Start with an example rule above, or paste official rule text.</span>
+        </span>
+        <span>Model: {modelText}</span>
+        <span>Model spend: {formatUsd(spendNum)} / ${RUN_SPEND_CAP_USD.toFixed(2)} cap for this check</span>
+        <span>(${DAILY_SPEND_CAP_USD.toFixed(2)}/day ? ${GLOBAL_SPEND_CAP_USD.toFixed(2)} total)</span>
+      </section>
+    );
+  }
+
   const statusTone: Record<string, string> = {
     DRAFTING: "bg-blue-100 text-blue-900 border-blue-200",
     AWAITING_APPROVAL: "bg-amber-100 text-amber-900 border-amber-200",
@@ -90,8 +105,6 @@ export function TransparencyBar({
     >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {run ? (
-            <>
               <span
                 title={`Technical status: ${run.status}`}
                 className={`inline-flex items-center rounded border px-2 py-0.5 font-semibold ${
@@ -120,12 +133,6 @@ export function TransparencyBar({
                   {testingText ? ` · ${testingText}` : ""}
                 </span>
               )}
-            </>
-          ) : (
-            <span className="text-slate-600">
-              No check is running yet. Start with an example rule below, or paste official rule text.
-            </span>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs">

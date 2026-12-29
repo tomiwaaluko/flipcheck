@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertCircle, AlertTriangle, Loader2, RotateCcw } from "lucide-react";
 import { AgplFooter, AgplSourceControls } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
 import {
@@ -1317,23 +1317,18 @@ export function FlipcheckWorkspace() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <HonestyBanner />
-
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
-              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">Flipcheck</h1>
-              <p className="text-xs text-slate-600">
-                Tests benefit and tax rules against an independent engine — a person approves every rule first
-              </p>
-            </div>
+      <a className="skip-link" href="#workspace">Skip to workspace</a>
+      <header className="site-header">
+        <div className="page-width site-nav">
+          <div className="wordmark">
+            <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="currentColor" />
+              <path d="M7 11h17l-4-4M25 21H8l4 4" fill="none" stroke="white" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            Flipcheck
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          <HonestyBanner />
+          <div className="site-actions">
             {run ? (
               <button
                 type="button"
@@ -1353,7 +1348,7 @@ export function FlipcheckWorkspace() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+      <main id="workspace" className="page-width flex-1 space-y-6 py-6" tabIndex={-1}>
         {notice ? (
           <div
             role="alert"
@@ -1395,35 +1390,40 @@ export function FlipcheckWorkspace() {
           </div>
         ) : (
           <>
-            <TransparencyBar
-              run={run}
-              steps={steps}
-              onRerunLive={() => void handleRerunLive()}
-              rerunDisabled={setupBusy || !activeRequest}
-              compilationOrigins={compilationOrigins}
-              approvalVerified={approvedMatchesScreen}
-            />
-
+            {run ? (
+              <h1 className="sr-only">Flipcheck rule check</h1>
+            ) : null}
             {!run ? (
-              <RuleSetupPanel
-                presets={presets}
-                presetsLoading={presetsLoading}
-                presetsError={presetsError}
-                engineVars={engineVars}
-                engineVarsLoading={engineVarsLoading}
-                engineVarsError={engineVarsError}
-                engineStarting={engineStarting}
-                submitting={setupBusy}
-                submitError={setupError}
-                cachedMissOffer={cachedMissOffer}
-                onStartLiveAfterMiss={handleStartLiveAfterMiss}
-                newSubmissionOffer={newSubmissionOffer}
-                onStartNewPaidSubmission={handleStartNewPaidSubmission}
-                onRetryBootstrap={retryBootstrap}
-                onStartRun={handleStartRun}
-              />
+              <>
+                <RuleSetupPanel
+                  presets={presets}
+                  presetsLoading={presetsLoading}
+                  presetsError={presetsError}
+                  engineVars={engineVars}
+                  engineVarsLoading={engineVarsLoading}
+                  engineVarsError={engineVarsError}
+                  engineStarting={engineStarting}
+                  submitting={setupBusy}
+                  submitError={setupError}
+                  cachedMissOffer={cachedMissOffer}
+                  onStartLiveAfterMiss={handleStartLiveAfterMiss}
+                  newSubmissionOffer={newSubmissionOffer}
+                  onStartNewPaidSubmission={handleStartNewPaidSubmission}
+                  onRetryBootstrap={retryBootstrap}
+                  onStartRun={handleStartRun}
+                />
+                <TransparencyBar run={null} steps={[]} />
+              </>
             ) : (
               <div className="space-y-6">
+                <TransparencyBar
+                  run={run}
+                  steps={steps}
+                  onRerunLive={() => void handleRerunLive()}
+                  rerunDisabled={setupBusy || !activeRequest}
+                  compilationOrigins={compilationOrigins}
+                  approvalVerified={approvedMatchesScreen}
+                />
                 {setupError ? (
                   <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
                     <p>{setupError}</p>
