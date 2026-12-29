@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
@@ -33,6 +33,8 @@ ONE_MILLION = Decimal("1000000")
 QUANT_6 = Decimal("0.000001")
 # Far above any model's context window; a larger count is not a real token count.
 MAX_PLAUSIBLE_TOKENS = 10_000_000
+# Statuses that mean the provider refused the request before running it, so nothing is billed.
+OVERLOADED_STATUSES = frozenset({503, 529})
 TRUNCATED_STOP_REASONS = frozenset({"max_tokens", "length", "MAX_TOKENS"})
 
 # Verified against official Anthropic, OpenAI, and Google documentation (USD per 1M tokens).
@@ -494,6 +496,8 @@ class ModelRouter:
             return value if isinstance(value, dict) else {}
 
         if provider == "anthropic":
+            if not isinstance(usage.get("cache_creation"), (dict, type(None))):
+                return None
             raw = (
                 usage.get("input_tokens"),
                 usage.get("output_tokens"),
@@ -587,8 +591,9 @@ class ModelRouter:
 
         try:
             for index, candidate in enumerate(self.candidates):
+                candidate = replace(candidate, provider=candidate.provider.strip().lower())
                 label = f"{candidate.provider}/{candidate.model_id}"
-                if (candidate.provider.strip().lower(), candidate.model_id.strip().lower()) not in MODEL_PRICING:
+                if (candidate.provider, candidate.model_id.strip().lower()) not in MODEL_PRICING:
                     # A price-table gap is a configuration error, so stop instead of silently using the fallback.
                     failures.append(f"{label} not sent UNKNOWN_PRICE")
                     logger.error("model_call_unknown_price: %s", failures[-1])
@@ -634,6 +639,11 @@ class ModelRouter:
 
                 try:
                     resp = await client.post(url, headers=headers, json=body, timeout=self.timeout_seconds)
+                except httpx.InvalidURL:
+                    await self.spend_guard.release_spend(reservation_id=res_id)
+                    failures.append(f"{label} not sent INVALID_URL")
+                    logger.error("model_call_invalid_url: %s", failures[-1])
+                    continue
                 except httpx.TimeoutException:
                     await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
                     failures.append(f"{label} no response TIMEOUT")
@@ -654,13 +664,18 @@ class ModelRouter:
                 latency_ms = max(0, int((time.monotonic() - started) * 1000))
 
                 if resp.status_code >= 400:
-                    await self.spend_guard.release_spend(reservation_id=res_id)
-                    if resp.status_code == 429:
-                        code = "RATE_LIMITED"
-                    elif resp.status_code >= 500:
-                        code = "PROVIDER_UNAVAILABLE"
+                    if resp.status_code >= 500 and resp.status_code not in OVERLOADED_STATUSES:
+                        # The provider may have run the request before failing, so the charge is unknown.
+                        await self.spend_guard.mark_unknown_timeout(reservation_id=res_id)
+                        code = "PROVIDER_ERROR"
                     else:
-                        code = "REQUEST_REJECTED"
+                        await self.spend_guard.release_spend(reservation_id=res_id)
+                        if resp.status_code == 429:
+                            code = "RATE_LIMITED"
+                        elif resp.status_code >= 500:
+                            code = "PROVIDER_UNAVAILABLE"
+                        else:
+                            code = "REQUEST_REJECTED"
                     failures.append(f"{label} HTTP {resp.status_code} {code}")
                     logger.warning("model_call_error_status: %s", failures[-1])
                     continue
