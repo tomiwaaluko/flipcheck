@@ -10,7 +10,64 @@ import type { ApprovalTarget, RunCreateRequest, RunResponse } from "./types";
 const RUN_PARAM = "run";
 const LAST_RUN_KEY = "flipcheck:last-run-id";
 const REQUESTS_KEY = "flipcheck:run-requests";
+const PENDING_IDEMPOTENCY_KEY = "flipcheck:pending-run-idempotency";
 const MAX_SAVED_REQUESTS = 5;
+
+export interface PendingIdempotency {
+  key: string;
+  bodyHash: string;
+}
+
+function sessionStore(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the pending run-creation idempotency key and body hash (no rule text is stored here). */
+export function readPendingIdempotency(): PendingIdempotency | null {
+  try {
+    const raw = sessionStore()?.getItem(PENDING_IDEMPOTENCY_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof (parsed as PendingIdempotency).key === "string" &&
+      (parsed as PendingIdempotency).key.length > 0 &&
+      typeof (parsed as PendingIdempotency).bodyHash === "string" &&
+      (parsed as PendingIdempotency).bodyHash.length > 0
+    ) {
+      return {
+        key: (parsed as PendingIdempotency).key,
+        bodyHash: (parsed as PendingIdempotency).bodyHash,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Persists the pending run-creation idempotency key and body hash before sending. */
+export function savePendingIdempotency(entry: PendingIdempotency): void {
+  try {
+    sessionStore()?.setItem(PENDING_IDEMPOTENCY_KEY, JSON.stringify({ key: entry.key, bodyHash: entry.bodyHash }));
+  } catch {
+    // Storage unavailable: caller continues with in-memory tracking.
+  }
+}
+
+/** Clears the persisted pending idempotency key after run admission or pre-admission rejection. */
+export function clearPendingIdempotency(): void {
+  try {
+    sessionStore()?.removeItem(PENDING_IDEMPOTENCY_KEY);
+  } catch {
+    // Storage unavailable: ignore.
+  }
+}
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

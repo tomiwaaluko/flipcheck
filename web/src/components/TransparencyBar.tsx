@@ -180,7 +180,7 @@ export function TransparencyBar({
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-blue-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              Run live model draft
+              Run live model draft (calls paid model)
             </button>
           ) : null}
         </div>
