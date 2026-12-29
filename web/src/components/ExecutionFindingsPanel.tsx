@@ -201,14 +201,14 @@ function findingDiffersForVersion(
 function findingsCountSummary(pairCount: number, singletonCount: number): string {
   const total = pairCount + singletonCount;
   const totalLabel = `${total.toLocaleString("en-US")} ${total === 1 ? "finding" : "findings"}`;
-  if (total === 0) return "0 findings";
+  if (total === 0) return "0 findings.";
   if (singletonCount === 0) {
-    return `${totalLabel} (${pairCount.toLocaleString("en-US")} ${pairCount === 1 ? "pair" : "pairs"})`;
+    return `${totalLabel}: ${pairCount.toLocaleString("en-US")} ${pairCount === 1 ? "pair" : "pairs"}.`;
   }
   if (pairCount === 0) {
-    return `${totalLabel} (${singletonCount.toLocaleString("en-US")} ${singletonCount === 1 ? "single-household check" : "single-household checks"})`;
+    return `${totalLabel}: ${singletonCount.toLocaleString("en-US")} ${singletonCount === 1 ? "single-household check" : "single-household checks"}.`;
   }
-  return `${totalLabel} (${pairCount.toLocaleString("en-US")} ${pairCount === 1 ? "pair" : "pairs"}, ${singletonCount.toLocaleString("en-US")} ${singletonCount === 1 ? "single-household check" : "single-household checks"})`;
+  return `${totalLabel}: ${pairCount.toLocaleString("en-US")} ${pairCount === 1 ? "pair" : "pairs"}, ${singletonCount.toLocaleString("en-US")} ${singletonCount === 1 ? "single-household check" : "single-household checks"}.`;
 }
 
 type CoverageKind =
@@ -896,7 +896,7 @@ export function ExecutionFindingsPanel({
               ) : isEvidenceUnverifiable ? (
                 <>
                   <p className="font-semibold">
-                    This completed run&rsquo;s evidence could not be verified (409 EVIDENCE_UNVERIFIABLE)
+                    This completed run&rsquo;s evidence could not be verified (EVIDENCE_UNVERIFIABLE)
                   </p>
                   <p>
                     The server could not verify the household summary against this run&rsquo;s saved evidence, so this
@@ -1079,9 +1079,9 @@ export function ExecutionFindingsPanel({
               </p>
             ) : null}
             <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
-              Each row below is a <strong>pair</strong> of households that differ by one fact or a{" "}
-              <strong>single-household check</strong>, not the generated household denominator above. Findings shown:{" "}
-              {findingsCountSummary(counts.pairs, counts.singletons)} (counted separately from household counts above).
+              Each row is a <strong>pair</strong> of households that differ by one fact, or a{" "}
+              <strong>single-household check</strong>. {findingsCountSummary(counts.pairs, counts.singletons)} Counted
+              separately from household counts above.
             </p>
           </div>
         ) : null}

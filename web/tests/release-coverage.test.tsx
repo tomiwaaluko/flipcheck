@@ -322,13 +322,13 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/Network timeout/);
   });
 
-  it("shows a plain explanation for 409 EVIDENCE_UNVERIFIABLE and never treats it as a match", () => {
+  it("shows a plain explanation for EVIDENCE_UNVERIFIABLE (404 or 409) and never treats it as a match", () => {
     renderPanel({
       findings: [],
       findingsStatus: "ready",
       householdSummary: null,
       householdSummaryStatus: "error",
-      householdSummaryError: "Evidence cannot be verified against saved results. [CONFLICT]",
+      householdSummaryError: "Evidence cannot be verified against saved results. [NOT_FOUND]",
       householdSummaryErrorReason: "EVIDENCE_UNVERIFIABLE",
     });
 
@@ -336,6 +336,7 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(/EVIDENCE_UNVERIFIABLE/);
     expect(alert).toHaveTextContent(/could not be verified/i);
+    expect(alert).not.toHaveTextContent(/409/);
   });
 
   it("shows full match only when both requests are explicitly ready with full coverage and zero differing", () => {

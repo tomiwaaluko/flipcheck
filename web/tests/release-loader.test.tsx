@@ -236,7 +236,24 @@ describe("shared completion loader (node D wiring)", () => {
     expect(screen.queryByText(/999 households were generated/i)).not.toBeInTheDocument();
   });
 
-  it("shows summary 409 EVIDENCE_UNVERIFIABLE as unavailable, never as an empty match", async () => {
+  it("shows summary 404 EVIDENCE_UNVERIFIABLE as unverifiable explanation, never as an empty match", async () => {
+    openUrl(`?run=${RUN_ID}`);
+    api.getRun.mockResolvedValue(makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH }));
+    api.getFindings.mockResolvedValue([]);
+    api.getHouseholdSummary.mockRejectedValueOnce(
+      new ApiClientError(404, "NOT_FOUND", "Cannot verify evidence.", { reason: "EVIDENCE_UNVERIFIABLE" })
+    );
+
+    render(<FlipcheckWorkspace />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/EVIDENCE_UNVERIFIABLE/);
+    expect(alert).toHaveTextContent(/could not be verified/i);
+    expect(alert).not.toHaveTextContent(/409/);
+    expect(screen.queryByText(/Full match/i)).not.toBeInTheDocument();
+  });
+
+  it("shows summary 409 EVIDENCE_UNVERIFIABLE as unverifiable explanation, never as an empty match", async () => {
     openUrl(`?run=${RUN_ID}`);
     api.getRun.mockResolvedValue(makeRun({ status: "COMPLETE", approved_hash: APPROVED_HASH }));
     api.getFindings.mockResolvedValue([]);
