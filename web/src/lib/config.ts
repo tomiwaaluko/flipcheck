@@ -3,7 +3,7 @@ import { isHttpsUrl } from "./safety";
 export const RUN_SPEND_CAP_USD = 0.25;
 export const DAILY_SPEND_CAP_USD = 1.5;
 export const GLOBAL_SPEND_CAP_USD = 10.0;
-export const MAX_OUTPUT_TOKENS = 2500;
+export const MAX_OUTPUT_TOKENS = 8000;
 export const MAX_RULE_TEXT_BYTES = 25_600;
 export const LIVE_ENGINE_VERSION = "2.239.23";
 
