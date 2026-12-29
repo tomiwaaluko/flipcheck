@@ -15,6 +15,41 @@ const MAX_SAVED_REQUESTS = 5;
 const MAX_PENDING_IDEMPOTENCY = 10;
 const PENDING_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** Sortable form of the server's UTC timestamps, which omit the fraction when it is zero. */
+function sortableTimestamp(value: string): string {
+  return value.replace(/(?:\.(\d+))?Z$/, (_match, fraction: string = "") => `.${fraction.padEnd(6, "0")}Z`);
+}
+
+/**
+ * Decides whether a run snapshot may replace the one on screen. `updated_at` alone is not safe:
+ * Postgres NOW() is the transaction start, so a later commit can carry an earlier time. A read
+ * that started after the last accepted answer arrived is therefore always newer. Only reads
+ * that overlapped are compared, by `updated_at` and then by the order they were sent.
+ */
+export class RunSnapshotOrder {
+  private clock = 0;
+  private last: { ticket: number; acceptedAt: number; updatedAt: string } | null = null;
+
+  /** Call right before sending the request. */
+  begin(): number {
+    return ++this.clock;
+  }
+
+  accept(run: RunResponse, ticket: number): boolean {
+    const updatedAt = sortableTimestamp(run.updated_at);
+    if (this.last && ticket < this.last.acceptedAt) {
+      if (updatedAt < this.last.updatedAt) return false;
+      if (updatedAt === this.last.updatedAt && ticket < this.last.ticket) return false;
+    }
+    this.last = { ticket, acceptedAt: ++this.clock, updatedAt };
+    return true;
+  }
+
+  reset(): void {
+    this.last = null;
+  }
+}
+
 export interface PendingIdempotency {
   key: string;
   bodyHash: string;

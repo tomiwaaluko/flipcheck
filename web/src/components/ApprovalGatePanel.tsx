@@ -232,8 +232,9 @@ export function ApprovalGatePanel({
     Boolean(approvalPreview) &&
     !isStaleCompilation &&
     !hasUnsavedEdits &&
-    previewMatchesState &&
-    (!run.approved_hash || approvalPreview?.approval_hash === run.approved_hash);
+    previewMatchesState;
+  const previewIsPending =
+    showPreviewFingerprint && Boolean(run.approved_hash) && approvalPreview?.approval_hash !== run.approved_hash;
 
   // Never claim the rule is locked unless we have the server's verified approval target
   // matching the exact active revision and state currently displayed on screen.
@@ -247,6 +248,9 @@ export function ApprovalGatePanel({
 
   const isRunImmutable =
     run.status === "QUEUED_ENGINE" || run.status === "RUNNING_ENGINE" || run.status === "COMPLETE";
+
+  const editsWereNotTested = hasUnsavedEdits && isRunImmutable;
+  const isCompletedElsewhere = isStaleCompilation && run.status === "COMPLETE";
 
   function markUnsavedEdits(dirty: boolean) {
     hasUnsavedEditsRef.current = dirty;
@@ -397,15 +401,21 @@ export function ApprovalGatePanel({
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950">
                 <Unlock className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
-                {hasUnsavedEdits
-                  ? "Unsaved edits: save your revision, then approve again"
-                  : run.approved_hash
-                    ? approvalPreview
-                      ? "Approval no longer matches this rule: preview and approve again"
-                      : "Could not confirm the approved state from the server: preview and approve again"
-                    : lastLockedHash
-                      ? "Approval cleared by an edit: approval required"
-                      : "Not approved yet: preview and lock before testing"}
+                {editsWereNotTested
+                  ? "Unsaved edits kept, but not tested"
+                  : hasUnsavedEdits
+                    ? "Unsaved edits: save your revision, then approve again"
+                    : isRunImmutable
+                      ? "Could not confirm the approved state from the server"
+                      : previewIsPending
+                        ? "New fingerprint is pending approval"
+                        : run.approved_hash
+                          ? approvalPreview
+                            ? "Approval no longer matches this rule: preview and approve again"
+                            : "Could not confirm the approved state from the server: preview and approve again"
+                          : lastLockedHash
+                            ? "Approval cleared by an edit: approval required"
+                            : "Not approved yet: preview and lock before testing"}
               </span>
             )}
           </div>
@@ -418,10 +428,17 @@ export function ApprovalGatePanel({
             This editor is showing Revision {compilation.revision} ({compilation.id.slice(0, 8)}), which is no longer
             the run's active compilation ({run.active_compilation_id?.slice(0, 8)}).
           </p>
-          <p>
-            Approval and preview are cleared and blocked until you review the latest active revision. Any unsaved
-            edits you typed remain preserved in the editor below.
-          </p>
+          {isCompletedElsewhere ? (
+            <p>
+              The results below belong to the completed revision ({run.active_compilation_id?.slice(0, 8)}).
+              {hasUnsavedEdits ? " Your unsaved edits were kept, but they were not tested." : ""}
+            </p>
+          ) : (
+            <p>
+              Approval and preview are cleared and blocked until you review the latest active revision. Any unsaved
+              edits you typed remain preserved in the editor below.
+            </p>
+          )}
           {onLoadLatestRevision ? (
             <button
               type="button"
@@ -429,7 +446,7 @@ export function ApprovalGatePanel({
               onClick={() => void onLoadLatestRevision()}
               className="rounded border border-red-400 bg-white px-3 py-1.5 font-semibold text-red-950 hover:bg-red-100 disabled:opacity-50"
             >
-              Load latest active revision
+              {isCompletedElsewhere ? "Load the completed revision" : "Load latest active revision"}
             </button>
           ) : null}
         </div>
@@ -747,7 +764,7 @@ export function ApprovalGatePanel({
             {showAstEditor ? (
               <div className="mt-3 space-y-1.5">
                 <label htmlFor="rule-ast-editor" className="block text-xs font-medium text-slate-700">
-                  Advanced rule logic JSON (edit a number or branch, then save your revision)
+                  Advanced rule logic JSON{isRunImmutable ? "" : " (edit a number or branch, then save your revision)"}
                 </label>
                 <textarea
                   id="rule-ast-editor"
@@ -877,7 +894,9 @@ export function ApprovalGatePanel({
                 className="mt-3 space-y-2 rounded-md border border-amber-300 bg-amber-50/50 p-3 text-xs"
               >
                 <p className="font-semibold text-amber-950">
-                  Unsaved changes diff (save your revision, then request a fresh server preview)
+                  {editsWereNotTested
+                    ? "Unsaved changes diff (kept, but not tested)"
+                    : "Unsaved changes diff (save your revision, then request a fresh server preview)"}
                 </p>
                 {changedQuestions.length > 0 ? (
                   <ul className="space-y-0.5 font-mono text-[11px] text-slate-800">
@@ -959,7 +978,7 @@ export function ApprovalGatePanel({
               <div className="mt-3 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-700">
                 <p>
                   In the post-hoc analysis of the repaired run, the fully automatic structured reader refused to decide
-                  this example because the official text referred to priority groups that were not defined in the
+                  example R12 (Mississippi child care) because the official text referred to priority groups that were not defined in the
                   available household facts. Across 39 automatic repair calls, 0 rules changed semantically.
                 </p>
                 <p>
@@ -969,7 +988,7 @@ export function ApprovalGatePanel({
                   answers missing facts and approves every clause before any engine test.
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Technical names in the report: structured reader arm F; one-prompt baseline arm O; this example R12.
+                  Technical names in the report: structured reader arm F; one-prompt baseline arm O.
                 </p>
               </div>
             ) : null}
@@ -1028,15 +1047,34 @@ export function ApprovalGatePanel({
               </div>
             </div>
 
+            {previewIsPending ? (
+              <div
+                role="group"
+                aria-label="Locked approval"
+                className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs"
+              >
+                <p className="font-semibold text-slate-800">Locked now</p>
+                <p className="mt-1 break-all font-mono text-[11px] text-slate-900">{run.approved_hash}</p>
+              </div>
+            ) : null}
+
             {showPreviewFingerprint && approvalPreview ? (
-              <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
-                <p className="font-semibold text-slate-800">Approval fingerprint</p>
+              <div
+                role="group"
+                aria-label={previewIsPending ? "Pending approval" : "Approval fingerprint"}
+                className={`mt-3 rounded-md border p-3 text-xs ${
+                  previewIsPending ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"
+                }`}
+              >
+                <p className="font-semibold text-slate-800">
+                  {previewIsPending ? "Pending approval" : "Approval fingerprint"}
+                </p>
                 <p className="mt-1 break-all font-mono text-[11px] text-slate-900">
                   {approvalPreview.approval_hash}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-600">
                   This fingerprint covers the quoted clauses, rule logic, answers, state, effective period, rule text,
-                  sources, and test target. If any of them change, testing stays locked until approval happens again.
+                  sources, and test target. If any of them change, the rule must be approved again.
                 </p>
                 <details className="mt-1 text-[11px] text-slate-600">
                   <summary className="cursor-pointer font-medium">Technical fingerprint details</summary>

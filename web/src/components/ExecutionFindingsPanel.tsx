@@ -66,6 +66,12 @@ export type ZipDownloadOutcome = "downloaded" | "unavailable" | "failed";
 /** Fetch state for findings and household-summary requests. */
 export type CoverageFetchStatus = "idle" | "loading" | "ready" | "error";
 
+/**
+ * Whether it is known if this run asked for older-version results: settled, still being read,
+ * or not readable.
+ */
+export type OlderComparisonCheck = "settled" | "waiting" | "unconfirmed";
+
 interface ExecutionFindingsPanelProps {
   run: RunResponse;
   outputVariable: OutputVariableSpec;
@@ -97,6 +103,9 @@ interface ExecutionFindingsPanelProps {
    * (or when the server could not say). Null hides the comparison option.
    */
   olderComparison?: { version: string | null } | null;
+  olderComparisonCheck?: OlderComparisonCheck;
+  /** Loads the findings and household summary again, without the job. Runs only on a click. */
+  onRetryEvidence?: () => void;
   /** False when the rule or state on screen does not match the server's approved_hash. */
   approvalMatchesScreen?: boolean;
   /** Compiled clauses for the run so a single verbatim quote is never mis-split. */
@@ -222,6 +231,8 @@ type CoverageKind =
   | "inconclusive_zero"
   | "evidence_gap"
   | "missing_older_comparison"
+  | "older_comparison_waiting"
+  | "older_comparison_unconfirmed"
   | "partial_coverage"
   | "differences_found"
   | "findings_mismatch"
@@ -290,6 +301,8 @@ export function ExecutionFindingsPanel({
   householdSummaryError = null,
   householdSummaryErrorReason = null,
   olderComparison = null,
+  olderComparisonCheck = "settled",
+  onRetryEvidence,
   approvalMatchesScreen = true,
   clauses,
 }: ExecutionFindingsPanelProps) {
@@ -483,6 +496,8 @@ export function ExecutionFindingsPanel({
       kind = "differences_found";
     } else if (hasNeedsReview || hasKnownHistoricalFix) {
       kind = "findings_mismatch";
+    } else if (!hasOlderEngine && olderComparisonCheck !== "settled") {
+      kind = olderComparisonCheck === "waiting" ? "older_comparison_waiting" : "older_comparison_unconfirmed";
     } else {
       kind = "full_match";
     }
@@ -513,6 +528,7 @@ export function ExecutionFindingsPanel({
     findings,
     outputVariable.type,
     olderComparisonRequested,
+    olderComparisonCheck,
     hasNeedsReview,
     hasKnownHistoricalFix,
   ]);
@@ -610,7 +626,7 @@ export function ExecutionFindingsPanel({
 
         {!run.approved_hash && run.status === "AWAITING_APPROVAL" ? (
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            Testing is locked. Approve the rule in step 3 first — this makes sure the computer can only test a rule a person has read and approved.
+            Testing is locked until a person approves the rule in step 3.
           </p>
         ) : null}
 
@@ -664,7 +680,7 @@ export function ExecutionFindingsPanel({
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px] text-slate-700">
                 <span>
-                  Tested <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> cutoff
+                  Processed <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> cutoff
                   households
                   {cachedHits > 0
                     ? ` — ${cachedHits} of these answers were reused from saved engine results instead of being recomputed`
@@ -731,9 +747,8 @@ export function ExecutionFindingsPanel({
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
               When the engine&rsquo;s answer differs from the approved rule, the row is marked{" "}
               <strong>NEEDS REVIEW</strong>. That means a person should investigate — it is{" "}
-              <strong>not</strong> proof of a bug in the engine, the rule reading, or the household setup. Rows can
-              also match, or match only because a defect in an older engine version was already fixed (disclosed
-              below when relevant).
+              <strong>not</strong> proof of a bug in the engine, the rule reading, or the household setup. Other
+              rows match, sometimes because a defect in an older engine version was already fixed.
             </p>
           </div>
 
@@ -808,11 +823,12 @@ export function ExecutionFindingsPanel({
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
             <div className="min-w-0">
               <p className="font-semibold">
-                Downloaded the findings as JSON, covering {lastExportMeta.findings.length} household pair(s)
+                Downloaded the findings as JSON, covering {lastExportMeta.findings.length}{" "}
+                {lastExportMeta.findings.length === 1 ? "finding" : "findings"}
               </p>
               <p className="text-[11px]">
-                This file contains the approved rule, the approval fingerprint, and the household pairs listed
-                below with their engine answers. It does not list every tested household{zipOffered ? "; the evidence package does" : ""}.
+                This file contains the approved rule, the approval fingerprint, and the findings listed below with
+                their engine answers. It does not list every tested household{zipOffered ? "; the evidence package does" : ""}.
               </p>
               <details className="mt-1 text-[11px] [overflow-wrap:anywhere]">
                 <summary className="cursor-pointer font-medium">Technical details</summary>
@@ -894,21 +910,21 @@ export function ExecutionFindingsPanel({
                   Comparison findings could not be loaded. Coverage cannot be treated as an all-clear.
                 </p>
               ) : isEvidenceUnverifiable ? (
-                <>
-                  <p className="font-semibold">
-                    This completed run&rsquo;s evidence could not be verified (EVIDENCE_UNVERIFIABLE)
-                  </p>
-                  <p>
-                    The server could not verify the household summary against this run&rsquo;s saved evidence, so this
-                    run cannot be reported as a match or all-clear.
-                  </p>
-                </>
+                <p className="font-semibold">
+                  This completed run&rsquo;s evidence could not be verified (EVIDENCE_UNVERIFIABLE)
+                </p>
               ) : (
                 <p className="font-semibold">
                   Household comparison summary could not be loaded. Coverage cannot be confirmed from the findings
                   table alone.
                 </p>
               )}
+              {effectiveSummaryStatus === "error" && isEvidenceUnverifiable ? (
+                <p>
+                  The server could not verify the household summary against this run&rsquo;s saved evidence, so this
+                  run cannot be reported as a match or all-clear.
+                </p>
+              ) : null}
               {effectiveFindingsStatus === "error" && findingsError ? (
                 <p className="font-mono text-[11px] [overflow-wrap:anywhere]">{findingsError}</p>
               ) : null}
@@ -927,6 +943,16 @@ export function ExecutionFindingsPanel({
                   differing, and not-comparable counts are unavailable.
                 </p>
               ) : null}
+              {onRetryEvidence ? (
+                <button
+                  type="button"
+                  onClick={onRetryEvidence}
+                  className="inline-flex items-center gap-1 rounded border border-red-400 bg-white px-2.5 py-1 font-semibold text-red-950 hover:bg-red-100"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Retry loading the evidence
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -943,11 +969,14 @@ export function ExecutionFindingsPanel({
             className={`mt-4 flex items-center gap-2 rounded-md border p-3.5 text-xs font-semibold ${
               coverage.kind === "full_match"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                : coverage.kind === "loading" || coverage.kind === "unconfirmed"
+                : coverage.kind === "loading" ||
+                    coverage.kind === "unconfirmed" ||
+                    coverage.kind === "older_comparison_waiting"
                   ? "border-slate-200 bg-slate-50 text-slate-800"
                   : coverage.kind === "inconclusive_zero" ||
                       coverage.kind === "partial_coverage" ||
                       coverage.kind === "missing_older_comparison" ||
+                      coverage.kind === "older_comparison_unconfirmed" ||
                       coverage.kind === "evidence_gap" ||
                       coverage.kind === "findings_mismatch"
                     ? "border-amber-300 bg-amber-50 text-amber-950"
@@ -956,7 +985,9 @@ export function ExecutionFindingsPanel({
           >
             {coverage.kind === "full_match" ? (
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-            ) : coverage.kind === "loading" || coverage.kind === "unconfirmed" ? null : (
+            ) : coverage.kind === "loading" ||
+              coverage.kind === "unconfirmed" ||
+              coverage.kind === "older_comparison_waiting" ? null : (
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             )}
             <span>
@@ -992,9 +1023,13 @@ export function ExecutionFindingsPanel({
                                   : "Differences found — review required."
                               : coverage.kind === "findings_mismatch"
                                 ? "Review required — flagged findings appear below even though the summary reports 0 differing households."
-                                : usableSummary
-                                  ? `Full match — all ${householdsLabel(usableSummary.households_tested)} were compared with 0 differing.`
-                                  : "Coverage unconfirmed."}
+                                : coverage.kind === "older_comparison_waiting"
+                                  ? "Checking whether this run also asked for an older-version comparison…"
+                                  : coverage.kind === "older_comparison_unconfirmed" && usableSummary
+                                    ? `Current version: all ${householdsLabel(usableSummary.households_tested)} were compared with 0 differing. The older-version comparison could not be confirmed.`
+                                    : usableSummary
+                                      ? `Full match — all ${householdsLabel(usableSummary.households_tested)} were compared with 0 differing.`
+                                      : "Coverage unconfirmed."}
             </span>
           </div>
         ) : null}
@@ -1108,7 +1143,10 @@ export function ExecutionFindingsPanel({
                               ? "Older engine comparison is missing, so this run cannot be reported as a full match."
                               : coverage.kind === "partial_coverage"
                                 ? "Partial coverage: some generated households were not comparable. Do not treat uncompared households as passing."
-                                : "Full match: 0 findings were flagged across all compared households."}
+                                : coverage.kind === "older_comparison_waiting" ||
+                                    coverage.kind === "older_comparison_unconfirmed"
+                                  ? "The current version has no findings to review."
+                                  : "Full match: 0 findings were flagged across all compared households."}
           </p>
         ) : (
           <div className="mt-4 space-y-4">
@@ -1125,7 +1163,7 @@ export function ExecutionFindingsPanel({
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                   }`}
                 >
-                  All pairs ({counts.total})
+                  All findings ({counts.total})
                 </button>
                 <button
                   type="button"
