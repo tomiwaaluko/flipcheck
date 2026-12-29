@@ -1792,7 +1792,7 @@
     },
     "/presets/{case_id}/extras": {
       "get": {
-        "description": "Preset disclosure and hand-written post-hoc correction metadata.",
+        "description": "Preset disclosure and suggested post-hoc correction metadata.",
         "operationId": "get_preset_extras",
         "parameters": [
           {

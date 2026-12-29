@@ -107,7 +107,7 @@ async def list_presets(request: Request) -> list[PresetResponse]:
 
 @router.get("/presets/{case_id}/extras", responses=_responses(200, NOT_FOUND))
 async def get_preset_extras(request: Request, case_id: str) -> PresetExtrasResponse:
-    """Preset disclosure and hand-written post-hoc correction metadata."""
+    """Preset disclosure and suggested post-hoc correction metadata."""
     presets = request.app.state.presets
     getter = getattr(presets, "get_preset_document", None)
     document = getter(case_id) if callable(getter) else None

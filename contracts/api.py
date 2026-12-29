@@ -151,7 +151,7 @@ def list_presets() -> list[PresetResponse]:
 
 @app.get("/presets/{case_id}/extras", responses=_responses(200, NOT_FOUND))
 def get_preset_extras(case_id: str) -> PresetExtrasResponse:
-    """Preset disclosure and hand-written post-hoc correction metadata."""
+    """Preset disclosure and suggested post-hoc correction metadata."""
     raise NotImplementedError
 
 
