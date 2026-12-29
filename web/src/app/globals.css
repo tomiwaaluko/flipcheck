@@ -173,3 +173,75 @@ summary::marker { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Review, testing and evidence use the same document sections. */
+.work-panel { background: white; border-radius: 14px; padding: clamp(18px, 2vw, 30px); }
+.section-title { font-size: clamp(21px, 2vw, 26px); line-height: 1.25; letter-spacing: -.03em; font-weight: 650; }
+.context-note { display: flex; gap: 10px; background: #eef3f3; padding: 12px 16px; border-radius: 8px; font-size: 14px; color: var(--body); }
+.context-note > svg { flex: none; color: var(--accent); margin-top: 2px; }
+.disclosure-copy details:not([open]) { display: inline-block; margin-left: 10px; }
+.disclosure-copy summary { color: var(--accent); font-weight: 600; }
+.disclosure-copy p { padding-top: .5rem; line-height: 1.65; }
+.household-summary { margin-top: 14px; font-size: 14px; }
+.version-report {
+  background: #123b39;
+  color: white;
+  font-size: 16px;
+  border-radius: 10px;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 24px;
+  align-items: center;
+}
+.version-report strong { font-weight: 650; }
+.household-metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); text-align: center; }
+.household-metrics div { padding-inline: 6px; border-left: 1px solid #ffffff40; }
+.household-metrics dt { color: #d8eeeb; font-size: 14px; font-weight: 500; }
+.household-metrics dd { font-size: 30px; line-height: 46px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+.household-metrics .key-count dd { font-size: 40px; }
+.household-metrics .caution dd { color: #ffcf8e; }
+.version-report.invalid { background: #672117; }
+.invalid dd, .invalid .key-count dd { font-size: 18px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters button { font-size: 14px; color: var(--body); font-weight: 600; background: #eef2f2; border-radius: 6px; padding: 9px 14px; }
+.filters button:hover { background: var(--tint); color: var(--accent); }
+.filters button[aria-pressed=true] { background: var(--accent); color: white; }
+.findings-table table { width: 100%; text-align: left; font-size: 14px; table-layout: fixed; color: var(--body); }
+.findings-table th { background: var(--paper); font-weight: 500; color: var(--muted); }
+.findings-table th strong { display: block; color: var(--ink); font-size: 16px; }
+.findings-table td, .findings-table th { padding: 12px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.findings-table th:first-child { width: 14%; }
+.findings-table th:nth-child(3), .findings-table th:last-child { width: 19%; }
+.findings-table tbody tr:hover { background: #f7fbfa; }
+.findings-table .answer { font-family: var(--font-mono); color: var(--ink); font-size: 15px; font-weight: 600; }
+.findings-table tr[data-review="NEEDS_REVIEW"] .answer:nth-child(5) { background: #fff8e9; color: #77430c; }
+.review-label { display: inline-block; font-size: 14px; font-weight: 650; padding: 3px 6px; border-radius: 5px; }
+.cell-label { display: none; }
+@media (max-width: 1100px) {
+  .version-report { grid-template-columns: 1fr; gap: 10px; padding: 16px 20px; }
+  .household-metrics div:first-child { border: 0; }
+  .findings-table td, .findings-table th { padding: 10px 6px; }
+  .findings-table .answer { font-size: 14px; }
+}
+@media (max-width: 950px) {
+  .findings-table :is(table, tbody) { display: block; }
+  .findings-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .findings-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; border-top: 1px solid var(--line); padding: 16px 0; }
+  .findings-table td { display: block; padding: 0; border: 0; grid-column: span 2; }
+  .findings-table tbody td:first-child > div { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .findings-table td.answer { grid-column: span 1; background: var(--paper); padding: 8px; border-radius: 6px; }
+  .findings-table td.answer:nth-child(6) { grid-column: span 2; }
+  .answer .cell-label { min-height: 1.4em; }
+  .cell-label { display: block; font: 600 14px/1.4 var(--font-sans); color: var(--muted); margin-bottom: 4px; }
+}
+@media (max-width: 680px) {
+  .work-panel { padding: 16px; }
+  .version-report { font-size: 15px; padding: 14px; }
+  .household-metrics { grid-template-columns: 1fr 1fr; row-gap: 12px; }
+  .household-metrics div:nth-child(odd) { border: 0; }
+  .household-metrics .key-count dd, .household-metrics dd { font-size: 28px; line-height: 1.2; }
+  .filters button { padding: 8px; }
+  .context-note { padding: 10px; gap: 6px; }
+  .disclosure-copy details:not([open]) { display: block; margin: 4px 0 0; }
+}

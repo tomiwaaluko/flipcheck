@@ -32,6 +32,24 @@ const examples: Record<string, { state: string; title: string; question: string;
   },
 };
 
+/** Keep the caveat in view even when the original, longer explanation is closed. */
+export function ExampleDisclosure({ caseId, text }: { caseId: string | null; text: string }) {
+  const example = caseId && examples[caseId];
+  if (!example || text.length < 240) return <p><LinkifiedText text={text} /></p>;
+
+  return (
+    <div className="disclosure-copy">
+      <span>{example.caveat} {caseId === "CA_MEDICAID_1619B"
+        ? "The gap was already reported upstream. An AI coding agent wrote the saved rule after testing."
+        : "An AI coding agent wrote the suggested correction after testing."} No independent expert checked it.</span>
+      <details>
+        <summary>Full disclosure</summary>
+        <p><LinkifiedText text={text} /></p>
+      </details>
+    </div>
+  );
+}
+
 interface ExampleCardProps {
   preset: PresetResponse;
   submitting: boolean;
