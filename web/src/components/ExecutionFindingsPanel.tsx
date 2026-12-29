@@ -63,6 +63,9 @@ export function splitClauseQuote(clauseQuote: string, clauses?: readonly ClauseS
 /** Result of asking for the evidence package: saved, not offered by this server, or failed. */
 export type ZipDownloadOutcome = "downloaded" | "unavailable" | "failed";
 
+/** Fetch state for findings and household-summary requests. */
+export type CoverageFetchStatus = "idle" | "loading" | "ready" | "error";
+
 interface ExecutionFindingsPanelProps {
   run: RunResponse;
   outputVariable: OutputVariableSpec;
@@ -79,6 +82,14 @@ interface ExecutionFindingsPanelProps {
   onDownloadZip?: () => Promise<ZipDownloadOutcome>;
   /** Household-level counts from the server; null when not loaded or not offered by the server. */
   householdSummary?: HouseholdSummaryResponse | null;
+  /** Optional fetch state for findings. Defaults safely from error/run status when omitted. */
+  findingsStatus?: CoverageFetchStatus;
+  /** Optional error detail when fetching findings failed (rendered as plain text). */
+  findingsError?: string | null;
+  /** Optional fetch state for household-summary. Defaults safely from summary/error when omitted. */
+  householdSummaryStatus?: CoverageFetchStatus;
+  /** Optional error detail when fetching household-summary failed (rendered as plain text). */
+  householdSummaryError?: string | null;
   /**
    * Set only when this example really has saved results from an older engine version
    * (or when the server could not say). Null hides the comparison option.
@@ -93,6 +104,53 @@ interface ExecutionFindingsPanelProps {
 function householdsLabel(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "household" : "households"}`;
 }
+
+function isValidNonNegativeInt(value: number): boolean {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
+function getGeneratedFromSteps(steps: readonly RunStepEvent[]): number | null {
+  const latestGen = [...steps].reverse().find((s) => s.step_type === "GENERATE_BOUNDARIES");
+  const raw = latestGen?.payload?.total_households;
+  return typeof raw === "number" && isValidNonNegativeInt(raw) ? raw : null;
+}
+
+/**
+ * Returns the summed rejected_count from ENGINE_CHUNK steps only when chunk indices
+ * are unique and there is at most one GENERATE_BOUNDARIES step (no ambiguous retries).
+ */
+function getUnambiguousRejectedCount(steps: readonly RunStepEvent[]): number | null {
+  const genCount = steps.filter((s) => s.step_type === "GENERATE_BOUNDARIES").length;
+  if (genCount > 1) return null;
+
+  const chunks = steps.filter((s) => s.step_type === "ENGINE_CHUNK");
+  if (chunks.length === 0) return null;
+
+  const seenIndices = new Set<number>();
+  let totalRejected = 0;
+  for (const chunk of chunks) {
+    const chunkIndex = chunk.payload?.chunk_index;
+    const rejectedCount = chunk.payload?.rejected_count;
+    if (typeof chunkIndex !== "number" || !isValidNonNegativeInt(chunkIndex)) return null;
+    if (seenIndices.has(chunkIndex)) return null;
+    seenIndices.add(chunkIndex);
+    if (typeof rejectedCount !== "number" || !isValidNonNegativeInt(rejectedCount)) return null;
+    totalRejected += rejectedCount;
+  }
+  return totalRejected;
+}
+
+type CoverageKind =
+  | "not_complete"
+  | "loading"
+  | "integrity_failure"
+  | "fetch_error"
+  | "summary_unavailable"
+  | "inconclusive_zero"
+  | "partial_coverage"
+  | "differences_found"
+  | "findings_mismatch"
+  | "full_match";
 
 function MobileCellLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -151,6 +209,10 @@ export function ExecutionFindingsPanel({
   onDownloadBundle,
   onDownloadZip,
   householdSummary = null,
+  findingsStatus,
+  findingsError = null,
+  householdSummaryStatus,
+  householdSummaryError = null,
   olderComparison = null,
   approvalMatchesScreen = true,
   clauses,
@@ -189,6 +251,11 @@ export function ExecutionFindingsPanel({
     [findings]
   );
 
+  const hasNeedsReview = useMemo(
+    () => findings.some((f) => f.review_label === "NEEDS_REVIEW"),
+    [findings]
+  );
+
   const counts = useMemo(() => {
     let needsReview = 0;
     let knownFix = 0;
@@ -200,6 +267,111 @@ export function ExecutionFindingsPanel({
     }
     return { total: findings.length, needsReview, knownFix, match };
   }, [findings]);
+
+  const effectiveFindingsStatus: CoverageFetchStatus =
+    findingsStatus ?? (findingsError ? "error" : run.status === "COMPLETE" ? "ready" : "idle");
+
+  const effectiveSummaryStatus: CoverageFetchStatus =
+    householdSummaryStatus ??
+    (householdSummaryError ? "error" : householdSummary !== null ? "ready" : "idle");
+
+  const generatedFromSteps = useMemo(() => getGeneratedFromSteps(steps), [steps]);
+  const unambiguousRejectedCount = useMemo(() => getUnambiguousRejectedCount(steps), [steps]);
+
+  const coverage = useMemo(() => {
+    const isComplete = run.status === "COMPLETE";
+    const generated = householdSummary ? householdSummary.households_tested : null;
+    const generatedValid = generated !== null && isValidNonNegativeInt(generated);
+    const versionMetrics = (householdSummary?.versions ?? []).map((version) => {
+      const compared = version.households_compared;
+      const differing = version.households_differing;
+      const invariantValid =
+        generatedValid &&
+        isValidNonNegativeInt(compared) &&
+        isValidNonNegativeInt(differing) &&
+        differing <= compared &&
+        compared <= generated;
+      const notComparable = invariantValid ? generated - compared : null;
+      return {
+        version,
+        generated,
+        compared,
+        differing,
+        notComparable,
+        invariantValid,
+      };
+    });
+
+    const hasInvalidCounts =
+      householdSummary !== null && (!generatedValid || versionMetrics.some((v) => !v.invariantValid));
+    const hasAnyDiffering = versionMetrics.some(
+      (v) => isValidNonNegativeInt(v.differing) && v.differing > 0
+    );
+    const currentHasDifferences = versionMetrics.some(
+      (v) => v.version.role === "current" && isValidNonNegativeInt(v.differing) && v.differing > 0
+    );
+    const olderHasDifferences = versionMetrics.some(
+      (v) => v.version.role === "saved_older" && isValidNonNegativeInt(v.differing) && v.differing > 0
+    );
+    const hasMissingFindingsForMismatch =
+      isComplete && effectiveFindingsStatus === "ready" && hasAnyDiffering && findings.length === 0;
+    const isZeroComparisons =
+      householdSummary !== null &&
+      generatedValid &&
+      (generated === 0 ||
+        versionMetrics.length === 0 ||
+        versionMetrics.every((v) => v.invariantValid && v.compared === 0));
+    const isPartialCoverage =
+      householdSummary !== null &&
+      generatedValid &&
+      !isZeroComparisons &&
+      versionMetrics.some((v) => v.invariantValid && v.compared < generated);
+
+    let kind: CoverageKind;
+    if (!isComplete) {
+      kind = "not_complete";
+    } else if (effectiveFindingsStatus === "loading" || effectiveSummaryStatus === "loading") {
+      kind = "loading";
+    } else if (hasInvalidCounts || hasMissingFindingsForMismatch) {
+      kind = "integrity_failure";
+    } else if (effectiveFindingsStatus === "error" || effectiveSummaryStatus === "error") {
+      kind = "fetch_error";
+    } else if (householdSummary === null) {
+      kind = "summary_unavailable";
+    } else if (isZeroComparisons) {
+      kind = "inconclusive_zero";
+    } else if (isPartialCoverage) {
+      kind = "partial_coverage";
+    } else if (hasAnyDiffering) {
+      kind = "differences_found";
+    } else if (hasNeedsReview || hasKnownHistoricalFix) {
+      kind = "findings_mismatch";
+    } else {
+      kind = "full_match";
+    }
+
+    return {
+      kind,
+      generated,
+      generatedValid,
+      versionMetrics,
+      hasInvalidCounts,
+      hasAnyDiffering,
+      currentHasDifferences,
+      olderHasDifferences,
+      hasMissingFindingsForMismatch,
+      isZeroComparisons,
+      isPartialCoverage,
+    };
+  }, [
+    run.status,
+    householdSummary,
+    effectiveFindingsStatus,
+    effectiveSummaryStatus,
+    findings.length,
+    hasNeedsReview,
+    hasKnownHistoricalFix,
+  ]);
 
   const knownFixDisclosure =
     run.preset_disclosure ??
@@ -516,53 +688,261 @@ export function ExecutionFindingsPanel({
           </div>
         ) : null}
 
-        {findings.length === 0 ? (
-          <p className="py-8 text-center text-xs text-slate-500">
-            {run.status === "COMPLETE"
-              ? "The tests finished. Every household pair was consistent with the approved rule or its labeled comparisons — nothing needs review."
-              : "Results will appear here when the tests finish."}
-          </p>
-        ) : (
-          <div className="mt-4 space-y-4">
-            {householdSummary ? (
-              <div
-                role="note"
-                aria-label="Household counts"
-                className="rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800"
-              >
-                <p className="text-sm font-semibold text-slate-900">
-                  {householdsLabel(householdSummary.households_tested)}{" "}
-                  {householdSummary.households_tested === 1 ? "was" : "were"} tested
+        {run.status === "COMPLETE" &&
+        (effectiveFindingsStatus === "loading" || effectiveSummaryStatus === "loading") ? (
+          <div
+            role="status"
+            aria-label="Loading comparison results"
+            className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700"
+          >
+            {effectiveFindingsStatus === "loading" && effectiveSummaryStatus === "loading"
+              ? "Loading comparison findings and household coverage summary…"
+              : effectiveFindingsStatus === "loading"
+                ? "Loading comparison findings…"
+                : "Loading household comparison summary…"}
+          </div>
+        ) : null}
+
+        {run.status === "COMPLETE" && coverage.kind === "integrity_failure" ? (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-md border-2 border-red-400 bg-red-50 p-3.5 text-xs text-red-950"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold">Integrity failure in comparison coverage</p>
+              {coverage.hasInvalidCounts ? (
+                <p>
+                  Comparison counts violate the invariant 0 ≤ differing ≤ compared ≤ generated. Do not treat this run
+                  as clean.
                 </p>
-                <ul className="mt-1.5 space-y-1">
-                  {householdSummary.versions.map((version) => {
-                    const skipped = householdSummary.households_tested - version.households_compared;
-                    return (
-                      <li key={`${version.role}-${version.engine_version}`}>
-                        <strong>
-                          {version.households_differing.toLocaleString("en-US")} of{" "}
-                          {householdsLabel(version.households_compared)}
-                        </strong>{" "}
-                        got a different answer from the approved rule in{" "}
-                        {version.role === "saved_older"
-                          ? `the older version (${version.engine_version}), using saved results`
-                          : `the current engine version (${version.engine_version})`}
-                        .
-                        {skipped > 0
-                          ? ` The other ${skipped.toLocaleString("en-US")} could not be compared, because the rule gave no expected answer or there was no usable engine answer for them.`
-                          : ""}
-                      </li>
-                    );
-                  })}
-                </ul>
-                <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
+              ) : null}
+              {coverage.hasMissingFindingsForMismatch ? (
+                <p>
+                  The summary reports differing households, but no finding rows are accessible to review. Do not treat
+                  this run as clean.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {run.status === "COMPLETE" &&
+        (effectiveFindingsStatus === "error" || effectiveSummaryStatus === "error") ? (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 p-3.5 text-xs text-red-950"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              {effectiveFindingsStatus === "error" && effectiveSummaryStatus === "error" ? (
+                <p className="font-semibold">
+                  Comparison findings and household comparison summary could not be loaded.
+                </p>
+              ) : effectiveFindingsStatus === "error" ? (
+                <p className="font-semibold">
+                  Comparison findings could not be loaded. Coverage cannot be treated as an all-clear.
+                </p>
+              ) : (
+                <p className="font-semibold">
+                  Household comparison summary could not be loaded. Coverage cannot be confirmed from the pairs table
+                  alone.
+                </p>
+              )}
+              {effectiveFindingsStatus === "error" && findingsError ? (
+                <p className="font-mono text-[11px] [overflow-wrap:anywhere]">{findingsError}</p>
+              ) : null}
+              {effectiveSummaryStatus === "error" && householdSummaryError ? (
+                <p className="font-mono text-[11px] [overflow-wrap:anywhere]">{householdSummaryError}</p>
+              ) : null}
+              {effectiveFindingsStatus === "error" && coverage.hasAnyDiffering ? (
+                <p>
+                  The household summary reports differing households that cannot be inspected while findings are
+                  unavailable.
+                </p>
+              ) : null}
+              {effectiveSummaryStatus === "error" && generatedFromSteps !== null ? (
+                <p>
+                  Generated households recorded in step log: {generatedFromSteps.toLocaleString("en-US")}. Compared,
+                  differing, and not-comparable counts are unavailable.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {run.status === "COMPLETE" &&
+        householdSummary === null &&
+        effectiveSummaryStatus !== "loading" &&
+        effectiveSummaryStatus !== "error" ? (
+          <div
+            role="note"
+            aria-label="Comparison coverage"
+            className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+          >
+            <p className="font-semibold">Household comparison summary is unavailable</p>
+            <p className="mt-1">
+              Coverage cannot be confirmed from the pairs table alone, so this run cannot be reported as an all-clear.
+              {generatedFromSteps !== null
+                ? ` Step log recorded ${generatedFromSteps.toLocaleString("en-US")} generated ${generatedFromSteps === 1 ? "household" : "households"}; compared, differing, and not-comparable counts are unavailable.`
+                : ""}
+            </p>
+          </div>
+        ) : null}
+
+        {householdSummary ? (
+          <div
+            role="note"
+            aria-label="Household counts"
+            className={`mt-4 rounded-md border p-3.5 text-xs ${
+              coverage.kind === "full_match"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                : coverage.kind === "integrity_failure"
+                  ? "border-red-300 bg-red-50 text-red-950"
+                  : coverage.kind === "inconclusive_zero" || coverage.kind === "partial_coverage"
+                    ? "border-amber-300 bg-amber-50 text-amber-950"
+                    : "border-slate-200 bg-slate-50 text-slate-800"
+            }`}
+          >
+            {run.status === "COMPLETE" ? (
+              <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
+                {coverage.kind === "full_match" ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                    <span>
+                      Full match — all {householdsLabel(householdSummary.households_tested)} were compared with 0
+                      differing.
+                    </span>
+                  </>
+                ) : coverage.kind === "inconclusive_zero" ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>
+                      {householdSummary.households_tested === 0
+                        ? "Inconclusive — 0 households were generated, so no comparisons were performed. This is not an all-clear."
+                        : coverage.versionMetrics.length === 0
+                          ? "Inconclusive — no engine version comparison counts were returned. This is not an all-clear."
+                          : `Inconclusive — 0 of ${householdSummary.households_tested.toLocaleString("en-US")} generated households were comparable. This is not an all-clear.`}
+                    </span>
+                  </>
+                ) : coverage.kind === "partial_coverage" ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>
+                      Partial coverage — some generated households could not be compared. Do not treat uncompared
+                      households as passing.
+                    </span>
+                  </>
+                ) : coverage.kind === "differences_found" ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-slate-700" aria-hidden="true" />
+                    <span>
+                      {coverage.currentHasDifferences
+                        ? "Differences found — review required."
+                        : coverage.olderHasDifferences
+                          ? "Full coverage — differences reported in saved older version (0 differing in current engine)."
+                          : "Differences found — review required."}
+                    </span>
+                  </>
+                ) : coverage.kind === "findings_mismatch" ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>
+                      Review required — flagged pair(s) appear below even though the summary reports 0 differing
+                      households.
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+
+            <p className="text-sm font-semibold">
+              {householdsLabel(householdSummary.households_tested)}{" "}
+              {householdSummary.households_tested === 1 ? "was" : "were"} tested
+            </p>
+            {coverage.versionMetrics.length > 0 ? (
+              <ul className="mt-1.5 space-y-1.5">
+                {coverage.versionMetrics.map(({ version, generated, compared, differing, notComparable, invariantValid }) => (
+                  <li key={`${version.role}-${version.engine_version}`}>
+                    <div>
+                      <strong>
+                        {differing.toLocaleString("en-US")} of {householdsLabel(compared)}
+                      </strong>{" "}
+                      got a different answer from the approved rule in{" "}
+                      {version.role === "saved_older"
+                        ? `the older version (${version.engine_version}), using saved results`
+                        : `the current engine version (${version.engine_version})`}
+                      .
+                      {invariantValid && notComparable !== null && notComparable > 0
+                        ? ` The other ${notComparable.toLocaleString("en-US")} could not be compared (not comparable — skip reason unavailable).`
+                        : null}
+                      {!invariantValid
+                        ? " Counts for this version fail 0 ≤ differing ≤ compared ≤ generated."
+                        : null}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] opacity-85">
+                      Generated: {generated === null ? "unavailable" : generated.toLocaleString("en-US")} · Compared:{" "}
+                      {compared.toLocaleString("en-US")} · Differing: {differing.toLocaleString("en-US")} · Not
+                      comparable: {invariantValid && notComparable !== null ? notComparable.toLocaleString("en-US") : "invalid"}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1.5 font-mono text-[11px] opacity-85">
+                Generated: {householdSummary.households_tested.toLocaleString("en-US")} · Compared: 0 · Differing: 0 ·
+                Not comparable: {householdSummary.households_tested.toLocaleString("en-US")}
+              </p>
+            )}
+            {unambiguousRejectedCount !== null &&
+            unambiguousRejectedCount > 0 &&
+            coverage.versionMetrics.some((v) => v.invariantValid && v.notComparable !== null && v.notComparable > 0) ? (
+              <p className="mt-1.5 text-[11px] opacity-90">
+                Engine steps recorded {unambiguousRejectedCount.toLocaleString("en-US")} rejected{" "}
+                {unambiguousRejectedCount === 1 ? "row" : "rows"}; individual skip reasons for uncompared households are
+                not provided by the summary.
+              </p>
+            ) : null}
+            <p className="mt-2 text-[11px] leading-relaxed opacity-85">
+              {counts.total > 0 ? (
+                <>
                   Why the table below shows different numbers: each row is a <strong>pair</strong> of households
                   that differ by one fact, not a single household. One household can appear in more than one pair,
                   so the {counts.total.toLocaleString("en-US")} {counts.total === 1 ? "row" : "rows"} below{" "}
                   {counts.total === 1 ? "is" : "are"} pairs and will not add up to the household counts above.
-                </p>
-              </div>
-            ) : null}
+                </>
+              ) : (
+                <>
+                  Each row in the findings table is a <strong>pair</strong> of households that differ by one fact, not
+                  a single household. 0 pairs are shown below (counted separately from the household counts above).
+                </>
+              )}
+            </p>
+          </div>
+        ) : null}
+
+        {findings.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-600">
+            {run.status !== "COMPLETE"
+              ? "Results will appear here when the tests finish."
+              : effectiveFindingsStatus === "loading"
+                ? "Loading comparison findings…"
+                : effectiveFindingsStatus === "error"
+                  ? "Findings could not be loaded. Do not treat this run as clean."
+                  : effectiveSummaryStatus === "loading"
+                    ? "Waiting for household comparison summary…"
+                    : coverage.kind === "integrity_failure"
+                      ? "No finding rows are accessible to inspect the reported issue above."
+                      : coverage.kind === "summary_unavailable" || effectiveSummaryStatus === "error"
+                        ? "0 pairs were returned, and the household comparison summary is unavailable — coverage cannot be confirmed."
+                        : coverage.kind === "inconclusive_zero"
+                          ? "Inconclusive: 0 comparable households were evaluated, so there are no pairs to review. This is not an all-clear."
+                          : coverage.kind === "partial_coverage"
+                            ? "Partial coverage: 0 differing pairs were returned, and some generated households were not comparable. Do not treat uncompared households as passing."
+                            : "Full match: 0 pairs were flagged across all compared households."}
+          </p>
+        ) : (
+          <div className="mt-4 space-y-4">
 
             {/* Summary & Filters */}
             <div className="flex flex-wrap items-center justify-between gap-2">

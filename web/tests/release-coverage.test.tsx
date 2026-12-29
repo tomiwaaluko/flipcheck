@@ -221,17 +221,17 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
   });
 
   it("shows distinct loading copy while findings or summary are loading", () => {
-    const propsWithLoading = {
+    renderPanel({
       findings: [],
       householdSummary: null,
-      findingsStatus: "loading" as const,
-      householdSummaryStatus: "loading" as const,
-    };
-
-    renderPanel(propsWithLoading as Partial<PanelProps>);
+      findingsStatus: "loading",
+      householdSummaryStatus: "loading",
+    });
 
     expectNoAllClear();
-    expect(screen.getByText(/loading/i)).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading comparison results" })).toHaveTextContent(
+      /loading comparison findings and household coverage summary/i
+    );
   });
 
   it("shows findings unavailable with fetch error copy while keeping household summary visible", () => {
@@ -241,15 +241,13 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
       versions: [{ engine_version: "2.239.23", role: "current", households_compared: 20, households_differing: 2 }],
     };
 
-    const propsWithError = {
+    const { container } = renderPanel({
       findings: [],
       householdSummary: summary,
-      findingsStatus: "error" as const,
+      findingsStatus: "error",
       findingsError: "Server returned 503 <img src=x onerror=alert(1)>",
-      householdSummaryStatus: "ready" as const,
-    };
-
-    const { container } = renderPanel(propsWithError as Partial<PanelProps>);
+      householdSummaryStatus: "ready",
+    });
 
     expectNoAllClear();
     expect(container.querySelector("img")).toBeNull();
@@ -275,14 +273,12 @@ describe("honest coverage states (C3 / A3 / interface 5)", () => {
   });
 
   it("shows explicit summary fetch error copy when summary fetch fails", () => {
-    const propsWithSummaryError = {
+    renderPanel({
       findings: [],
       householdSummary: null,
-      householdSummaryStatus: "error" as const,
+      householdSummaryStatus: "error",
       householdSummaryError: "Network timeout",
-    };
-
-    renderPanel(propsWithSummaryError as Partial<PanelProps>);
+    });
 
     expectNoAllClear();
     expect(screen.getByRole("alert")).toHaveTextContent(/household comparison summary could not be loaded/i);
