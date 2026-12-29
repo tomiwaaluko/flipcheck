@@ -63,7 +63,7 @@ from contracts.schemas import (
     compute_request_hash,
     normalize_json,
 )
-from flipcheck_core.boundary import find_undecided_null_branches
+from flipcheck_core.boundary import SUPPORTED_EVALUATION_STATES, find_undecided_null_branches
 from flipcheck_core.scorer import canonical_output_value, values_match
 from flipcheck_api.db import Database, append_run_step
 from flipcheck_api.errors import ApiError, LeaseLostError, SpendCapExceededError
@@ -83,6 +83,29 @@ logger = logging.getLogger("flipcheck.workflow")
 EXECUTE_QUEUE_LOCK_ID = 741_903
 LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "metadata.google.internal"})
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_CACHED_PRESET_MISS = "CACHED_PRESET_MISS"
+_CACHED_PRESET_MISS_MESSAGE = "No exact recorded example is available for this request."
+
+
+def _validate_evaluation_scope(
+    input_fields: list[InputFieldSpec], output_name: str, state_code: str
+) -> None:
+    seen_fields: set[str] = set()
+    for field in input_fields:
+        if field.name in seen_fields:
+            raise ApiError(422, "VALIDATION_ERROR", f"duplicate input field {field.name}", {"reason": "DUPLICATE_FIELD"})
+        seen_fields.add(field.name)
+    if output_name in seen_fields:
+        raise ApiError(422, "VALIDATION_ERROR", "The output variable cannot also be an input.", {"reason": "OUTPUT_IS_INPUT"})
+    if "state_code" not in seen_fields:
+        raise ApiError(422, "VALIDATION_ERROR", "Declare state_code as an input.", {"reason": "STATE_REQUIRED"})
+    if state_code not in SUPPORTED_EVALUATION_STATES:
+        raise ApiError(422, "VALIDATION_ERROR", "Choose a supported evaluation state_code.", {"reason": "STATE_INVALID"})
+    state_field = next(field for field in input_fields if field.name == "state_code")
+    if (state_field.entity, state_field.type, state_field.unit) != ("household", "enum", "none"):
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Declare state_code as a household enum with no unit.", {"reason": "STATE_INVALID"}
+        )
 
 
 class SlidingWindowRateLimiter:
@@ -417,11 +440,8 @@ class WorkflowService:
 
     async def _validate_run_target(self, request: RunCreateRequest, *, is_cached_preset: bool = False) -> None:
         validate_citation_urls(request.sources, strict_https=self.strict_https_citations)
-        seen_fields: set[str] = set()
-        for field in request.input_fields:
-            if field.name in seen_fields:
-                raise ApiError(422, "VALIDATION_ERROR", f"duplicate input field {field.name}")
-            seen_fields.add(field.name)
+        # The create contract has no context defaults; jurisdiction is the draft's initial state.
+        _validate_evaluation_scope(request.input_fields, request.output_variable.name, request.jurisdiction)
         if is_cached_preset:
             return
 
@@ -460,13 +480,6 @@ class WorkflowService:
         client_ip: str = "unknown",
     ) -> RunResponse:
         req_hash = compute_request_hash(request)
-        matched_preset = self.presets.match_preset(request, req_hash)
-        recorded_payload = (
-            self.presets.get_recorded_compilation(matched_preset.case_id)
-            if (request.use_cached_preset and matched_preset is not None)
-            else None
-        )
-        use_recorded = bool(request.use_cached_preset and matched_preset is not None and recorded_payload is not None)
 
         # Fast idempotency check
         async with self.db.connection() as conn:
@@ -480,6 +493,16 @@ class WorkflowService:
                     "Idempotency-Key was already used with a different request payload.",
                 )
             return row_to_run_response(existing)
+
+        matched_preset = self.presets.match_preset(request, req_hash)
+        use_recorded = request.use_cached_preset
+        recorded_payload = (
+            self.presets.get_recorded_compilation(matched_preset.case_id)
+            if use_recorded and matched_preset is not None
+            else None
+        )
+        if use_recorded and recorded_payload is None:
+            raise ApiError(422, "VALIDATION_ERROR", _CACHED_PRESET_MISS_MESSAGE, {"reason": _CACHED_PRESET_MISS})
 
         await self._validate_run_target(request, is_cached_preset=use_recorded)
 
@@ -546,7 +569,6 @@ class WorkflowService:
             return await self._execute_drafting(
                 run_id=run_id,
                 request=request,
-                use_recorded=use_recorded,
                 recorded_payload=recorded_payload,
                 matched_preset=matched_preset,
                 lease_owner=self.instance_id,
@@ -603,14 +625,30 @@ class WorkflowService:
         *,
         run_id: UUID,
         request: RunCreateRequest,
-        use_recorded: bool,
         recorded_payload: CompilationPayload | None,
         matched_preset: PresetResponse | None,
         lease_owner: str,
         attempt: int,
     ) -> RunResponse:
+        use_recorded = request.use_cached_preset
         async with self.db.transaction() as conn:
             await self._assert_drafting_lease(conn, run_id=run_id, lease_owner=lease_owner, attempt=attempt)
+            if use_recorded and recorded_payload is None:
+                # A reclaimed recorded draft must not become a live model call.
+                cur = await conn.execute(
+                    """
+                    UPDATE runs SET status = 'FAILED', lease_owner = NULL, lease_expires_at = NULL, updated_at = NOW()
+                    WHERE id = %s RETURNING *
+                    """,
+                    (run_id,),
+                )
+                failed = await cur.fetchone()
+                assert failed is not None
+                await append_run_step(
+                    conn, run_id=run_id, step_type=StepType.ERROR.value, status=StepStatus.FAILED.value,
+                    error_text=_CACHED_PRESET_MISS_MESSAGE, payload={"reason": _CACHED_PRESET_MISS},
+                )
+                return row_to_run_response(failed)
             await append_run_step(
                 conn,
                 run_id=run_id,
@@ -619,7 +657,8 @@ class WorkflowService:
                 payload={"source_count": len(request.sources), "rule_text_bytes": len(request.rule_text.encode("utf-8"))},
             )
 
-        if use_recorded and recorded_payload is not None:
+        if use_recorded:
+            assert recorded_payload is not None
             payload = recorded_payload
             provider = "recorded_trace"
             model_id = "recorded_preset"
@@ -837,7 +876,6 @@ class WorkflowService:
         return await self._execute_drafting(
             run_id=run_id,
             request=request,
-            use_recorded=(recorded_payload is not None),
             recorded_payload=recorded_payload,
             matched_preset=matched_preset,
             lease_owner=actual_owner,
@@ -1051,6 +1089,7 @@ class WorkflowService:
 
         self._assert_rule_compiles_for_approval(comp_row, run_row)
         target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
+        _validate_evaluation_scope(target.input_fields, target.output_variable.name, target.context_defaults["state_code"])
         approval_hash = compute_approval_hash(target)
         return ApprovalPreviewResponse(approval_hash=approval_hash, target=target)
 
@@ -1110,6 +1149,7 @@ class WorkflowService:
 
             self._assert_rule_compiles_for_approval(comp_row, run_row)
             target = build_approval_target_from_rows(run_row, comp_row, body.context_defaults)
+            _validate_evaluation_scope(target.input_fields, target.output_variable.name, target.context_defaults["state_code"])
             server_hash = compute_approval_hash(target)
             if server_hash != body.approval_hash:
                 raise ApiError(

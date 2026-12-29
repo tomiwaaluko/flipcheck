@@ -28,6 +28,13 @@ from .schema import field_map, normalize_type
 
 _MISSING = object()
 
+# StateCode enum from the pinned PolicyEngine US 2.239.23 release.
+SUPPORTED_EVALUATION_STATES = frozenset(
+    "AK AL AR AZ CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT "
+    "NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY "
+    "GU MP PW PR VI AA AE AP".split()
+)
+
 
 def _unique(values: Sequence[Any]) -> list[Any]:
     out: list[Any] = []
@@ -320,15 +327,14 @@ def generate_candidates(
     if not ordered:
         return [{}]
 
-    extra_literals: dict[str, list[str]] = {k: list(v) for k, v in enum_literals.items()}
-    if context_inputs and "state_code" in ordered and isinstance(context_inputs.get("state_code"), str):
-        state = context_inputs["state_code"]
-        if state not in extra_literals.get("state_code", []):
-            extra_literals.setdefault("state_code", []).append(state)
-
+    state = (context_inputs or {}).get("state_code")
     levels_by_name: dict[str, list[Any]] = {}
     for name in ordered:
-        levels = variable_levels(name, fields[name], anchors, extra_literals, fallback_anchors)
+        # Pin the candidate domain so selection and dependent thresholds see the approved state.
+        levels = (
+            [state] if name == "state_code" and isinstance(state, str)
+            else variable_levels(name, fields[name], anchors, enum_literals, fallback_anchors)
+        )
         if not levels:
             return []
         levels_by_name[name] = levels
@@ -931,18 +937,19 @@ def generate_households(
 
     parsed = target if isinstance(target, ApprovalTarget) else ApprovalTarget.model_validate(target)
     state_code = parsed.context_defaults.get("state_code")
-    if not isinstance(state_code, str) or len(state_code) != 2 or not state_code.isalpha():
-        raise ValueError("context_defaults must include a two-letter state_code")
+    if not isinstance(state_code, str) or state_code not in SUPPORTED_EVALUATION_STATES:
+        raise ValueError("context_defaults must include a supported state_code")
 
     fields = field_map(parsed.input_fields)
+    if "state_code" not in fields:
+        raise ValueError("input_fields must declare state_code")
+    if parsed.output_variable.name in fields:
+        raise ValueError("the output variable cannot also be an input")
     context_inputs = {
         key: normalize_json(value)
         for key, value in parsed.context_defaults.items()
         if key in fields
     }
-    if "state_code" in fields:
-        context_inputs["state_code"] = state_code.upper()
-
     evaluate, meta = compile_expression(parsed.rule, fields, parsed.output_variable.type)
     variables: list[str] = list(meta["variables"])
 
@@ -981,6 +988,8 @@ def generate_households(
     seen_fps: set[str] = set()
     for idx, inputs in enumerate(raw_rows[:limit]):
         normalized_inputs = normalize_json(inputs)
+        if normalized_inputs.get("state_code") != state_code:
+            raise ValueError("generated household state_code differs from the approved evaluation state")
         fp = compute_household_fingerprint(normalized_inputs, parsed.input_fields)
         if fp in seen_fps:
             continue
