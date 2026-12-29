@@ -176,11 +176,11 @@ def test_synthetic_constant_rule_produces_households_and_findings():
             }
         ],
         rule=False,
-        context_defaults={"state_code": "EX"},
+        context_defaults={"state_code": "DE"},
     )
     households = generate_households(target)
     assert len(households) >= 2
-    assert all(hh.inputs["state_code"] == "EX" for hh in households)
+    assert all(hh.inputs["state_code"] == "DE" for hh in households)
 
     # Matching constant engine
     match_findings = build_findings(target, households, {hh.id: False for hh in households})
@@ -387,7 +387,7 @@ def test_h10_partial_or_undisclosed_historical_never_emits_false_needs_review():
             }
         ],
         rule=False,
-        context_defaults={"state_code": "EX"},
+        context_defaults={"state_code": "DE"},
     )
     const_hhs = generate_households(const_target)
     const_live = {hh.id: False for hh in const_hhs}
