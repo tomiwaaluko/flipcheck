@@ -244,9 +244,9 @@ export function RuleSetupPanel({
               1. Start with an example, or paste an official rule
             </h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">
-              Benefit and tax rules can change a household&rsquo;s answer at a single dollar or fact. Flipcheck reads
-              the official text, shows where every number came from, asks a person to approve unclear parts, and then
-              tests households just above and below each cutoff in PolicyEngine{" "}
+              Benefit and tax rules can change a household&rsquo;s answer at a single dollar or fact. An AI model
+              drafts the rule and quotes the text it used, a person approves it, and Flipcheck then tests households
+              around the cutoffs in PolicyEngine{" "}
               <span className="font-mono text-[11px] text-slate-500">
                 {engineVars?.engine_version ?? LIVE_ENGINE_VERSION}
               </span>
@@ -619,7 +619,7 @@ export function RuleSetupPanel({
                       rows={3}
                       value={src.text}
                       onChange={(e) => updateSource(idx, { text: e.target.value })}
-                      placeholder="Paste the exact quoted passage so Flipcheck can prove where each clause came from…"
+                      placeholder="Paste the exact quoted passage so Flipcheck can check each quote against it…"
                       className="mt-0.5 w-full rounded border border-slate-300 bg-white p-2 text-xs"
                     />
                   </div>

@@ -577,13 +577,12 @@ export function ExecutionFindingsPanel({
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              4. Test households on both sides of each cutoff
+              4. Test households around the cutoffs
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
-              Flipcheck builds pairs of households that differ by a single fact — one just below a cutoff in the
-              approved rule, one just above — and computes the answer for each in PolicyEngine, an independent
-              open-source benefit rules engine. If the run is interrupted, it resumes where it stopped instead of
-              starting over.
+              Flipcheck builds test households, giving priority to pairs that differ by a single fact near a cutoff in
+              the approved rule, and computes the answer for each in PolicyEngine, an independent open-source benefit
+              rules engine. If the run is interrupted, saved answers are reused instead of starting over.
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
               Engine version <code className="font-mono">policyengine-us {LIVE_ENGINE_VERSION}</code>

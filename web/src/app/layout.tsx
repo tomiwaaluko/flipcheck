@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Flipcheck — test benefit and tax rules transparently",
   description:
-    "Flipcheck reads official benefit and tax rule text, traces every number to its source, requires a person to approve the rule, and tests households around each cutoff in PolicyEngine.",
+    "Flipcheck drafts a rule from official benefit and tax text with quotes, requires a person to approve it, and tests households around the cutoffs in PolicyEngine.",
 };
 
 export default function RootLayout({
