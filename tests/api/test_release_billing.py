@@ -139,6 +139,8 @@ UNUSABLE_USAGE = [
         ),
         id="anthropic-cache-part-exceeds-total",
     ),
+    pytest.param(SONNET, anthropic_body(usage={**GOOD_USAGE, "cache_creation": 5000}), id="anthropic-cache-not-object"),
+    pytest.param(SONNET, anthropic_body(usage={**GOOD_USAGE, "cache_creation": []}), id="anthropic-cache-empty-list"),
     pytest.param(SOL, openai_body(), id="openai-absent"),
     pytest.param(SOL, openai_body({"prompt_tokens": 0, "completion_tokens": 0}), id="openai-zero"),
     pytest.param(
@@ -303,6 +305,11 @@ async def test_fallback_is_refused_when_held_spend_fills_a_cap(db, cap, reason):
     [
         (httpx.Response(429, text=LEAK), "RELEASED", "HTTP 429 RATE_LIMITED"),
         (httpx.Response(503, text=LEAK), "RELEASED", "HTTP 503 PROVIDER_UNAVAILABLE"),
+        (httpx.Response(529, text=LEAK), "RELEASED", "HTTP 529 PROVIDER_UNAVAILABLE"),
+        (httpx.Response(500, text=LEAK), "UNKNOWN_TIMEOUT", "HTTP 500 PROVIDER_ERROR"),
+        (httpx.Response(502, text=LEAK), "UNKNOWN_TIMEOUT", "HTTP 502 PROVIDER_ERROR"),
+        (httpx.Response(504, text=LEAK), "UNKNOWN_TIMEOUT", "HTTP 504 PROVIDER_ERROR"),
+        (httpx.InvalidURL(LEAK), "RELEASED", "not sent INVALID_URL"),
         (httpx.Response(400, text=LEAK), "RELEASED", "HTTP 400 REQUEST_REJECTED"),
         (httpx.Response(401, text=LEAK), "RELEASED", "HTTP 401 REQUEST_REJECTED"),
         (httpx.ConnectError(LEAK), "RELEASED", "no response NOT_SENT"),
@@ -311,7 +318,7 @@ async def test_fallback_is_refused_when_held_spend_fills_a_cap(db, cap, reason):
         (httpx.WriteError(LEAK), "UNKNOWN_TIMEOUT", "no response CONNECTION_LOST"),
         (httpx.DecodingError(LEAK), "UNKNOWN_TIMEOUT", "no response CONNECTION_LOST"),
     ],
-    ids=["429", "503", "400", "401", "connect", "timeout", "read", "write", "undecodable-body"],
+    ids=["429", "503", "529", "500", "502", "504", "invalid-url", "400", "401", "connect", "timeout", "read", "write", "undecodable-body"],
 )
 async def test_provider_failure_message_and_ledger_state(db, caplog, result, status, message):
     caplog.set_level(logging.DEBUG)
@@ -421,6 +428,84 @@ async def test_draft_without_usage_survives_a_reservation_already_expired_by_the
     outcome = await compile_stub(make_router(SpendGuard(db), handler, SONNET), await add_run(db))  # type: ignore[arg-type]
     assert outcome.cost_usd == estimate(SONNET)
     assert await ledger(db) == [(SONNET[1], "UNKNOWN_TIMEOUT", estimate(SONNET), None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", ["run_cap_usd", "daily_cap_usd", "global_cap_usd"])
+@pytest.mark.parametrize("fits", [True, False])
+async def test_fallback_after_a_held_5xx_counts_the_held_amount(db, cap, fits):
+    calls: list[str] = []
+    both = estimate(SONNET) + estimate(HAIKU)
+    guard = SpendGuard(db, **{cap: both if fits else both - Decimal("0.000001")})
+    responses = {
+        SONNET[1]: httpx.Response(500, text=LEAK),
+        HAIKU[1]: httpx.Response(200, json=anthropic_body(usage=GOOD_USAGE)),
+    }
+    router = make_router(guard, by_model(responses, calls), SONNET, HAIKU)
+    run_id = await add_run(db)
+    if fits:
+        assert (await compile_stub(router, run_id)).fallback_used
+        assert calls == [SONNET[1], HAIKU[1]]
+        assert [row[1] for row in await ledger(db)] == ["UNKNOWN_TIMEOUT", "SETTLED"]
+    else:
+        with pytest.raises(SpendCapExceededError) as err:
+            await compile_stub(router, run_id)
+        assert LEAK not in str(err.value)
+        assert calls == [SONNET[1]]
+        assert [row[1] for row in await ledger(db)] == ["UNKNOWN_TIMEOUT"]
+
+
+@pytest.mark.asyncio
+async def test_malformed_base_url_is_released_and_sanitized(db, caplog):
+    caplog.set_level(logging.DEBUG)
+    router = ModelRouter(
+        SpendGuard(db),
+        [ModelCandidate(*SONNET, "stub-key", f"https://{LEAK}:not-a-port")],
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200))),
+    )
+    with pytest.raises(ModelCallError) as err:
+        await compile_stub(router, await add_run(db))
+    assert str(err.value) == "anthropic/claude-sonnet-5-6 not sent INVALID_URL"
+    assert err.value.__cause__ is None and err.value.__context__ is None
+    assert LEAK not in caplog.text
+    assert [row[1] for row in await ledger(db)] == ["RELEASED"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 429, 503])
+async def test_late_error_after_the_reaper_expired_the_reservation_stays_held(db, status):
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        async with db.transaction() as conn:
+            await conn.execute("UPDATE spend_ledger SET status = 'UNKNOWN_TIMEOUT' WHERE status = 'RESERVED'")
+        return httpx.Response(status, text=LEAK)
+
+    with pytest.raises(ModelCallError) as err:
+        await compile_stub(make_router(SpendGuard(db), handler, SONNET), await add_run(db))  # type: ignore[arg-type]
+    assert f"HTTP {status}" in str(err.value) and LEAK not in str(err.value)
+    assert await ledger(db) == [(SONNET[1], "UNKNOWN_TIMEOUT", estimate(SONNET), None)]
+
+
+@pytest.mark.asyncio
+async def test_release_still_refuses_settled_or_unknown_reservations(db):
+    guard = SpendGuard(db)
+    reservation = await guard.reserve_spend(
+        run_id=await add_run(db), provider=SONNET[0], model_id=SONNET[1], estimated_usd=Decimal("0.05")
+    )
+    assert reservation.reservation_id is not None
+    await guard.settle_spend(reservation_id=reservation.reservation_id, actual_usd=Decimal("0.04"))
+    for reservation_id in (reservation.reservation_id, 999_999):
+        with pytest.raises(ValueError):
+            await guard.release_spend(reservation_id=reservation_id)
+
+
+@pytest.mark.asyncio
+async def test_provider_name_is_normalized_for_dispatch_and_pricing(db):
+    router = make_router(
+        SpendGuard(db), lambda _r: httpx.Response(200, json=anthropic_body(usage=GOOD_USAGE)), (" Anthropic ", SONNET[1])
+    )
+    outcome = await compile_stub(router, await add_run(db))
+    assert (outcome.provider, outcome.cost_usd) == ("anthropic", BILLED)
+    assert await ledger(db) == [(SONNET[1], "SETTLED", estimate(SONNET), BILLED)]
 
 
 def test_same_primary_and_fallback_is_one_candidate(monkeypatch):
