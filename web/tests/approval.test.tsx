@@ -136,25 +136,27 @@ describe("a person is never left unable to approve (F1)", () => {
   });
 });
 
-describe("hand-written correction button (D5)", () => {
+describe("suggested correction button (D5)", () => {
   const suggestion: SuggestedPresetRevision = {
-    note: "Written by a person after seeing engine behavior; it is not model output. Post-hoc review artifact.",
+    note: "Written during development by an AI coding agent after testing the calculator. Post-hoc review artifact.",
     approval_text: "25 if married filing separately, otherwise 50.",
     rule: ["if", ["var", "eligible"], ["if", ["eq", ["var", "filing_status"], "SEPARATE"], 25, 50], 0],
   };
 
-  it("is not shown when the example has no hand-written correction", () => {
+  it("is not shown when the example has no suggested correction", () => {
     renderPanel({ suggestedRevision: null });
-    expect(screen.queryByRole("button", { name: /Load the hand-written correction/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Load the suggested correction/ })).not.toBeInTheDocument();
   });
 
   it("loads the correction into the editor with its note, without saving or approving", () => {
     const { props } = renderPanel({ suggestedRevision: suggestion });
-    const region = screen.getByRole("region", { name: "Hand-written correction for this example" });
-    expect(region).toHaveTextContent("Written by a person after seeing engine behavior; it is not model output.");
+    const region = screen.getByRole("region", { name: "Suggested correction for this example" });
+    expect(region).toHaveTextContent("Suggested correction (written by an AI coding agent during development)");
+    expect(region).toHaveTextContent("Written during development by an AI coding agent after testing the calculator.");
+    expect(region).not.toHaveTextContent(/hand-written|by a person/i);
     expect(region).toHaveTextContent("Nothing is saved or approved until you press “Save my revision”");
 
-    fireEvent.click(within(region).getByRole("button", { name: "Load the hand-written correction into the editor" }));
+    fireEvent.click(within(region).getByRole("button", { name: "Load the suggested correction into the editor" }));
 
     expect(props.onSaveRevision).not.toHaveBeenCalled();
     expect(props.onPreviewApproval).not.toHaveBeenCalled();
@@ -171,7 +173,7 @@ describe("hand-written correction button (D5)", () => {
 
   it("sends the correction only when the person presses save", () => {
     const { props } = renderPanel({ suggestedRevision: suggestion });
-    fireEvent.click(screen.getByRole("button", { name: "Load the hand-written correction into the editor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load the suggested correction into the editor" }));
     fireEvent.click(screen.getByRole("button", { name: "Save my revision" }));
     expect(props.onSaveRevision).toHaveBeenCalledTimes(1);
     const payload = (props.onSaveRevision as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -181,9 +183,27 @@ describe("hand-written correction button (D5)", () => {
     expect(payload.open_questions[0].resolved_value).toBe(suggestion.approval_text);
   });
 
+  it("says who wrote the rule after a person saves the suggested correction", () => {
+    renderPanel({
+      suggestedRevision: suggestion,
+      compilation: makeCompilation({ revision: 2, source_origin: "HUMAN_REVISION", rule: suggestion.rule }),
+    });
+    expect(
+      screen.getByText(/Revision 2 · suggested rule written by an AI coding agent, accepted and saved by a person/)
+    ).toBeInTheDocument();
+  });
+
+  it("credits the person when the saved rule differs from the suggested correction", () => {
+    renderPanel({
+      suggestedRevision: suggestion,
+      compilation: makeCompilation({ revision: 2, source_origin: "HUMAN_REVISION", rule: ["var", "eligible"] }),
+    });
+    expect(screen.getByText(/Revision 2 · edited and saved by a person/)).toBeInTheDocument();
+  });
+
   it("is hidden once the run can no longer be edited", () => {
     renderPanel({ suggestedRevision: suggestion, run: makeRun({ status: "COMPLETE", approved_hash: "a".repeat(64) }) });
-    expect(screen.queryByRole("button", { name: /Load the hand-written correction/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Load the suggested correction/ })).not.toBeInTheDocument();
   });
 });
 
@@ -237,12 +257,12 @@ describe("approval state after a page reload (D1, R2-1)", () => {
     renderPanel({
       compilation: makeCompilation({
         source_origin: "HUMAN_REVISION",
-        notes: "Hand-authored cached compilation, not a model output; no model call was made.",
+        notes: "Written during development by an AI coding agent; no model call was made in this run.",
       }),
     });
-    expect(screen.getByText(/Revision 1 · written by a person, not a model/)).toBeInTheDocument();
-    expect(screen.getByText("Note from the person who wrote this rule:")).toBeInTheDocument();
-    expect(screen.getByText(/Hand-authored cached compilation, not a model output/)).toBeInTheDocument();
+    expect(screen.getByText(/Revision 1 · written by an AI coding agent during development/)).toBeInTheDocument();
+    expect(screen.getByText("Note saved with this rule:")).toBeInTheDocument();
+    expect(screen.getByText(/no model call was made in this run/)).toBeInTheDocument();
   });
 
   it("does not overwrite a user's state_code edit when initialStateCode arrives later", () => {

@@ -318,7 +318,7 @@ describe("older-version option follows the example's real data (D9)", () => {
     expect(
       await screen.findByRole("checkbox", { name: /Also compare with saved results from an older engine version, if this example has any/ })
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Load the hand-written correction/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Load the suggested correction/ })).not.toBeInTheDocument();
   });
 });
 

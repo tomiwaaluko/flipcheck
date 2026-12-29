@@ -252,7 +252,7 @@ async def test_seeded_historical_cache_attached_only_for_matched_preset(db):
             PresetResponse(
                 case_id="R12",
                 title="MS CCPP",
-                disclosure="Known, already-fixed defect · 1 hand-written post-hoc approval",
+                disclosure="Known, already-fixed defect · 1 post-hoc correction written by an AI coding agent",
                 request=preset_req,
             )
         ]
@@ -293,7 +293,7 @@ async def test_seeded_historical_cache_attached_only_for_matched_preset(db):
         findings = (await client.get(f"/runs/{run_id}/findings")).json()
         assert len(findings) == 1
         assert findings[0]["review_label"] == "KNOWN_HISTORICAL_FIX"
-        assert findings[0]["preset_disclosure"] == "Known, already-fixed defect · 1 hand-written post-hoc approval"
+        assert findings[0]["preset_disclosure"] == "Known, already-fixed defect · 1 post-hoc correction written by an AI coding agent"
         assert "2.239.12" in findings[0]["engine_outputs"]
 
         export = (await client.get(f"/runs/{run_id}/export")).json()

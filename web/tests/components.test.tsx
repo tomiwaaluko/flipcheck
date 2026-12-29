@@ -24,7 +24,7 @@ const BASE_RUN: RunResponse = {
   approved_hash: null,
   total_cost_usd: "0.015000",
   data_origin: "LIVE_ENGINE",
-  preset_disclosure: "Known, already-fixed defect · 1 hand-written post-hoc approval · not an accuracy result",
+  preset_disclosure: "Known, already-fixed defect · 1 post-hoc correction written by an AI coding agent · not an accuracy result",
   created_at: "2026-12-22T20:00:00Z",
   updated_at: "2026-12-22T20:00:00Z",
 };
@@ -373,7 +373,7 @@ describe("ExecutionFindingsPanel badges and disclosures", () => {
         },
         review_label: "KNOWN_HISTORICAL_FIX",
         data_origin: "LIVE_ENGINE",
-        preset_disclosure: "Known, already-fixed defect · 1 hand-written post-hoc approval",
+        preset_disclosure: "Known, already-fixed defect · 1 post-hoc correction written by an AI coding agent",
         clause_quote: "$52,034.45",
       },
       {
@@ -435,7 +435,7 @@ describe("ExecutionFindingsPanel badges and disclosures", () => {
     );
 
     expect(
-      screen.getByText(/KNOWN, ALREADY-FIXED DEFECT · 1 hand-written post-hoc approval · not an accuracy result/i)
+      screen.getByText(/KNOWN, ALREADY-FIXED DEFECT · 1 post-hoc correction written by an AI coding agent · not an accuracy result/i)
     ).toBeInTheDocument();
     expect(screen.getByText(/Resumed after interruption · try 2/i)).toBeInTheDocument();
     expect(screen.getByText(/\$4,336\.20\/mo/i)).toBeInTheDocument();

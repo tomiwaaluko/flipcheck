@@ -50,19 +50,31 @@ def test_real_preset_registry_contract_and_provenance() -> None:
         assert "not an accuracy result" in document.disclosure
         approval = document.provenance["approved_rule"]
         assert approval["written_after_seeing_engine_behavior"] is True
-        assert "hand-written post-hoc approval" in approval["author"]
+        assert "AI coding agent" in approval["author"]
         assert document.provenance["historical_engine_results"]["hand_typed"] is False
         assert document.provenance["historical_engine_results"]["engine_version"] == "2.239.12"
         assert "zyx-wp19-engine:2.239.12" in document.provenance["historical_engine_results"]["method"]
 
     assert "not a bug claim" in current.disclosure
-    assert "not a model output" in current.disclosure
-    assert current.provenance["recorded_compilation"]["fake_or_nonmodel_label"] == "not a model output"
+    assert "not output from the app's drafting model" in current.disclosure
+    assert current.provenance["recorded_compilation"]["fake_or_nonmodel_label"] == "not output from the app's drafting model"
     assert get_recorded_compilation_source_origin("R12") == "LLM_DRAFT"
     assert get_recorded_compilation_source_origin("R05") == "LLM_DRAFT"
     assert get_recorded_compilation_source_origin("CA_MEDICAID_1619B") == "HUMAN_REVISION"
     assert current.provenance["official_source"]["url"].startswith("https://www.govinfo.gov/")
     assert current.provenance["current_release_probe"]["no_bug_claim"] is True
+
+
+def test_saved_examples_say_an_ai_coding_agent_wrote_them() -> None:
+    for case_id in ("R12", "R05", "CA_MEDICAID_1619B"):
+        document = get_preset_document(case_id)
+        assert document is not None
+        assert "written" in document.disclosure and "AI coding agent" in document.disclosure
+        assert "independent expert" in document.disclosure
+        assert "AI coding agent" in document.provenance["approved_rule"]["author"]
+        text = document.model_dump_json().lower()
+        for claim in ("hand-written", "hand-authored", "by a person", "project analyst"):
+            assert claim not in text, f"{case_id} still says {claim!r}"
 
 
 def test_ca_medicaid_upstream_disclosure_and_committed_probe_paths() -> None:
@@ -182,7 +194,7 @@ def test_current_release_boundary_contains_verified_needs_review_pair() -> None:
 
 
 @pytest.mark.asyncio
-async def test_hand_authored_cached_compilation_is_not_labeled_llm_draft(db) -> None:
+async def test_agent_written_cached_compilation_is_not_labeled_llm_draft(db) -> None:
     document = get_preset_document("CA_MEDICAID_1619B")
     assert document is not None
     engine_variables = FakeEngineVariables(
@@ -211,7 +223,8 @@ async def test_hand_authored_cached_compilation_is_not_labeled_llm_draft(db) -> 
         compilation = await client.get(f"/runs/{body['id']}/compilations/{body['active_compilation_id']}")
         assert compilation.status_code == 200, compilation.text
         assert compilation.json()["source_origin"] == "HUMAN_REVISION"
-        assert "not a model output" in compilation.json()["notes"]
+        assert "by an AI coding agent" in compilation.json()["notes"]
+        assert "not output from the app's drafting model" in compilation.json()["notes"]
 
 
 @pytest.mark.asyncio

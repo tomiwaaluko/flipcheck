@@ -81,7 +81,7 @@ describe("formatDuration and parseRetryAfterSeconds", () => {
 });
 
 describe("provenance wording (D2, D8)", () => {
-  it("never credits a model for a saved rule that a person wrote", () => {
+  it("says an AI coding agent wrote a saved rule that the drafting model did not produce", () => {
     const text = describeDraftStep({
       clauseCount: 2,
       abstain: false,
@@ -89,7 +89,7 @@ describe("provenance wording (D2, D8)", () => {
       modelId: null,
       origin: "HUMAN_REVISION",
     });
-    expect(text.summary).toBe("2 quoted clauses loaded from a saved rule that a person wrote by hand · no model was used");
+    expect(text.summary).toBe("2 quoted clauses loaded from a saved rule written by an AI coding agent during development · no model call was made in this run");
     expect(text.label).toBe("Load the saved rule clauses");
     expect(`${text.label} ${text.summary}`).not.toMatch(/model produced|drafted/i);
   });
@@ -129,7 +129,10 @@ describe("provenance wording (D2, D8)", () => {
   });
 
   it("labels revisions by who wrote them", () => {
-    expect(describeRevisionOrigin("HUMAN_REVISION", 1, true)).toBe("written by a person, not a model");
+    expect(describeRevisionOrigin("HUMAN_REVISION", 1, true)).toBe("written by an AI coding agent during development");
+    expect(describeRevisionOrigin("HUMAN_REVISION", 2, true, true)).toBe(
+      "suggested rule written by an AI coding agent, accepted and saved by a person"
+    );
     expect(describeRevisionOrigin("HUMAN_REVISION", 2, true)).toBe("edited and saved by a person");
     expect(describeRevisionOrigin("LLM_DRAFT", 1, true)).toBe("saved model draft, recorded earlier");
     expect(describeRevisionOrigin("LLM_DRAFT", 1, false)).toBe("model draft");
