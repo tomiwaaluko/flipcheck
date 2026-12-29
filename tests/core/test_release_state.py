@@ -62,8 +62,7 @@ def test_generation_refuses_alternative_state_inputs(alias):
 
 
 def test_federal_prompt_distinguishes_jurisdiction_from_evaluation_state():
-    request = case_to_run_request("R02")
-    assert request.jurisdiction == "US"
+    request = case_to_run_request("CA_MEDICAID_1619B").model_copy(update={"jurisdiction": "US"})
     system, _user = build_compile_prompt(request)
     assert 'state_code="US"' not in system
     assert "reviewer picks the evaluation state" in system
