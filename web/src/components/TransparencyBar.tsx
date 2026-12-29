@@ -12,6 +12,7 @@ interface TransparencyBarProps {
   steps: RunStepEvent[];
   onRerunLive?: () => void;
   rerunDisabled?: boolean;
+  pending?: boolean;
   /** Who wrote each saved revision, keyed by revision id, as recorded by the server. */
   compilationOrigins?: Record<string, SourceOrigin>;
   /** False when the rule or state on screen does not match the server's approved_hash. */
@@ -38,6 +39,7 @@ export function TransparencyBar({
   steps,
   onRerunLive,
   rerunDisabled,
+  pending = false,
   compilationOrigins = {},
   approvalVerified = true,
 }: TransparencyBarProps) {
@@ -78,22 +80,21 @@ export function TransparencyBar({
       <section aria-label="Model transparency and spend meter" className="idle-spend">
         <span className="inline-flex items-center gap-2">
           <Cpu size={17} aria-hidden="true" />
-          No check is running yet.
-          <span className="sr-only">Start with an example rule above, or paste official rule text.</span>
+          {pending ? "Waiting for the model" : "No check is running yet."}
         </span>
-        <span>Model: {modelText}</span>
+        {!pending && <span>Model: {modelText}</span>}
         <span>Model spend: {formatUsd(spendNum)} / ${RUN_SPEND_CAP_USD.toFixed(2)} cap for this check</span>
-        <span>(${DAILY_SPEND_CAP_USD.toFixed(2)}/day ? ${GLOBAL_SPEND_CAP_USD.toFixed(2)} total)</span>
+        <span>(${DAILY_SPEND_CAP_USD.toFixed(2)}/day · ${GLOBAL_SPEND_CAP_USD.toFixed(2)} total)</span>
       </section>
     );
   }
 
   const statusTone: Record<string, string> = {
-    DRAFTING: "bg-blue-100 text-blue-900 border-blue-200",
+    DRAFTING: "bg-teal-100 text-teal-900 border-teal-200",
     AWAITING_APPROVAL: "bg-amber-100 text-amber-900 border-amber-200",
-    QUEUED_ENGINE: "bg-indigo-100 text-indigo-900 border-indigo-200",
-    RUNNING_ENGINE: "bg-indigo-100 text-indigo-900 border-indigo-200",
-    COMPLETE: "bg-emerald-100 text-emerald-900 border-emerald-200",
+    QUEUED_ENGINE: "bg-teal-100 text-teal-900 border-teal-200",
+    RUNNING_ENGINE: "bg-teal-100 text-teal-900 border-teal-200",
+    COMPLETE: "bg-teal-100 text-teal-900 border-teal-200",
     FAILED: "bg-red-100 text-red-900 border-red-200",
     HALTED_SPEND_CAP: "bg-red-100 text-red-900 border-red-200",
   };
@@ -101,50 +102,50 @@ export function TransparencyBar({
   return (
     <section
       aria-label="Model transparency and spend meter"
-      className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm"
+      className="run-spend"
     >
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span
-                title={`Technical status: ${run.status}`}
-                className={`inline-flex items-center rounded border px-2 py-0.5 font-semibold ${
-                  run.status === "AWAITING_APPROVAL" && approved
-                    ? "bg-emerald-100 text-emerald-900 border-emerald-200"
-                    : statusTone[run.status] ?? "bg-slate-100 text-slate-800 border-slate-200"
-                }`}
-              >
-                {friendlyRunStatus(run.status, approved)}
-              </span>
-              <span className="text-slate-600" title={`Check ID: ${run.id}`}>
-                Current check <span className="font-mono text-[11px] text-slate-500">{run.id.slice(0, 8)}</span>
-              </span>
-              <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
-                {run.jurisdiction} · {run.period}
-              </span>
-              {fromSavedWalkthrough ? (
-                <span className="inline-flex items-center gap-1.5 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-medium text-sky-900">
-                  {draftText}
-                  {testingText ? ` · ${testingText}` : ""}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-900">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {draftText}
-                  {testingText ? ` · ${testingText}` : ""}
-                </span>
-              )}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span
+            title={`Technical status: ${run.status}`}
+            className={`inline-flex items-center rounded border px-2 py-0.5 font-semibold ${
+              run.status === "AWAITING_APPROVAL" && approved
+                ? "bg-teal-100 text-teal-900 border-teal-200"
+                : statusTone[run.status] ?? "bg-slate-100 text-slate-800 border-slate-200"
+            }`}
+          >
+            {friendlyRunStatus(run.status, approved)}
+          </span>
+          <span className="text-slate-600" title={`Check ID: ${run.id}`}>
+            Current check <span className="font-mono text-sm text-slate-600">{run.id.slice(0, 8)}</span>
+          </span>
+          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
+            {run.jurisdiction} · {run.period}
+          </span>
+          {fromSavedWalkthrough ? (
+            <span className="font-medium text-teal-900">
+              {draftText}
+              {testingText ? ` · ${testingText}` : ""}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 font-medium text-teal-900">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {draftText}
+              {testingText ? ` · ${testingText}` : ""}
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs">
-          <div className="flex items-center gap-1.5 text-slate-700">
-            <Cpu className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+        <div className="spend-data">
+          <div className="model-info text-slate-700">
+            <Cpu className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
             <span>
               Model:{" "}
               <strong className={llmStep?.model_id ? "font-mono text-slate-900" : "text-slate-900"}>{modelText}</strong>
-              {llmStep?.provider ? <span className="text-slate-500"> ({llmStep.provider})</span> : null}
+              {llmStep?.provider ? <span className="text-slate-600"> ({llmStep.provider})</span> : null}
             </span>
             {llmStep?.model_id ? (
-              <span className="text-slate-500">
+              <span className="text-slate-600">
                 · {llmStep.input_tokens} in / {llmStep.output_tokens} out (max {MAX_OUTPUT_TOKENS}) ·{" "}
                 {llmStep.latency_ms}ms
               </span>
@@ -152,19 +153,19 @@ export function TransparencyBar({
           </div>
 
           <div className="flex items-center gap-2">
-            <DollarSign className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+            <DollarSign className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2">
                 <span className="font-medium text-slate-800">
                   Model spend: <span className="font-mono">{formatUsd(spendNum)}</span> /{" "}
                   <span className="font-mono">${RUN_SPEND_CAP_USD.toFixed(2)}</span> cap for this check
                 </span>
-                <span className="hidden text-[11px] text-slate-500 sm:inline">
+                <span className="text-sm text-slate-600">
                   (${DAILY_SPEND_CAP_USD.toFixed(2)}/day · ${GLOBAL_SPEND_CAP_USD.toFixed(2)} total)
                 </span>
               </div>
               <div
-                className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-slate-100"
+                className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200"
                 role="progressbar"
                 aria-valuenow={spendPct}
                 aria-valuemin={0}
@@ -172,7 +173,7 @@ export function TransparencyBar({
                 aria-label="Model spend against the 25 cent run cap"
               >
                 <div
-                  className={`h-full transition-all ${spendPct >= 80 ? "bg-red-600" : "bg-blue-600"}`}
+                  className={`h-full transition-all ${spendPct >= 80 ? "bg-red-600" : "bg-teal-600"}`}
                   style={{ width: `${spendPct}%` }}
                 />
               </div>
@@ -184,7 +185,7 @@ export function TransparencyBar({
               type="button"
               onClick={onRerunLive}
               disabled={rerunDisabled}
-              className="inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-blue-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Run live model draft (calls paid model)

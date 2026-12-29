@@ -15,7 +15,7 @@ export function LinkifiedText({ text, linkClassName }: { text: string; linkClass
             href={segment.href}
             target="_blank"
             rel="noopener noreferrer"
-            className={linkClassName ?? "font-medium text-blue-800 underline underline-offset-2 [overflow-wrap:anywhere]"}
+            className={linkClassName ?? "font-medium text-teal-800 underline underline-offset-2 [overflow-wrap:anywhere]"}
           >
             {segment.text}
           </a>

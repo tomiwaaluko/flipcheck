@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, Loader2, RotateCcw } from "lucide-react";
+import { AlertCircle, Info, Loader2, RotateCcw } from "lucide-react";
 import { AgplFooter, AgplSourceControls } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
 import {
@@ -11,7 +11,7 @@ import {
   type ZipDownloadOutcome,
 } from "@/components/ExecutionFindingsPanel";
 import { HonestyBanner } from "@/components/HonestyBanner";
-import { LinkifiedText } from "@/components/LinkifiedText";
+import { ExampleDisclosure, exampleName } from "@/components/ExampleCard";
 import { RuleSetupPanel } from "@/components/RuleSetupPanel";
 import { TracePanel } from "@/components/TracePanel";
 import { TransparencyBar } from "@/components/TransparencyBar";
@@ -255,6 +255,18 @@ export function FlipcheckWorkspace() {
 
   // Action busy/error states
   const [setupBusy, setSetupBusy] = useState(false);
+  const [liveDraftPending, setLiveDraftPending] = useState(false);
+  const waitMessage = useRef<HTMLDivElement>(null);
+  const checkHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (run?.id && checkHeading.current) {
+      checkHeading.current.focus({ preventScroll: true });
+      checkHeading.current.scrollIntoView?.({ block: "start" });
+    }
+  }, [run?.id]);
+  useEffect(() => {
+    if (liveDraftPending) waitMessage.current?.scrollIntoView?.({ block: "start" });
+  }, [liveDraftPending]);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [cachedMissOffer, setCachedMissOffer] = useState<RunCreateRequest | null>(null);
   const [newSubmissionOffer, setNewSubmissionOffer] = useState<RunCreateRequest | null>(null);
@@ -904,12 +916,13 @@ export function FlipcheckWorkspace() {
 
   async function handleStartRun(
     request: RunCreateRequest,
-    _mode: "tour" | "live",
+    mode: "tour" | "live",
     options: { forceNewKey?: boolean } = {}
   ) {
     if (startRunInFlightRef.current) return;
     startRunInFlightRef.current = true;
     setSetupBusy(true);
+    setLiveDraftPending(mode === "live");
     setSetupError(null);
     setCachedMissOffer(null);
     setNewSubmissionOffer(null);
@@ -967,6 +980,7 @@ export function FlipcheckWorkspace() {
     } finally {
       startRunInFlightRef.current = false;
       setSetupBusy(false);
+      setLiveDraftPending(false);
     }
   }
 
@@ -1333,7 +1347,7 @@ export function FlipcheckWorkspace() {
               <button
                 type="button"
                 onClick={handleResetWorkspace}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 Start over with a new rule
@@ -1352,7 +1366,7 @@ export function FlipcheckWorkspace() {
         {notice ? (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+            className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             <div className="min-w-0">
@@ -1383,16 +1397,23 @@ export function FlipcheckWorkspace() {
         {restorePhase !== "ready" ? (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-sm"
+            className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white p-8 text-sm text-slate-600"
           >
-            <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+            <Loader2 className="h-4 w-4 animate-spin text-slate-600" aria-hidden="true" />
             {restorePhase === "restoring" ? "Loading your check from the server…" : "Loading…"}
           </div>
         ) : (
           <>
-            {run ? (
-              <h1 className="sr-only">Flipcheck rule check</h1>
-            ) : null}
+            {liveDraftPending && (
+              <div ref={waitMessage} className="draft-wait" role="status" aria-live="polite">
+                <Loader2 className="animate-spin shrink-0" size={24} aria-hidden="true" />
+                <div>
+                  <p className="text-lg font-semibold">Waiting for the paid model draft</p>
+                  <p>The demo draft took about 30 seconds. This one may take longer.</p>
+                  <p className="mt-1 text-sm">Keep this page open. No need to click again.</p>
+                </div>
+              </div>
+            )}
             {!run ? (
               <>
                 <RuleSetupPanel
@@ -1412,10 +1433,20 @@ export function FlipcheckWorkspace() {
                   onRetryBootstrap={retryBootstrap}
                   onStartRun={handleStartRun}
                 />
-                <TransparencyBar run={null} steps={[]} />
+                <TransparencyBar run={null} steps={[]} pending={liveDraftPending} />
               </>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-5">
+                <div className="check-title">
+                  <h1 ref={checkHeading} tabIndex={-1}>{exampleName(run.case_id) ?? "Rule check"}</h1>
+                  <nav aria-label="Check sections">
+                    <a href="#activity">Activity</a>
+                    {compilation && activeRequest && <a href="#review">Review rule</a>}
+                    {compilation && activeRequest && <a href="#approval">Approval</a>}
+                    {activeRequest && <a href="#testing">Tests</a>}
+                    {activeRequest && <a href="#findings">Findings &amp; evidence</a>}
+                  </nav>
+                </div>
                 <TransparencyBar
                   run={run}
                   steps={steps}
@@ -1425,14 +1456,14 @@ export function FlipcheckWorkspace() {
                   approvalVerified={approvedMatchesScreen}
                 />
                 {setupError ? (
-                  <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                  <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                     <p>{setupError}</p>
                     {newSubmissionOffer ? (
                       <button
                         type="button"
                         disabled={setupBusy}
                         onClick={() => void handleStartNewPaidSubmission()}
-                        className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                        className="rounded-md bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                       >
                         Start new submission (new paid model call)
                       </button>
@@ -1444,14 +1475,12 @@ export function FlipcheckWorkspace() {
                   <section
                     role="note"
                     aria-label="About this example"
-                    className="flex items-start gap-2.5 rounded-lg border-2 border-amber-400 bg-amber-50 p-4 text-xs text-amber-950"
+                    className="context-note"
                   >
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-semibold">About this example — read before you approve or test</h2>
-                      <p className="mt-1 leading-relaxed [overflow-wrap:anywhere]">
-                        <LinkifiedText text={disclosure} />
-                      </p>
+                    <Info size={18} aria-hidden="true" />
+                    <div>
+                      <h2 className="font-semibold">About this example — read before you approve or test</h2>
+                      <ExampleDisclosure caseId={run.case_id} text={disclosure} />
                     </div>
                   </section>
                 ) : null}
@@ -1466,12 +1495,12 @@ export function FlipcheckWorkspace() {
 
                 {!compilation ? (
                   <section
-                    aria-label="Rule draft status"
-                    className="rounded-lg border border-slate-200 bg-white p-5 text-xs text-slate-700 shadow-sm"
+                    aria-label="Rule draft status" role="status"
+                    className="work-panel text-sm text-slate-700"
                   >
                     {runStopped ? (
                       <>
-                        <h2 className="text-base font-semibold text-slate-900">This check stopped before a rule was drafted</h2>
+                        <h2 className="section-title">This check stopped before a rule was drafted</h2>
                         <p className="mt-1">
                           The step that failed is listed above with its reason. Nothing was approved or tested. Use
                           “Start over with a new rule” at the top to try again.
@@ -1480,7 +1509,7 @@ export function FlipcheckWorkspace() {
                     ) : (
                       <>
                         <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                          <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                          <Loader2 className="h-4 w-4 animate-spin text-slate-600" aria-hidden="true" />
                           The rule is still being drafted
                         </h2>
                         <p className="mt-1">
@@ -1495,7 +1524,7 @@ export function FlipcheckWorkspace() {
                 {compilation && !activeRequest ? (
                   <section
                     aria-label="Check details unavailable"
-                    className="rounded-lg border border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 shadow-sm"
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-5 text-sm text-amber-950"
                   >
                     <h2 className="text-base font-semibold">The rule text for this check cannot be shown here</h2>
                     <p className="mt-1">

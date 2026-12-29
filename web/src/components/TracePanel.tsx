@@ -123,25 +123,25 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
             : "waiting";
 
   return (
-    <section
+    <section id="activity"
       aria-label="Live progress of the rule check"
-      className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+      className="work-panel"
     >
-      <div className="flex flex-col gap-2 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 pb-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">2. Watch the check run</h2>
-          <p className="text-xs text-slate-600">
+          <h2 className="section-title">2. Watch the check run</h2>
+          <p className="mt-2 text-sm text-slate-600">
             Each step is saved on the server as it happens. If you refresh or reopen this page, the check comes back
             from where it was.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="inline-flex items-center gap-1.5 rounded border bg-white px-2.5 py-1 font-medium text-slate-700">
             <Activity
               className={`h-3.5 w-3.5 ${
                 sseState === "connected"
-                  ? "text-emerald-600"
+                  ? "text-teal-600"
                   : sseState === "reconnecting" || sseState === "connecting"
                     ? "text-amber-600"
                     : "text-slate-400"
@@ -150,7 +150,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
             />
             Live feed: {sseLabel}
             {lastEventId !== null ? (
-              <span className="font-mono text-[11px] text-slate-500" title="Technical event cursor">
+              <span className="font-mono text-sm text-slate-600" title="Technical event cursor">
                 · event {lastEventId}
               </span>
             ) : null}
@@ -167,9 +167,9 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
       </div>
 
       {steps.length === 0 ? (
-        <p className="py-6 text-center text-xs text-slate-500">Waiting for the first step…</p>
+        <p className="py-6 text-center text-sm text-slate-600">Waiting for the first step…</p>
       ) : (
-        <ol className="mt-4 space-y-2.5">
+        <ol className="activity-log" tabIndex={steps.length > 3 ? 0 : undefined}>
           {steps.map((step) => {
             const isFailed = step.status === "FAILED";
             const isComplete = step.status === "COMPLETE";
@@ -177,24 +177,24 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
             return (
               <li
                 key={step.step_index}
-                className={`rounded-md border p-3 text-xs ${
+                className={`py-3 text-sm ${
                   isFailed
-                    ? "border-red-200 bg-red-50"
+                    ? "px-3 bg-red-50"
                     : isComplete
-                      ? "border-slate-200 bg-slate-50"
-                      : "border-blue-200 bg-blue-50/40"
+                      ? "bg-white"
+                      : "px-3 bg-teal-50/40"
                 }`}
               >
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {isFailed ? (
                       <AlertCircle className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                     ) : isComplete ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
                     ) : (
-                      <Clock className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+                      <Clock className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
                     )}
-                    <span className="font-mono text-[11px] font-semibold text-slate-500">
+                    <span className="font-mono text-sm font-semibold text-slate-600">
                       #{step.step_index}
                     </span>
                     <span className="font-semibold text-slate-900">
@@ -202,13 +202,13 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
                     </span>
                     <span
                       title={`Technical status: ${step.status}`}
-                      className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
+                      className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-sm font-medium text-slate-700"
                     >
                       {friendlyStepStatus(step.status)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-sm text-slate-600">
                     {step.model_id && !step.payload?.cached_preset ? <span>{step.model_id}</span> : null}
                     {Number(step.cost_usd) > 0 ? <span>{formatUsd(step.cost_usd)}</span> : null}
                     {step.latency_ms > 0 ? <span>{step.latency_ms}ms</span> : null}

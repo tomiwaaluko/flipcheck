@@ -15,11 +15,11 @@ interface AgplSourceModalProps {
 function SafeLinkOrText({ url, label }: { url: string; label: string }) {
   const href = safeHttpsHref(url);
   if (!url.trim()) {
-    return <span className="text-xs text-slate-700">{label}: source link is not published yet</span>;
+    return <span className="text-sm text-slate-700">{label}: source link is not published yet</span>;
   }
   if (!href) {
     return (
-      <span className="font-mono text-xs text-slate-700 break-all">
+      <span className="font-mono text-sm text-slate-700 break-all">
         {label}: {url} (non-HTTPS URL not linked)
       </span>
     );
@@ -29,7 +29,7 @@ function SafeLinkOrText({ url, label }: { url: string; label: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-teal-700 underline underline-offset-2 hover:text-teal-900"
     >
       {label}
       <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -40,18 +40,38 @@ function SafeLinkOrText({ url, label }: { url: string; label: string }) {
 export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSourceModalProps) {
   const [open, setOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
   const apiSourceHttps = safeHttpsHref(`${getApiBaseUrl()}/api/source`);
 
   useEffect(() => {
     if (!open) return;
+    const trigger = triggerRef.current;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     closeButtonRef.current?.focus();
     function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Tab") {
+        const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:enabled, a[href]");
+        if (!controls?.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
       if (event.key === "Escape") {
         setOpen(false);
       }
     }
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      trigger?.focus();
+    };
   }, [open]);
 
   return (
@@ -59,6 +79,8 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          ref={triggerRef}
+          aria-haspopup="dialog"
           onClick={() => setOpen(true)}
           className="source-trigger"
         >
@@ -70,7 +92,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
             href={apiSourceHttps}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+            className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 underline underline-offset-2 hover:text-teal-900"
           >
             JSON
             <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -80,18 +102,19 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
 
       {open ? (
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-labelledby="agpl-modal-title"
+          aria-labelledby={titleId}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
         >
-          <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-4 sm:p-6 shadow-xl">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
               <div>
-                <h2 id="agpl-modal-title" className="text-base font-semibold text-slate-900">
+                <h2 id={titleId} className="text-base font-semibold text-slate-900">
                   AGPL-3.0 Corresponding Source Offer
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-600">
+                <p className="mt-0.5 text-sm text-slate-600">
                   This app is open source. Because it builds on the AGPL-licensed PolicyEngine packages, the license
                   requires offering the exact source code running here — this page is that offer. Technical detail:
                   every API response carries{" "}
@@ -103,14 +126,14 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                 type="button"
                 aria-label="Close source offer dialog"
                 onClick={() => setOpen(false)}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                className="shrink-0 rounded p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {sourceError ? (
-              <div className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+              <div className="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-900">
                 <p>The source offer details could not be loaded. {sourceError}</p>
                 <button
                   type="button"
@@ -121,14 +144,14 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                 </button>
               </div>
             ) : sourceOffer ? (
-              <div className="mt-4 space-y-4 text-xs text-slate-800">
+              <div className="mt-4 space-y-4 text-sm text-slate-800">
                 <dl className="grid grid-cols-1 gap-2 rounded-md border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
                   <div>
-                    <dt className="font-medium text-slate-500">License</dt>
+                    <dt className="font-medium text-slate-600">License</dt>
                     <dd className="font-mono font-semibold text-slate-900">{sourceOffer.license}</dd>
                   </div>
                   <div>
-                    <dt className="font-medium text-slate-500">Exact build running (git SHA)</dt>
+                    <dt className="font-medium text-slate-600">Exact build running (git SHA)</dt>
                     <dd className="font-mono text-slate-900">{sourceOffer.git_sha}</dd>
                   </div>
                 </dl>
@@ -153,7 +176,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                         href="/third-party-notices.txt"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-teal-700 underline underline-offset-2 hover:text-teal-900"
                       >
                         Third-party browser notices
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -174,7 +197,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                           <span className="font-mono font-semibold text-slate-900">
                             {pkg.name}=={pkg.version}
                           </span>
-                          <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                          <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-sm text-slate-700">
                             {pkg.license}
                           </span>
                         </div>
@@ -185,7 +208,7 @@ export function AgplSourceControls({ sourceOffer, sourceError, onRetry }: AgplSo
                 </div>
               </div>
             ) : (
-              <p className="mt-4 text-xs text-slate-600">Loading source offer details…</p>
+              <p className="mt-4 text-sm text-slate-600">Loading source offer details…</p>
             )}
           </div>
         </div>

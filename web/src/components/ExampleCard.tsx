@@ -8,7 +8,7 @@ import type { PresetResponse, RunCreateRequest } from "@/lib/types";
 const historical = "Known, already-fixed defect. This is not an accuracy result.";
 
 // Editorial summaries only. The request and disclosure always come from the preset.
-const examples: Record<string, { state: string; title: string; question: string; caveat: string; outline: string }> = {
+const examples: Partial<Record<string, { state: string; title: string; question: string; caveat: string; outline: string }>> = {
   CA_MEDICAID_1619B: {
     state: "California",
     title: "Medicaid and SSI status",
@@ -32,9 +32,19 @@ const examples: Record<string, { state: string; title: string; question: string;
   },
 };
 
+function getExample(caseId: string | null) {
+  return caseId && Object.prototype.hasOwnProperty.call(examples, caseId) ? examples[caseId] : null;
+}
+
+export function exampleName(caseId: string | null) {
+  const example = getExample(caseId);
+  return example ? `${example.state} · ${example.title}` : null;
+}
+
 /** Keep the caveat in view even when the original, longer explanation is closed. */
 export function ExampleDisclosure({ caseId, text }: { caseId: string | null; text: string }) {
-  const example = caseId && examples[caseId];
+  const example = getExample(caseId);
+  // Short or unfamiliar disclosures fit inline without a second summary.
   if (!example || text.length < 240) return <p><LinkifiedText text={text} /></p>;
 
   return (
@@ -59,7 +69,7 @@ interface ExampleCardProps {
 
 export function ExampleCard({ preset, submitting, onStartRun, onEdit }: ExampleCardProps) {
   const { case_id, request, disclosure } = preset;
-  const example = examples[case_id];
+  const example = getExample(case_id);
   const featured = case_id === "CA_MEDICAID_1619B";
   const target = request.output_variable;
 
