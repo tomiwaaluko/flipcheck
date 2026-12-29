@@ -1,13 +1,13 @@
 {
   "case_id": "R12",
-  "disclosure": "Known, already-fixed defect \u00b7 1 hand-written post-hoc approval \u00b7 not an accuracy result. The initial compilation is a real recorded held-out experiment model output, not a fresh API model call. The approved rule was written by the project analyst after seeing engine behavior and must be entered through the human revision/approval flow. Seeded policyengine-us 2.239.12 rows are real outputs produced in a pinned local Docker container for this exact deterministic boundary sweep; they are not accuracy evidence.",
+  "disclosure": "Known, already-fixed defect \u00b7 1 post-hoc correction written by an AI coding agent \u00b7 not an accuracy result. The initial compilation is a real recorded held-out experiment model output, not a fresh API model call. The suggested correction was written during development by an AI coding agent, after testing the calculator. It is not output from the app's drafting model and has not been checked by an independent expert. A person must load, save and approve it before any test uses it. Seeded policyengine-us 2.239.12 rows are real outputs produced in a pinned local Docker container for this exact deterministic boundary sweep; they are not accuracy evidence.",
   "provenance": {
     "approved_rule": {
       "approval_text": "Household is not in a Chapter 3 priority population, so income above the limit means not eligible.",
-      "author": "project analyst hand-written post-hoc approval",
+      "author": "AI coding agent (WP10f analysis session), post-hoc correction written during development",
       "mismatch_after_fix_count": 0,
       "mismatch_before_fix_count": 39,
-      "note": "This approval is a post-hoc review artifact. It is not independent accuracy evidence and is not presented as a model output.",
+      "note": "This correction is not independent accuracy evidence.",
       "rule": [
         "if",
         [

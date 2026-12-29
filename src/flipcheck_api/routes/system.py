@@ -128,7 +128,8 @@ async def get_preset_extras(request: Request, case_id: str) -> PresetExtrasRespo
         and approved.get("written_after_seeing_engine_behavior") is True
     ):
         note = (
-            "Written by a person after seeing engine behavior; it is not model output. "
+            "Written during development by an AI coding agent after testing the calculator. "
+            "It is not output from the app's drafting model, and no independent expert has checked it. "
             + str(approved["note"])
         )
         suggested = SuggestedPresetRevision(

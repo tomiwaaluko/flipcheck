@@ -53,7 +53,7 @@ export function TransparencyBar({
   const testingText = answerSource ?? (testsNotStarted ? "tests not run yet" : null);
   const draftText = fromSavedWalkthrough
     ? draftOrigin === "HUMAN_REVISION"
-      ? "Saved walkthrough · rule written by a person"
+      ? "Saved walkthrough · rule written by an AI coding agent"
       : draftOrigin === "LLM_DRAFT"
         ? "Saved walkthrough · saved model draft"
         : "Saved walkthrough"
@@ -64,7 +64,7 @@ export function TransparencyBar({
     ? llmStep.model_id
     : fromSavedWalkthrough
       ? draftOrigin === "HUMAN_REVISION"
-        ? "none — this rule was written by a person"
+        ? "none called in this run (an AI coding agent wrote this rule during development)"
         : draftOrigin === "LLM_DRAFT"
           ? "none called now — saved model draft"
           : "none called for this saved walkthrough"

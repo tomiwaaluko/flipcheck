@@ -1,9 +1,9 @@
 {
   "case_id": "CA_MEDICAID_1619B",
-  "disclosure": "Current-release NEEDS REVIEW demonstration on policyengine-us 2.239.23, not a bug claim. The cached compilation is hand-authored and expressly not a model output. The quoted official text is 42 CFR 435.120 from GovInfo's CFR edition dated 2025-10-01; the paragraph has been in force since 1990-08-17 and the demo period is 2025-06. A pinned-engine probe returned false when section 1619(b) status was the sole affirmative SSI-receipt fact, while this scoped reading of the quoted text expects true. That engine/expectation gap was already reported upstream as PolicyEngine/policyengine-us issue #12528 (open, created 2026-12-14, https://github.com/PolicyEngine/policyengine-us/issues/12528); it is not a Flipcheck discovery.",
+  "disclosure": "Current-release NEEDS REVIEW demonstration on policyengine-us 2.239.23, not a bug claim. The saved rule was written during development by an AI coding agent, after testing the calculator. It is not output from the app's drafting model and has not been checked by an independent expert. The quoted official text is 42 CFR 435.120 from GovInfo's CFR edition dated 2025-10-01; the paragraph has been in force since 1990-08-17 and the demo period is 2025-06. A pinned-engine probe returned false when section 1619(b) status was the sole affirmative SSI-receipt fact, while this scoped reading of the quoted text expects true. That engine/expectation gap was already reported upstream as PolicyEngine/policyengine-us issue #12528 (open, created 2026-12-14, https://github.com/PolicyEngine/policyengine-us/issues/12528); it is not a Flipcheck discovery.",
   "provenance": {
     "approved_rule": {
-      "author": "WP19 implementation agent hand-authored scoped interpretation",
+      "author": "AI coding agent (WP19 implementation agent), scoped interpretation written during development",
       "note": "Written after reading the official text and probing the engine. It is a review expectation for a demo, not independent accuracy evidence.",
       "rule": [
         "or",
@@ -55,9 +55,9 @@
     "preset_created_at": "2026-12-23T04:55:11Z",
     "preset_created_by": "WP19 implementation agent",
     "recorded_compilation": {
-      "fake_or_nonmodel_label": "not a model output",
-      "note": "The RECORDED_TRACE data_origin is used only to provide the zero-LLM tour mode required by the product; this payload must not be presented as model-generated.",
-      "origin": "hand-authored cached compilation; no model output and no model call",
+      "fake_or_nonmodel_label": "not output from the app's drafting model",
+      "note": "The RECORDED_TRACE data_origin is used only to provide the zero-LLM tour mode required by the product; this payload must not be presented as output from the app's drafting model.",
+      "origin": "cached compilation written by an AI coding agent during development; not output from the app's drafting model, and no model call when it is loaded",
       "source_origin": "HUMAN_REVISION"
     }
   },
@@ -83,7 +83,7 @@
         "type": "condition"
       }
     ],
-    "notes": "Hand-authored WP19 cached compilation, not a model output; no model call was made. It was written after reading the cited regulation and probing policyengine-us 2.239.23. The probe fact is only that the engine returns false when the section 1619(b) indicator is the sole affirmative receipt fact; this preset makes no claim about upstream intent or whether upstream classifies that behavior as a bug.",
+    "notes": "Written during development by an AI coding agent, not output from the app's drafting model; no model call was made in this run. It was written after reading the cited regulation and probing policyengine-us 2.239.23. The probe fact is only that the engine returns false when the section 1619(b) indicator is the sole affirmative receipt fact; this preset makes no claim about upstream intent or whether upstream classifies that behavior as a bug.",
     "open_questions": [],
     "rule": [
       "or",
