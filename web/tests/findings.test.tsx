@@ -39,15 +39,18 @@ describe("household counts (D4)", () => {
   it("states household counts per engine version and explains that table rows are pairs", () => {
     renderPanel({ householdSummary: SUMMARY });
     const note = screen.getByRole("note", { name: "Household counts" });
-    expect(within(note).getByText("252 households were tested")).toBeInTheDocument();
+    expect(within(note).getByText("252 households were generated")).toBeInTheDocument();
     expect(note).toHaveTextContent(
       "39 of 252 households got a different answer from the approved rule in the older version (2.239.12), using saved results."
     );
     expect(note).toHaveTextContent(
       "0 of 252 households got a different answer from the approved rule in the current engine version (2.239.23)."
     );
-    expect(note).toHaveTextContent(/each row is a pair of households/);
-    expect(note).toHaveTextContent(/the 1 row below is pairs and will not add up to the household counts above/);
+    expect(note).toHaveTextContent(
+      /Each row is a pair of households that differ by one fact, or a single-household check\./
+    );
+    expect(note).toHaveTextContent(/1 finding: 1 pair\./);
+    expect(note).toHaveTextContent(/Counted separately from household counts above\./);
     expect(screen.getByRole("button", { name: "All pairs (1)" })).toBeInTheDocument();
   });
 

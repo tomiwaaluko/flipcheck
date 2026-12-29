@@ -4,21 +4,34 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { AgplFooter, AgplSourceControls } from "@/components/AgplSourceBar";
 import { ApprovalGatePanel } from "@/components/ApprovalGatePanel";
-import { ExecutionFindingsPanel, type ZipDownloadOutcome } from "@/components/ExecutionFindingsPanel";
+import {
+  ExecutionFindingsPanel,
+  type CoverageFetchStatus,
+  type ZipDownloadOutcome,
+} from "@/components/ExecutionFindingsPanel";
 import { HonestyBanner } from "@/components/HonestyBanner";
 import { LinkifiedText } from "@/components/LinkifiedText";
 import { RuleSetupPanel } from "@/components/RuleSetupPanel";
 import { TracePanel } from "@/components/TracePanel";
 import { TransparencyBar } from "@/components/TransparencyBar";
-import { ApiClientError, flipcheckApi, nullIfNotFound, subscribeRunEvents } from "@/lib/api";
+import {
+  ApiClientError,
+  SubmissionIdempotencyTracker,
+  flipcheckApi,
+  formatValidationReason,
+  subscribeRunEvents,
+} from "@/lib/api";
 import { friendlyApiError } from "@/lib/copy";
 import {
+  clearPendingIdempotency,
   isRunId,
   loadRunRequest,
   readLastRunId,
+  readPendingIdempotency,
   readRunParam,
   rememberLastRunId,
   requestFromApprovalTarget,
+  savePendingIdempotency,
   saveRunRequest,
   writeRunParam,
 } from "@/lib/runStore";
@@ -80,6 +93,14 @@ function isTransientNetworkError(err: unknown): boolean {
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
+    const reasonMessage = formatValidationReason(err.details?.reason);
+    if (reasonMessage) return reasonMessage;
+    if (err.status === 402) {
+      return `The spend cap stopped this draft. No automatic retry will run. You can start a genuinely new submission below if you want to make a new paid model call. [${err.code}]`;
+    }
+    if (err.status === 409 && err.code === "IDEMPOTENCY_KEY_CONFLICT") {
+      return "This submission key was already used with a different request body. No automatic retry will run. Use the button below to start a genuinely new submission (new paid model call). [IDEMPOTENCY_KEY_CONFLICT]";
+    }
     return friendlyApiError(err.code, err.message, err.retryAfterSeconds);
   }
   if (err instanceof Error) {
@@ -140,15 +161,21 @@ async function recoverRunDetails(run: RunResponse, compilation: CompilationRespo
     }
   } else if (!preview && compilation && compilation.checker_valid && compilation.rule !== null) {
     try {
-      // A preview stores nothing on the server; it only echoes what would be approved.
+      // Never send "US" as an evaluation state_code. For an unapproved federal rule, probe with
+      // a supported state only to recover the request metadata, and leave stateCode empty so the
+      // reviewer must explicitly choose their own evaluation state before preview/approval.
+      const isFederal = run.jurisdiction.toUpperCase() === "US";
+      const probeState = isFederal ? "CA" : run.jurisdiction;
       const candidate = await flipcheckApi.previewApproval(run.id, {
         compilation_id: compilation.id,
-        context_defaults: { state_code: run.jurisdiction },
+        context_defaults: { state_code: probeState },
       });
       request = requestFromApprovalTarget(candidate.target, run);
-      if (run.approved_hash && candidate.approval_hash === run.approved_hash) {
+      if (isFederal && !run.approved_hash) {
+        stateCode = "";
+      } else if (run.approved_hash && candidate.approval_hash === run.approved_hash) {
         preview = candidate;
-        stateCode = run.jurisdiction;
+        stateCode = probeState;
       }
     } catch {
       // Fall through to the other sources.
@@ -199,7 +226,12 @@ export function FlipcheckWorkspace() {
   const [steps, setSteps] = useState<RunStepEvent[]>([]);
   const [job, setJob] = useState<EngineJobResponse | null>(null);
   const [findings, setFindings] = useState<FindingRow[]>([]);
+  const [findingsStatus, setFindingsStatus] = useState<CoverageFetchStatus>("idle");
+  const [findingsError, setFindingsError] = useState<string | null>(null);
   const [householdSummary, setHouseholdSummary] = useState<HouseholdSummaryResponse | null>(null);
+  const [householdSummaryStatus, setHouseholdSummaryStatus] = useState<CoverageFetchStatus>("idle");
+  const [householdSummaryError, setHouseholdSummaryError] = useState<string | null>(null);
+  const [householdSummaryErrorReason, setHouseholdSummaryErrorReason] = useState<string | null>(null);
   const [presetExtras, setPresetExtras] = useState<PresetExtrasResponse | null>(null);
   const [extrasState, setExtrasState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [compilationOrigins, setCompilationOrigins] = useState<Record<string, SourceOrigin>>({});
@@ -212,10 +244,20 @@ export function FlipcheckWorkspace() {
   // Action busy/error states
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const [cachedMissOffer, setCachedMissOffer] = useState<RunCreateRequest | null>(null);
+  const [newSubmissionOffer, setNewSubmissionOffer] = useState<RunCreateRequest | null>(null);
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [execBusy, setExecBusy] = useState(false);
   const [execError, setExecError] = useState<string | null>(null);
+  const startRunInFlightRef = useRef(false);
+  const idempotencyTrackerRef = useRef<SubmissionIdempotencyTracker>(
+    new SubmissionIdempotencyTracker({
+      read: readPendingIdempotency,
+      save: savePendingIdempotency,
+      clear: clearPendingIdempotency,
+    })
+  );
 
   const runStatusRef = useRef<string | null>(null);
   runStatusRef.current = run?.status ?? null;
@@ -231,6 +273,9 @@ export function FlipcheckWorkspace() {
   const screenUnsavedEditsRef = useRef(false);
   const lastSyncedServerApprovalHashRef = useRef<string | null>(null);
   const restoreSeqRef = useRef(0);
+  const completionGenRef = useRef(0);
+  const completionInFlightRef = useRef<{ runId: string; gen: number } | null>(null);
+  const completionAttemptedRef = useRef<string | null>(null);
   const requestedOriginsRef = useRef<Set<string>>(new Set());
   const engineRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const engineRetryAttemptsRef = useRef(0);
@@ -349,9 +394,89 @@ export function FlipcheckWorkspace() {
     setScreenStateCode(nextState);
   }, []);
 
+  const resetCompletionState = useCallback(() => {
+    completionGenRef.current += 1;
+    completionInFlightRef.current = null;
+    completionAttemptedRef.current = null;
+    setFindings([]);
+    setFindingsStatus("idle");
+    setFindingsError(null);
+    setHouseholdSummary(null);
+    setHouseholdSummaryStatus("idle");
+    setHouseholdSummaryError(null);
+    setHouseholdSummaryErrorReason(null);
+  }, []);
+
+  const loadCompletionEvidence = useCallback(
+    async (runId: string, options: { force?: boolean; seq?: number } = {}) => {
+      const seq = options.seq ?? restoreSeqRef.current;
+      if (!options.force && completionInFlightRef.current?.runId === runId) return;
+      if (!options.force && completionAttemptedRef.current === runId) return;
+
+      const gen = ++completionGenRef.current;
+      completionInFlightRef.current = { runId, gen };
+      completionAttemptedRef.current = runId;
+      const isStale = () =>
+        restoreSeqRef.current !== seq ||
+        activeRunIdRef.current !== runId ||
+        completionGenRef.current !== gen;
+
+      setFindingsStatus("loading");
+      setFindingsError(null);
+      setHouseholdSummaryStatus("loading");
+      setHouseholdSummaryError(null);
+      setHouseholdSummaryErrorReason(null);
+
+      const [findingsResult, summaryResult] = await Promise.allSettled([
+        flipcheckApi.getFindings(runId),
+        flipcheckApi.getHouseholdSummary(runId),
+      ]);
+
+      if (isStale()) return;
+      completionInFlightRef.current = null;
+
+      if (findingsResult.status === "fulfilled") {
+        setFindings(findingsResult.value);
+        setFindingsStatus("ready");
+      } else {
+        setFindings([]);
+        setFindingsStatus("error");
+        setFindingsError(formatError(findingsResult.reason));
+      }
+
+      if (summaryResult.status === "fulfilled") {
+        const summary = summaryResult.value;
+        if (summary.run_id !== runId) {
+          setHouseholdSummary(null);
+          setHouseholdSummaryStatus("error");
+          setHouseholdSummaryError("The server returned a household summary for a different run.");
+          setHouseholdSummaryErrorReason(null);
+        } else {
+          setHouseholdSummary(summary);
+          setHouseholdSummaryStatus("ready");
+          setHouseholdSummaryError(null);
+          setHouseholdSummaryErrorReason(null);
+        }
+      } else {
+        const err = summaryResult.reason;
+        const reason =
+          err instanceof ApiClientError && typeof err.details?.reason === "string"
+            ? err.details.reason
+            : null;
+        setHouseholdSummary(null);
+        setHouseholdSummaryStatus("error");
+        setHouseholdSummaryError(formatError(err));
+        setHouseholdSummaryErrorReason(reason);
+      }
+    },
+    []
+  );
+
   const clearRunState = useCallback(() => {
     setActiveRequest(null);
     setRun(null);
+    activeRunIdRef.current = null;
+    runStatusRef.current = null;
     setCompilation(null);
     setApprovalPreview(null);
     setApprovedStateCode(null);
@@ -363,16 +488,17 @@ export function FlipcheckWorkspace() {
     setLastLockedHash(null);
     setSteps([]);
     setJob(null);
-    setFindings([]);
-    setHouseholdSummary(null);
+    resetCompletionState();
     setCompilationOrigins({});
     requestedOriginsRef.current = new Set();
     setSseState("idle");
     setLastEventId(null);
     setSetupError(null);
+    setCachedMissOffer(null);
+    setNewSubmissionOffer(null);
     setGateError(null);
     setExecError(null);
-  }, []);
+  }, [resetCompletionState]);
 
   /** Loads a whole check back from the API: status, rule draft, approval, progress and results. */
   const restoreRun = useCallback(
@@ -388,7 +514,6 @@ export function FlipcheckWorkspace() {
         const latestJob = JOB_RUN_STATUSES.has(latestRun.status)
           ? await flipcheckApi.getJob(runId).catch(() => null)
           : null;
-        const latestFindings = latestRun.status === "COMPLETE" ? await flipcheckApi.getFindings(runId) : [];
         const details = await recoverRunDetails(latestRun, comp);
         if (seq !== restoreSeqRef.current) return;
 
@@ -398,16 +523,26 @@ export function FlipcheckWorkspace() {
         setCompilation(comp);
         setApprovalPreview(details.preview);
         setApprovedStateCode(details.stateCode);
-        setScreenStateCode(details.stateCode ?? latestRun.jurisdiction);
+        setScreenStateCode(
+          details.stateCode !== null
+            ? details.stateCode
+            : latestRun.jurisdiction.toUpperCase() === "US"
+              ? ""
+              : latestRun.jurisdiction
+        );
         setScreenUnsavedEdits(false);
         screenStateEditedRef.current = false;
         screenUnsavedEditsRef.current = false;
         lastSyncedServerApprovalHashRef.current = details.preview?.approval_hash ?? null;
         setJob(latestJob);
-        setFindings(latestFindings);
+        activeRunIdRef.current = runId;
+        runStatusRef.current = latestRun.status;
         setRun(latestRun);
         writeRunParam(runId);
         rememberLastRunId(runId);
+        if (latestRun.status === "COMPLETE") {
+          void loadCompletionEvidence(runId, { force: true, seq });
+        }
       } catch (err) {
         if (seq !== restoreSeqRef.current) return;
         const missing = err instanceof ApiClientError && (err.status === 404 || err.status === 422);
@@ -437,7 +572,7 @@ export function FlipcheckWorkspace() {
         if (seq === restoreSeqRef.current) setRestorePhase("ready");
       }
     },
-    [clearRunState, recordCompilation]
+    [clearRunState, loadCompletionEvidence, recordCompilation]
   );
 
   // On load: open the check named in the address bar, or else the last one this browser had open.
@@ -476,13 +611,26 @@ export function FlipcheckWorkspace() {
 
       let comp: CompilationResponse | null = null;
       let compilationChanged = false;
+      let skipApprovalSync = false;
       if (latestRun.active_compilation_id) {
-        comp = await flipcheckApi.getCompilation(runId, latestRun.active_compilation_id);
-        if (isStale()) return;
-        recordCompilation(comp);
-        if (comp.id !== compilationRef.current?.id || comp.revision !== compilationRef.current?.revision) {
-          compilationChanged = true;
-          setCompilation(comp);
+        if (
+          screenUnsavedEditsRef.current &&
+          compilationRef.current &&
+          latestRun.active_compilation_id !== compilationRef.current.id
+        ) {
+          // Do not discard unsaved edits or show another tab's approved fingerprint beside them.
+          skipApprovalSync = true;
+          lastSyncedServerApprovalHashRef.current = null;
+          setApprovalPreview(null);
+          setApprovedStateCode(null);
+        } else {
+          comp = await flipcheckApi.getCompilation(runId, latestRun.active_compilation_id);
+          if (isStale()) return;
+          recordCompilation(comp);
+          if (comp.id !== compilationRef.current?.id || comp.revision !== compilationRef.current?.revision) {
+            compilationChanged = true;
+            setCompilation(comp);
+          }
         }
       }
       if (JOB_RUN_STATUSES.has(latestRun.status)) {
@@ -495,9 +643,10 @@ export function FlipcheckWorkspace() {
         }
       }
       if (latestRun.status === "COMPLETE") {
-        const f = await flipcheckApi.getFindings(runId);
-        if (isStale()) return;
-        setFindings(f);
+        void loadCompletionEvidence(runId, { seq });
+      }
+      if (skipApprovalSync) {
+        return;
       }
       if (!latestRun.approved_hash) {
         if (lastSyncedServerApprovalHashRef.current !== null || compilationChanged) {
@@ -506,6 +655,10 @@ export function FlipcheckWorkspace() {
           setApprovedStateCode(null);
         }
       } else if (lastSyncedServerApprovalHashRef.current !== latestRun.approved_hash) {
+        // Clear any previous tab's fingerprint immediately so stale hashes are never shown.
+        if (approvalPreviewRef.current && approvalPreviewRef.current.approval_hash !== latestRun.approved_hash) {
+          setApprovalPreview(null);
+        }
         const details = await recoverRunDetails(latestRun, comp ?? compilationRef.current);
         if (isStale()) return;
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
@@ -523,7 +676,7 @@ export function FlipcheckWorkspace() {
         if (details.request && !activeRequestRef.current) setActiveRequest(details.request);
       }
     },
-    [recordCompilation]
+    [loadCompletionEvidence, recordCompilation]
   );
 
   // SSE subscription with Last-Event-ID reconnect
@@ -548,6 +701,7 @@ export function FlipcheckWorkspace() {
           if (
             ev.step_type === "CHECK_AST" ||
             ev.step_type === "REVISION" ||
+            ev.step_type === "APPROVAL_GATE" ||
             ev.step_type === "ENGINE_CHUNK" ||
             ev.step_type === "COMPLETE" ||
             ev.step_type === "ERROR"
@@ -607,9 +761,7 @@ export function FlipcheckWorkspace() {
             setJob(latestJob);
             setRun(latestRun);
             if (latestRun.status === "COMPLETE") {
-              const f = await flipcheckApi.getFindings(runId);
-              if (isStale()) return;
-              setFindings(f);
+              void loadCompletionEvidence(runId, { seq });
             }
           } catch {
             // Ignore transient polling error; SSE/next tick retries
@@ -623,7 +775,7 @@ export function FlipcheckWorkspace() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [run?.id, run?.status, syncRunAndArtifacts]);
+  }, [run?.id, run?.status, loadCompletionEvidence, syncRunAndArtifacts]);
 
   // Who wrote the first draft: read the drafted revision itself, so the live feed never guesses.
   useEffect(() => {
@@ -674,47 +826,37 @@ export function FlipcheckWorkspace() {
     };
   }, [runCaseId]);
 
-  // Household-level counts exist once the tests are complete
-  const completedRunId = run?.status === "COMPLETE" ? run.id : null;
-  useEffect(() => {
-    setHouseholdSummary(null);
-    if (!completedRunId) return;
-    let cancelled = false;
-    nullIfNotFound(flipcheckApi.getHouseholdSummary(completedRunId))
-      .then((summary) => {
-        if (!cancelled) setHouseholdSummary(summary);
-      })
-      .catch(() => {
-        // The pair table still shows; only the household counts are left out.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [completedRunId]);
-
-  async function handleStartRun(request: RunCreateRequest, mode: "tour" | "live") {
+  async function handleStartRun(
+    request: RunCreateRequest,
+    _mode: "tour" | "live",
+    options: { forceNewKey?: boolean } = {}
+  ) {
+    if (startRunInFlightRef.current) return;
+    startRunInFlightRef.current = true;
     setSetupBusy(true);
     setSetupError(null);
+    setCachedMissOffer(null);
+    setNewSubmissionOffer(null);
     setGateError(null);
     setExecError(null);
 
     try {
-      const idempotencyKey = `web-${crypto.randomUUID()}`;
+      const idempotencyKey = idempotencyTrackerRef.current.keyFor(request, {
+        forceNew: options.forceNewKey,
+      });
       const created = await flipcheckApi.createRun(request, idempotencyKey);
       const seq = ++restoreSeqRef.current;
       clearRunState();
       setNotice(null);
-      saveRunRequest(created.id, request);
-      writeRunParam(created.id);
-      rememberLastRunId(created.id);
+      const savedRequest = saveRunRequest(created.id, request);
+      const savedInUrl = writeRunParam(created.id);
+      const savedInStorage = rememberLastRunId(created.id);
+      // Clear this body's pending entry only once the run ID is durably recoverable.
+      if (savedInUrl || savedInStorage || savedRequest) {
+        idempotencyTrackerRef.current.reset(request);
+      }
       setActiveRequest(request);
       setRun(created);
-
-      if (mode === "tour" && created.data_origin !== "RECORDED_TRACE") {
-        setSetupError(
-          "No saved walkthrough was available for this example, so Flipcheck drafted it live with the model instead. The status bar labels this honestly."
-        );
-      }
 
       if (created.active_compilation_id) {
         const comp = await flipcheckApi.getCompilation(created.id, created.active_compilation_id);
@@ -723,9 +865,83 @@ export function FlipcheckWorkspace() {
         setCompilation(comp);
       }
     } catch (err) {
+      // Drop the key only on known pre-admission rejections (400, 413, 422).
+      // Keep it on 402, 408, 409, 429, 5xx, and transport failures.
+      if (
+        err instanceof ApiClientError &&
+        (err.status === 400 || err.status === 413 || err.status === 422)
+      ) {
+        idempotencyTrackerRef.current.reset(request);
+      }
+      if (
+        err instanceof ApiClientError &&
+        err.status === 422 &&
+        err.details?.reason === "CACHED_PRESET_MISS" &&
+        request.use_cached_preset
+      ) {
+        setCachedMissOffer({ ...request, use_cached_preset: false });
+      }
+      if (
+        err instanceof ApiClientError &&
+        (err.status === 402 || (err.status === 409 && err.code === "IDEMPOTENCY_KEY_CONFLICT"))
+      ) {
+        setNewSubmissionOffer({ ...request });
+      }
       setSetupError(formatError(err));
     } finally {
+      startRunInFlightRef.current = false;
       setSetupBusy(false);
+    }
+  }
+
+  async function handleStartLiveAfterMiss() {
+    if (!cachedMissOffer) return;
+    await handleStartRun(cachedMissOffer, "live");
+  }
+
+  async function handleStartNewPaidSubmission() {
+    if (!newSubmissionOffer) return;
+    await handleStartRun(newSubmissionOffer, "live", { forceNewKey: true });
+  }
+
+  async function handleConflictRecovery(targetRunId: string, seq: number, err: unknown, channel: "gate" | "exec") {
+    lastSyncedServerApprovalHashRef.current = null;
+    setApprovalPreview(null);
+    setApprovedStateCode(null);
+    try {
+      const latestRun = await flipcheckApi.getRun(targetRunId);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
+      setRun(latestRun);
+    } catch {
+      // Still report the conflict message below.
+    }
+    if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+      const message = `${formatError(err)} The approval preview and lock were cleared and the run status was refreshed from the server.`;
+      if (channel === "gate") setGateError(message);
+      else setExecError(message);
+    }
+  }
+
+  async function handleLoadLatestRevision() {
+    if (!run || !run.active_compilation_id) return;
+    const targetRunId = run.id;
+    const seq = restoreSeqRef.current;
+    setGateBusy(true);
+    setGateError(null);
+    try {
+      const latestComp = await flipcheckApi.getCompilation(targetRunId, run.active_compilation_id);
+      if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
+      recordCompilation(latestComp);
+      setApprovalPreview(null);
+      setApprovedStateCode(null);
+      lastSyncedServerApprovalHashRef.current = null;
+      setCompilation(latestComp);
+    } catch (err) {
+      if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
+        setGateError(formatError(err));
+      }
+    } finally {
+      setGateBusy(false);
     }
   }
 
@@ -760,7 +976,11 @@ export function FlipcheckWorkspace() {
       setRun(updatedRun);
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
-        setGateError(formatError(err));
+        if (err instanceof ApiClientError && err.status === 409) {
+          await handleConflictRecovery(targetRunId, seq, err, "gate");
+        } else {
+          setGateError(formatError(err));
+        }
       }
     } finally {
       setGateBusy(false);
@@ -783,7 +1003,11 @@ export function FlipcheckWorkspace() {
       setScreenStateCode(stateCode);
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
-        setGateError(formatError(err));
+        if (err instanceof ApiClientError && err.status === 409) {
+          await handleConflictRecovery(targetRunId, seq, err, "gate");
+        } else {
+          setGateError(formatError(err));
+        }
       }
     } finally {
       setGateBusy(false);
@@ -818,7 +1042,11 @@ export function FlipcheckWorkspace() {
       return true;
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
-        setGateError(formatError(err));
+        if (err instanceof ApiClientError && err.status === 409) {
+          await handleConflictRecovery(targetRunId, seq, err, "gate");
+        } else {
+          setGateError(formatError(err));
+        }
       }
       return false;
     } finally {
@@ -839,7 +1067,11 @@ export function FlipcheckWorkspace() {
       });
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
-        setGateError(formatError(err));
+        if (err instanceof ApiClientError && err.status === 409) {
+          await handleConflictRecovery(targetRunId, seq, err, "gate");
+        } else {
+          setGateError(formatError(err));
+        }
       }
     } finally {
       setGateBusy(false);
@@ -864,7 +1096,11 @@ export function FlipcheckWorkspace() {
       setRun(latestRun);
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
-        setExecError(formatError(err));
+        if (err instanceof ApiClientError && err.status === 409) {
+          await handleConflictRecovery(targetRunId, seq, err, "exec");
+        } else {
+          setExecError(formatError(err));
+        }
       }
     } finally {
       setExecBusy(false);
@@ -884,9 +1120,7 @@ export function FlipcheckWorkspace() {
       setJob(latestJob);
       setRun(latestRun);
       if (latestRun.status === "COMPLETE") {
-        const f = await flipcheckApi.getFindings(targetRunId);
-        if (restoreSeqRef.current !== seq || activeRunIdRef.current !== targetRunId) return;
-        setFindings(f);
+        await loadCompletionEvidence(targetRunId, { force: true, seq });
       }
     } catch (err) {
       if (restoreSeqRef.current === seq && activeRunIdRef.current === targetRunId) {
@@ -954,6 +1188,7 @@ export function FlipcheckWorkspace() {
   const approvedMatchesScreen = Boolean(
     run?.approved_hash &&
       compilation &&
+      run.active_compilation_id === compilation.id &&
       !screenUnsavedEdits &&
       approvalPreview &&
       approvalPreview.approval_hash === run.approved_hash &&
@@ -1061,14 +1296,28 @@ export function FlipcheckWorkspace() {
                 engineStarting={engineStarting}
                 submitting={setupBusy}
                 submitError={setupError}
+                cachedMissOffer={cachedMissOffer}
+                onStartLiveAfterMiss={handleStartLiveAfterMiss}
+                newSubmissionOffer={newSubmissionOffer}
+                onStartNewPaidSubmission={handleStartNewPaidSubmission}
                 onRetryBootstrap={retryBootstrap}
                 onStartRun={handleStartRun}
               />
             ) : (
               <div className="space-y-6">
                 {setupError ? (
-                  <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                    {setupError}
+                  <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <p>{setupError}</p>
+                    {newSubmissionOffer ? (
+                      <button
+                        type="button"
+                        disabled={setupBusy}
+                        onClick={() => void handleStartNewPaidSubmission()}
+                        className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        Start new submission (new paid model call)
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -1157,6 +1406,7 @@ export function FlipcheckWorkspace() {
                     initialStateCode={approvedStateCode}
                     onUnsavedEditsChange={handleScreenUnsavedEditsChange}
                     onStateCodeChange={handleScreenStateCodeChange}
+                    onLoadLatestRevision={handleLoadLatestRevision}
                   />
                 ) : null}
 
@@ -1176,6 +1426,11 @@ export function FlipcheckWorkspace() {
                     onDownloadBundle={handleDownloadBundle}
                     onDownloadZip={handleDownloadZip}
                     householdSummary={householdSummary}
+                    findingsStatus={findingsStatus}
+                    findingsError={findingsError}
+                    householdSummaryStatus={householdSummaryStatus}
+                    householdSummaryError={householdSummaryError}
+                    householdSummaryErrorReason={householdSummaryErrorReason}
                     olderComparison={olderComparison}
                     approvalMatchesScreen={approvedMatchesScreen}
                     clauses={approvalPreview?.target.clauses ?? compilation?.clauses}
