@@ -289,7 +289,7 @@ async def test_live_stub_request_shape_matches_documented_anthropic_contract(db,
 
     body = captured.body
     assert body["model"] == "claude-sonnet-5-6"
-    assert body["max_tokens"] == 2500
+    assert body["max_tokens"] == 8000
     assert isinstance(body["system"], str) and body["system"]
     assert len(body["messages"]) == 1
     assert body["messages"][0]["role"] == "user"

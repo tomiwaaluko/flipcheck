@@ -120,7 +120,7 @@ Hard-enforced atomically inside Postgres (`reserve_spend` in `db/migrations/001_
 | Global lifetime | `$10.00` (logs `global_spend_alert` at 80% / `$8.00`) | `GLOBAL_SPEND_CAP_USD` |
 
 Additional guards:
-- `MAX_OUTPUT_TOKENS = 2500`, `DEFAULT_REASONING_EFFORT = "medium"`.
+- `MAX_OUTPUT_TOKENS = 8000`, `DEFAULT_REASONING_EFFORT = "medium"`.
 - Reservations commit **before** calling the provider. Timeouts/post-send errors become `UNKNOWN_TIMEOUT` and continue counting against caps until reconciled.
 - `ESTIMATE_OVERRUN` automatically blocks a model for the rest of the UTC day if actual billed cost exceeds its reservation estimate.
 - `spend_ledger` triggers refuse `DELETE` and invalid status transitions. Reconcile timed-out rows using:
@@ -311,7 +311,7 @@ Verify every check prints `PASS` (or expected `SKIP` for `--probe-forged-x-real-
   LLM_PRIMARY_MODEL=claude-sonnet-5-6
   LLM_FALLBACK_PROVIDER=anthropic
   LLM_FALLBACK_MODEL=claude-sonnet-5-6
-  LLM_TIMEOUT_SECONDS=60.0
+  LLM_TIMEOUT_SECONDS=90.0
   ```
 - Redeploy/restart the API, verify `/health` and `/engine/variables`, then execute **one** authorized live draft through the UI (never with `--allow-paid-llm`), inspect `spend_ledger` settlement, and verify cold-browser UX. Keep provider keys completely out of `web/`.
 
