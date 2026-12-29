@@ -31,7 +31,7 @@ The approved rule says the answer should flip. The calculator's answer does not.
 - API: https://flipcheck-api.up.railway.app
 - Evaluation: [summary in this repository](docs/EVALUATION-SUMMARY.md)
 
-**Status on 2026-12-29:** the public deployment on Railway passed its smoke checks on all three saved examples. The deployed app has not yet made a live model call.
+**Status on 2026-12-29:** the public deployment on Railway passed its smoke checks on all three saved examples. On 2026-12-29 the deployed app made its first successful live model draft (Claude Sonnet 5.6, 29 seconds, $0.053). An earlier attempt was cut off by a 2,500-token output limit, which was then raised to 8,000. This shows that the drafting step runs; it is not an accuracy result.
 
 ## Two-minute tour
 

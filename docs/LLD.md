@@ -2,7 +2,7 @@
 
 This document describes the **implemented** system as verified against the source code through commit `e56e1bf` plus the `system.py` upstream-version fix (`contracts/schemas.py` schema version `2026-12-22.v3`, `contracts/api.py`, `db/migrations/001_init.sql`, `src/flipcheck_api/`, `src/flipcheck_core/`, `src/flipcheck_engine/`). Where behavior differs from earlier design notes (earlier design notes excluded from this snapshot), the code governs.
 
-> **Status on 2026-12-29:** The public deployment on Railway (PostgreSQL 18) passed its smoke checks on all three saved examples. This application has not yet made a live LLM API call. Provider HTTP adapters, spend reservations, and fallback logic have been verified with tests and fakes only, not against live provider billing APIs.
+> **Status on 2026-12-29:** The public deployment on Railway (PostgreSQL 18) passed its smoke checks on all three saved examples. On 2026-12-29 the deployed app made its first successful live model draft (Claude Sonnet 5.6, 29 seconds, $0.053). An earlier attempt was cut off by a 2,500-token output limit, which was then raised to 8,000. The Anthropic adapter has run live; the OpenAI and Google adapters and the fallback path have been verified with tests and fakes only. Recorded costs have not been reconciled with a provider invoice.
 
 ---
 
