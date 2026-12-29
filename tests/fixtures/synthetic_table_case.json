@@ -1,0 +1,37 @@
+{
+  "case_id": "synthetic_table_case",
+  "synthetic": true,
+  "label": "SYNTHETIC TEST FIXTURE — fictional program and thresholds; not real statute or agency text",
+  "jurisdiction": "EX",
+  "period": "2026-10",
+  "output_variable": {
+    "name": "ex_example_monthly_standard",
+    "entity": "spm_unit",
+    "type": "float",
+    "definition": "Synthetic monthly standard amount for whitespace-normalization unit test"
+  },
+  "input_fields": [
+    {
+      "name": "ex_household_size",
+      "entity": "spm_unit",
+      "type": "int",
+      "unit": "count",
+      "definition": "Synthetic household member count"
+    },
+    {
+      "name": "state_code",
+      "entity": "household",
+      "type": "enum",
+      "unit": "none",
+      "definition": "Synthetic two-letter state code"
+    }
+  ],
+  "sources": [
+    {
+      "citation": "Synthetic Example Program Schedule (fictional test fixture)",
+      "url": "https://example.com/synthetic-table-rule",
+      "accessed": "2026-12-29",
+      "text": "Exampleton Household Size   1     2     3     4     5\nMonthly Standard Amount   $300  $420  $510  $590  $660"
+    }
+  ]
+}

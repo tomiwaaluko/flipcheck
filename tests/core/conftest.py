@@ -15,11 +15,18 @@ for path in (str(SRC_ROOT), str(REPO_ROOT)):
 
 from contracts.schemas import ApprovalTarget, ClauseSpec, RunCreateRequest  # noqa: E402
 
+PRESETS_DIR = REPO_ROOT / "data" / "presets"
+SYNTHETIC_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 CORPUS_PUBLIC_DIR = REPO_ROOT / "experiments" / "flipcheck-heldout" / "corpus" / "public"
 FIXED_COMPILATION_ID = UUID("22222222-2222-4222-8222-222222222222")
 
 
 def load_public_case(case_id: str) -> dict:
+    if case_id.startswith("synthetic_"):
+        return json.loads((SYNTHETIC_FIXTURES_DIR / f"{case_id}.json").read_text(encoding="utf-8"))
+    preset_path = PRESETS_DIR / f"{case_id}.json"
+    if preset_path.is_file():
+        return json.loads(preset_path.read_text(encoding="utf-8"))["request"]
     return json.loads((CORPUS_PUBLIC_DIR / f"{case_id}.json").read_text(encoding="utf-8"))
 
 

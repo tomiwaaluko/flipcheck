@@ -494,7 +494,7 @@ def test_get_engine_variables_maps_metadata_and_wires_adapter(monkeypatch):
     assert "birth_date" in in_by_name
     assert "birth_date" not in out_by_name  # date is not an OutputVarType
 
-    r12_raw = json.loads((REPO_ROOT / "experiments" / "flipcheck-heldout" / "corpus" / "public" / "R12.json").read_text())
+    r12_raw = json.loads((REPO_ROOT / "data" / "presets" / "R12.json").read_text(encoding="utf-8"))["request"]
     subset_fields = [f for f in r12_raw["input_fields"] if f["name"] in in_by_name]
     req = RunCreateRequest.model_validate(
         {

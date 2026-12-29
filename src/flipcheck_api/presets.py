@@ -162,11 +162,12 @@ def get_recorded_compilation(case_id: str) -> CompilationPayload | None:
 
 
 def get_recorded_compilation_source_origin(case_id: str) -> SourceOrigin | None:
-    """Return the honest authorship label for a cached compilation.
+    """Return the stored origin label for a cached compilation.
 
     ``LLM_DRAFT`` is used only for payloads really produced by a model (the
-    held-out experiment checkpoints). Hand-authored cached material must use
-    ``HUMAN_REVISION`` because the frozen schema has no more precise label.
+    held-out experiment checkpoints). Cached material written by an AI coding
+    agent during development must use ``HUMAN_REVISION`` because the frozen
+    schema has no more precise label; it does not mean a person wrote it.
     """
 
     document = get_preset_document(case_id)

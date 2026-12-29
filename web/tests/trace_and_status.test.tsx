@@ -20,10 +20,10 @@ describe("TracePanel wording comes from recorded provenance (D2, D6)", () => {
     payload: { compilation_id: COMPILATION_ID, abstain: false, clause_count: 2, cached_preset: "CA_MEDICAID_1619B" },
   });
 
-  it("does not say a model produced a draft for a hand-written saved rule", () => {
+  it("does not say a model produced a draft for a saved rule written by an AI coding agent", () => {
     renderTrace([draftStep], { [COMPILATION_ID]: "HUMAN_REVISION" });
     expect(
-      screen.getByText("2 quoted clauses loaded from a saved rule that a person wrote by hand · no model was used")
+      screen.getByText("2 quoted clauses loaded from a saved rule written by an AI coding agent during development · no model call was made in this run")
     ).toBeInTheDocument();
     expect(screen.getByText("Load the saved rule clauses")).toBeInTheDocument();
     expect(screen.queryByText(/model produced a draft/i)).not.toBeInTheDocument();
@@ -109,11 +109,11 @@ describe("TransparencyBar status and testing badge (D6, D8)", () => {
     );
     expect(
       screen.getByText(
-        "Saved walkthrough · rule written by a person · every engine answer reused from saved results, none recomputed"
+        "Saved walkthrough · rule written by an AI coding agent · every engine answer reused from saved results, none recomputed"
       )
     ).toBeInTheDocument();
     expect(screen.queryByText(/testing still runs live/i)).not.toBeInTheDocument();
-    expect(screen.getByText("none — this rule was written by a person")).toBeInTheDocument();
+    expect(screen.getByText("none called in this run (an AI coding agent wrote this rule during development)")).toBeInTheDocument();
     expect(screen.queryByText(/recorded_preset|recorded_trace/)).not.toBeInTheDocument();
   });
 

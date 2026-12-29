@@ -104,7 +104,7 @@ export function friendlyDataOrigin(origin: DataOrigin | string): string {
 export function friendlySourceOrigin(origin: SourceOrigin | string): string {
   const labels: Record<string, string> = {
     LLM_DRAFT: "model draft",
-    HUMAN_REVISION: "person-reviewed revision",
+    HUMAN_REVISION: "saved revision",
   };
   return labels[origin] ?? humanizeIdentifier(origin);
 }
@@ -112,14 +112,20 @@ export function friendlySourceOrigin(origin: SourceOrigin | string): string {
 /**
  * Says who wrote a given revision, using only what the server recorded:
  * the revision's origin, its number, and whether the run loaded saved data.
+ * The stored origin of a saved example's first revision is HUMAN_REVISION even though
+ * an AI coding agent wrote it: the schema has no separate label for that.
  */
 export function describeRevisionOrigin(
   origin: SourceOrigin | string,
   revision: number,
-  fromSavedWalkthrough: boolean
+  fromSavedWalkthrough: boolean,
+  matchesSuggestedRule = false
 ): string {
   if (origin === "HUMAN_REVISION") {
-    return revision <= 1 ? "written by a person, not a model" : "edited and saved by a person";
+    if (fromSavedWalkthrough && revision <= 1) return "written by an AI coding agent during development";
+    return matchesSuggestedRule
+      ? "suggested rule written by an AI coding agent, accepted and saved by a person"
+      : "edited and saved by a person";
   }
   if (origin === "LLM_DRAFT") {
     return fromSavedWalkthrough ? "saved model draft, recorded earlier" : "model draft";
@@ -147,7 +153,10 @@ export function describeDraftStep(facts: DraftStepFacts): { label: string; summa
   if (facts.fromSavedWalkthrough) {
     const label = "Load the saved rule clauses";
     if (facts.origin === "HUMAN_REVISION") {
-      return { label, summary: `${clauses} loaded from a saved rule that a person wrote by hand · no model was used` };
+      return {
+        label,
+        summary: `${clauses} loaded from a saved rule written by an AI coding agent during development · no model call was made in this run`,
+      };
     }
     if (facts.origin === "LLM_DRAFT") {
       return {

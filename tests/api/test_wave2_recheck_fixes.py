@@ -478,8 +478,10 @@ async def test_a1_a2_a3_export_zip_household_summary_and_suggested_revision_flow
         assert extras_body["older_engine_version"] == "2.239.12"
         suggested = extras_body["suggested_revision"]
         assert suggested is not None
-        assert "written by a person" in suggested["note"].lower()
-        assert "not model output" in suggested["note"]
+        assert "by an AI coding agent" in suggested["note"]
+        assert "not output from the app's drafting model" in suggested["note"]
+        assert "no independent expert has checked it" in suggested["note"]
+        assert "by a person" not in suggested["note"]
         unknown = await client.get("/presets/UNKNOWN/extras")
         assert unknown.status_code == 404
 

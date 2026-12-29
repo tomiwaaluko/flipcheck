@@ -801,7 +801,7 @@ export function FlipcheckWorkspace() {
     };
   }, [run?.id, steps, recordCompilation]);
 
-  // Extra facts about an example: its disclosure, whether older saved results exist, and any hand-written correction
+  // Extra facts about an example: its disclosure, whether older saved results exist, and any suggested correction
   const runCaseId = run?.case_id ?? null;
   useEffect(() => {
     setPresetExtras(null);

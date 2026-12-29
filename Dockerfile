@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /app/requ
     && groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser
 
-COPY --chown=appuser:appuser pyproject.toml requirements.in requirements.lock ACKNOWLEDGMENTS.md /app/
+COPY --chown=appuser:appuser pyproject.toml requirements.in requirements.lock LICENSE ACKNOWLEDGMENTS.md /app/
 COPY --chown=appuser:appuser contracts /app/contracts
 COPY --chown=appuser:appuser db /app/db
 COPY --chown=appuser:appuser src /app/src
