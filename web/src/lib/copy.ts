@@ -226,7 +226,7 @@ export function friendlyApiError(code: string, serverMessage: string, retryAfter
   }
   if (code === "ENGINE_UNAVAILABLE") {
     const wait = formatDuration(retryAfterSeconds ?? 5);
-    return `The benefit rules engine is still starting up. This takes about half a minute after the server starts. Try again in ${wait}. [${code}]`;
+    return `The benefit rules engine is still starting up. This usually takes 30 to 90 seconds after the server starts. Try again in ${wait}. [${code}]`;
   }
   const plain: Record<string, string> = {
     BODY_TOO_LARGE: "The request was too large for the server. Try a shorter rule text.",

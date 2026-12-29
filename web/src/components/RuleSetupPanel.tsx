@@ -658,7 +658,7 @@ export function RuleSetupPanel({
                   <div>
                     <p className="font-semibold">The rules engine is starting</p>
                     <p className="mt-0.5">
-                      This takes about half a minute after the server starts. The lists below fill in by
+                      This usually takes 30 to 90 seconds after the server starts. The lists below fill in by
                       themselves as soon as it is ready — there is no need to reload the page. The example rules
                       already work.
                     </p>
