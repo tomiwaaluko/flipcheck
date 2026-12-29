@@ -121,7 +121,7 @@ function rotr(value: number, bits: number): number {
 
 /** Synchronous SHA-256 hex digest so pending request hashes can be persisted before send with no raw rule text. */
 export function hashRequestBody(payload: unknown): string {
-  const bytes = new TextEncoder().encode(stableRequestFingerprint(payload));
+  const bytes = new TextEncoder().encode(stableRequestFingerprint(payload) ?? "");
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
   const buf = new Uint8Array(paddedLen);
@@ -188,49 +188,89 @@ export function hashRequestBody(payload: unknown): string {
 }
 
 export interface IdempotencyPersistence {
-  read: () => { key: string; bodyHash: string } | null;
-  save: (entry: { key: string; bodyHash: string }) => void;
-  clear: () => void;
+  read: (bodyHash?: string) => { key: string; bodyHash: string; createdAt?: number } | null;
+  save: (entry: { key: string; bodyHash: string; createdAt: number }) => void;
+  clear: (bodyHash?: string) => void;
 }
 
+const MAX_MEMORY_IDEMPOTENCY = 10;
+const MEMORY_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Maintains one idempotency key per submission body hash: persisted before send when storage is
- * available, kept across reload/transport/402/408/409/429/5xx retries, and replaced when the body
- * changes or after reset (success or pre-admission 400/413/422 rejection).
+ * Maintains a bounded map of idempotency keys keyed by body hash (max 10 entries, 24h TTL):
+ * reads from persistence at submit time so another tab sees the same key, persists before send,
+ * keeps entries across reload/transport/402/408/409/429/5xx retries, and clears only the matching
+ * body's entry after durable run-ID recording or pre-admission 400/413/422 rejection.
  */
 export class SubmissionIdempotencyTracker {
-  private currentHash: string | null = null;
-  private currentKey: string | null = null;
+  private readonly memoryEntries = new Map<string, { key: string; bodyHash: string; createdAt: number }>();
   private readonly persistence?: IdempotencyPersistence;
 
   constructor(persistence?: IdempotencyPersistence) {
     this.persistence = persistence;
   }
 
-  keyFor(payload: unknown, options: { forceNew?: boolean } = {}): string {
-    const bodyHash = hashRequestBody(payload);
-    if (!options.forceNew) {
-      if (this.currentKey !== null && this.currentHash === bodyHash) {
-        return this.currentKey;
-      }
-      const persisted = this.persistence?.read() ?? null;
-      if (persisted && persisted.bodyHash === bodyHash) {
-        this.currentHash = persisted.bodyHash;
-        this.currentKey = persisted.key;
-        return persisted.key;
+  private pruneMemory(now: number): void {
+    for (const [hash, entry] of this.memoryEntries.entries()) {
+      if (now - entry.createdAt > MEMORY_IDEMPOTENCY_TTL_MS) {
+        this.memoryEntries.delete(hash);
       }
     }
-    const nextKey = `web-${crypto.randomUUID()}`;
-    this.currentHash = bodyHash;
-    this.currentKey = nextKey;
-    this.persistence?.save({ key: nextKey, bodyHash });
-    return nextKey;
+    if (this.memoryEntries.size > MAX_MEMORY_IDEMPOTENCY) {
+      const sorted = Array.from(this.memoryEntries.values()).sort((a, b) => b.createdAt - a.createdAt);
+      this.memoryEntries.clear();
+      for (const entry of sorted.slice(0, MAX_MEMORY_IDEMPOTENCY)) {
+        this.memoryEntries.set(entry.bodyHash, entry);
+      }
+    }
   }
 
-  reset(): void {
-    this.currentHash = null;
-    this.currentKey = null;
-    this.persistence?.clear();
+  keyFor(payload: unknown, options: { forceNew?: boolean } = {}): string {
+    const now = Date.now();
+    this.pruneMemory(now);
+    const bodyHash = hashRequestBody(payload);
+    if (!options.forceNew) {
+      // Read from persistence at submit time (not from a cached copy) so another tab's entry is seen.
+      const persisted = this.persistence?.read(bodyHash) ?? null;
+      if (
+        persisted &&
+        persisted.bodyHash === bodyHash &&
+        (persisted.createdAt === undefined || now - persisted.createdAt <= MEMORY_IDEMPOTENCY_TTL_MS)
+      ) {
+        const entry = {
+          key: persisted.key,
+          bodyHash,
+          createdAt: persisted.createdAt ?? now,
+        };
+        this.memoryEntries.set(bodyHash, entry);
+        this.pruneMemory(now);
+        return entry.key;
+      }
+      const inMem = this.memoryEntries.get(bodyHash);
+      if (inMem && now - inMem.createdAt <= MEMORY_IDEMPOTENCY_TTL_MS) {
+        return inMem.key;
+      }
+    }
+    const nextEntry = {
+      key: `web-${crypto.randomUUID()}`,
+      bodyHash,
+      createdAt: now,
+    };
+    this.memoryEntries.set(bodyHash, nextEntry);
+    this.pruneMemory(now);
+    this.persistence?.save(nextEntry);
+    return nextEntry.key;
+  }
+
+  reset(payload?: unknown): void {
+    if (payload === undefined) {
+      this.memoryEntries.clear();
+      this.persistence?.clear();
+      return;
+    }
+    const bodyHash = hashRequestBody(payload);
+    this.memoryEntries.delete(bodyHash);
+    this.persistence?.clear(bodyHash);
   }
 }
 
