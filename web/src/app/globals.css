@@ -94,7 +94,7 @@ summary::marker { color: var(--accent); }
 .caveat svg { align-self: flex-start; flex-shrink: 0; margin-top: 3px; color: var(--muted); }
 .featured .caveat svg { color: #97510b; }
 .example-context > details:not([open]) { display: inline-block; }
-.example-context > details:first-of-type { margin-right: 14px; }
+.example-context > details:first-of-type:not([open]) { margin-right: 14px; }
 .example-context summary { padding-block: 4px; }
 .example-context details p { padding-block: 6px; }
 .example-context details[open] { padding-bottom: 10px; }
@@ -107,7 +107,13 @@ summary::marker { color: var(--accent); }
 .featured .walkthrough { background: var(--accent); color: white; border-color: var(--accent); }
 .featured .walkthrough:hover { background: var(--active); }
 .live-action { color: var(--body); font-weight: 500; }
-.example button:disabled { opacity: .6; }
+button:disabled:is(.walkthrough, .live-action, .disabled\:opacity-50) {
+  opacity: 1;
+  background: #e6ebeb;
+  border-color: #d1dbda;
+  color: #506366;
+  box-shadow: none;
+}
 .example-id { border-top: 1px solid #e4ebec; margin-top: 5px; padding-top: 10px; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; color: var(--muted); }
 .example-id button { flex-shrink: 0; color: var(--accent); font-weight: 600; padding: 3px 0; }
 .setup-note, .idle-spend { font-size: 14px; color: var(--muted); }
@@ -143,6 +149,7 @@ summary::marker { color: var(--accent); }
   .site-actions { display: contents; }
   .site-actions > button { order: 2; }
   .site-actions > div:not([role="dialog"]) { margin-left: auto; }
+  .source-trigger svg { flex-shrink: 0; }
   .source-trigger { width: min-content; min-width: 150px; text-align: left; line-height: 1.3; }
   .benchmark, .benchmark-line { gap: 4px 10px; }
   .benchmark { border-top: 1px solid var(--line); padding-top: 8px; }
@@ -213,6 +220,7 @@ summary::marker { color: var(--accent); }
 .findings-table td, .findings-table th { padding: 12px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .findings-table th:first-child { width: 14%; }
 .findings-table th:nth-child(3), .findings-table th:last-child { width: 19%; }
+.findings-table thead:has(th:nth-child(7)) th:last-child { width: 15%; }
 .findings-table tbody tr:hover { background: #f7fbfa; }
 .findings-table .answer { font-family: var(--font-mono); color: var(--ink); font-size: 15px; font-weight: 600; }
 .findings-table tr[data-review="NEEDS_REVIEW"] .answer:nth-child(5) { background: #fff8e9; color: #77430c; }
@@ -246,7 +254,7 @@ summary::marker { color: var(--accent); }
   .disclosure-copy details:not([open]) { display: block; margin: 4px 0 0; }
 }
 
-.review h3, .setup h3:not(.example h3), [role=dialog] h3 {
+.review h3, .setup form h3, [role=dialog] h3 {
   font-size: 18px;
   font-weight: 650;
   line-height: 1.35;
@@ -275,7 +283,7 @@ input[type="checkbox"] { width: 18px; height: 18px; }
 .spend-data > div:first-child { flex: 1 1 340px; }
 .spend-data > div:nth-child(2) { flex: 1 1 310px; }
 .spend-data svg { flex-shrink: 0; }
-.activity-log { max-height: 370px; overflow-y: auto; }
+.activity-log { max-height: 370px; overflow-y: auto; scrollbar-gutter: stable; }
 .activity-log li { border-top: 1px solid var(--line); }
 .activity-log li:last-child { padding-bottom: 0; }
 :where(.max-h-40,.max-h-44) button:focus-visible { outline-offset: -3px; }
@@ -285,13 +293,13 @@ input[type="checkbox"] { width: 18px; height: 18px; }
 #rule-panel form .work-panel button { max-width: 100%; }
 @media (max-width: 740px) {
   .check-title nav { gap: 3px 14px; }
-  .activity-log { max-height: none; }
+  .activity-log { max-height: none; scrollbar-gutter: auto; }
 }
 
 .model-info { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px; }
 .model-info > svg { align-self: start; margin-top: 4px; }
 .model-info > span { grid-column: 2; }
-.check-title h1 { scroll-margin-top: 150px; }
+.check-title h1 { scroll-margin-top: 150px; text-wrap: balance; }
 .check-title h1:focus { outline: none; box-shadow: none; }
 @media (max-width: 740px) {
   .check-title h1 { scroll-margin-top: 240px; }

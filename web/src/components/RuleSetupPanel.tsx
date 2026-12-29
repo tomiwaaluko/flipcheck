@@ -605,7 +605,7 @@ export function RuleSetupPanel({
 
                 {/* Output variable selector */}
                 <div className="space-y-2">
-                  <label htmlFor="output-var-search" className="block text-sm font-medium text-slate-700">
+                  <label htmlFor={selectedOutputVar ? undefined : "output-var-search"} className="block text-sm font-medium text-slate-700">
                     Benefit or tax answer to test <span className="font-mono text-sm text-slate-600">(output_variable)</span>
                   </label>
                   {selectedOutputVar ? (
@@ -636,7 +636,7 @@ export function RuleSetupPanel({
                           type="text"
                           value={outputQuery}
                           onChange={(e) => setOutputQuery(e.target.value)}
-                          placeholder="Search by plain name or technical variable…"
+                          placeholder="Search by name or variable…"
                           className="w-full rounded-md border border-slate-300 py-1.5 pl-8 pr-3 text-sm"
                         />
                       </div>
@@ -719,7 +719,7 @@ export function RuleSetupPanel({
                       type="text"
                       value={inputQuery}
                       onChange={(e) => setInputQuery(e.target.value)}
-                      placeholder="Search household facts by plain or technical name…"
+                      placeholder="Search household facts…"
                       className="w-full rounded-md border border-slate-300 py-1.5 pl-8 pr-3 text-sm"
                     />
                   </div>

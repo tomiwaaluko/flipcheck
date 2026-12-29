@@ -153,6 +153,10 @@ export function ApprovalGatePanel({
   const [editingClauseIdx, setEditingClauseIdx] = useState<number | null>(null);
   const [showAstEditor, setShowAstEditor] = useState<boolean>(false);
   const [showAblation, setShowAblation] = useState<boolean>(false);
+  const approvalError = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errorMsg) approvalError.current?.scrollIntoView?.({ block: "nearest" });
+  }, [errorMsg]);
 
   const [draftStateCode, setDraftStateCode] = useState<string>(
     initialStateCode !== null
@@ -510,7 +514,7 @@ export function ApprovalGatePanel({
           </div>
           <details>
             <summary className="cursor-pointer font-medium">Show the unsaved rule JSON</summary>
-            <pre className="mt-2 max-h-40 overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-sm text-slate-100">
+            <pre tabIndex={0} className="mt-2 max-h-40 whitespace-pre-wrap overflow-auto rounded border border-amber-200 bg-slate-950 p-2 font-mono text-sm text-slate-100">
               {preservedUnsaved.ruleJsonText}
             </pre>
           </details>
@@ -518,7 +522,7 @@ export function ApprovalGatePanel({
       ) : null}
 
       {errorMsg ? (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+        <div ref={approvalError} role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
           <div>
             <p className="font-semibold">The approval step could not continue</p>
@@ -807,7 +811,7 @@ export function ApprovalGatePanel({
                 <summary className="cursor-pointer font-semibold text-slate-700">
                   Technical rule logic (advanced)
                 </summary>
-                <code className="mt-2 block font-mono break-all">{formatAstInline(parsedDraftRule.value)}</code>
+                <code className="mt-2 block font-mono">{formatAstInline(parsedDraftRule.value)}</code>
               </details>
             ) : null}
 
@@ -878,7 +882,7 @@ export function ApprovalGatePanel({
                             e.stopPropagation();
                             setEditingClauseIdx(isEditing ? null : idx);
                           }}
-                          className="inline-flex items-center gap-1 text-sm font-medium text-slate-600 hover:text-slate-900"
+                          className="inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap text-sm font-semibold text-teal-800 hover:underline"
                         >
                           <Edit3 className="h-3 w-3" aria-hidden="true" />
                           {isEditing ? "Done" : "Edit"}

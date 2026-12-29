@@ -169,7 +169,7 @@ export function TracePanel({ steps, sseState, lastEventId, onReconnect, compilat
       {steps.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-600">Waiting for the first step…</p>
       ) : (
-        <ol className="activity-log" tabIndex={steps.length > 3 ? 0 : undefined}>
+        <ol className="activity-log" tabIndex={0} aria-label="Recorded steps">
           {steps.map((step) => {
             const isFailed = step.status === "FAILED";
             const isComplete = step.status === "COMPLETE";

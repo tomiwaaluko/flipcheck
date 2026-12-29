@@ -590,7 +590,7 @@ export function ExecutionFindingsPanel({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 lg:max-w-[36%]">
             {olderComparison ? (
               <label className="inline-flex items-start gap-1.5 text-sm text-slate-700">
                 <input
@@ -702,7 +702,7 @@ export function ExecutionFindingsPanel({
                     ? ` — ${cachedHits} of these answers were reused from saved engine results instead of being recomputed`
                     : ""}
                 </span>
-                <span className="font-mono">{progressPct}%</span>
+                <span className="shrink-0 whitespace-nowrap font-mono">{progressPct}%</span>
               </div>
               <div
                 className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
