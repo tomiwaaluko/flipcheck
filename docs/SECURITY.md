@@ -2,7 +2,7 @@
 
 This document inventories implemented security controls verified in code through commit `e56e1bf` plus the `system.py` upstream-version update, threats they address, and **explicitly what is NOT protected**.
 
-> **Status on 2026-12-29:** The public deployment on Railway passed its smoke checks, including a forged `X-Real-IP` probe. This application has not yet made a live LLM API call. No external penetration test or formal security audit has been performed.
+> **Status on 2026-12-29:** The public deployment on Railway passed its smoke checks, including a forged `X-Real-IP` probe. On 2026-12-29 the deployed app made its first successful live model draft (Claude Sonnet 5.6, 29 seconds, $0.053). An earlier attempt was cut off by a 2,500-token output limit, which was then raised to 8,000. No external penetration test or formal security audit has been performed.
 
 ---
 
