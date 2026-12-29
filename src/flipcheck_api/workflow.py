@@ -57,11 +57,13 @@ from contracts.schemas import (
     StepStatus,
     StepType,
     UnmappedSentence,
+    canonical_json,
     check_declared_fields,
     compute_approval_hash,
     compute_household_fingerprint,
     compute_request_hash,
     normalize_json,
+    sha256_canonical,
 )
 from flipcheck_core.boundary import SUPPORTED_EVALUATION_STATES, find_undecided_null_branches
 from flipcheck_core.scorer import canonical_output_value, values_match
@@ -83,6 +85,9 @@ logger = logging.getLogger("flipcheck.workflow")
 EXECUTE_QUEUE_LOCK_ID = 741_903
 LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "metadata.google.internal"})
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+HISTORICAL_ENGINE_VERSION = "2.239.12"
+EVIDENCE_SNAPSHOT_KEY = "evidence_snapshot"
+_EVIDENCE_SNAPSHOT_FORMAT = 1
 _CACHED_PRESET_MISS = "CACHED_PRESET_MISS"
 _CACHED_PRESET_MISS_MESSAGE = "No exact recorded example is available for this request."
 
@@ -315,6 +320,7 @@ def row_to_compilation_response(row: dict[str, Any]) -> CompilationResponse:
 
 
 def row_to_step_event(row: dict[str, Any]) -> RunStepEvent:
+    payload = _loads_if_str(row["payload_json"]) or {}
     return RunStepEvent(
         step_index=row["step_index"],
         step_type=StepType(row["step_type"]),
@@ -325,10 +331,79 @@ def row_to_step_event(row: dict[str, Any]) -> RunStepEvent:
         output_tokens=row["output_tokens"],
         cost_usd=Decimal(str(row["cost_usd"])),
         latency_ms=row["latency_ms"],
-        payload=_loads_if_str(row["payload_json"]) or {},
+        payload={key: value for key, value in payload.items() if key != EVIDENCE_SNAPSHOT_KEY},
         error_text=row["error_text"],
         created_at=_iso(row["created_at"]),
     )
+
+
+def _evidence_digest(
+    run_id: UUID, approval_hash: str, fingerprints: list[str], values: dict[str, list[Any]]
+) -> str:
+    return sha256_canonical([_EVIDENCE_SNAPSHOT_FORMAT, str(run_id), approval_hash, fingerprints, values])
+
+
+def build_evidence_snapshot(
+    run_id: UUID, approval_hash: str, fingerprints: list[str], values: dict[str, list[Any]]
+) -> dict[str, Any]:
+    """Record what one engine job observed: per version, values aligned to fingerprints, null when missing or rejected."""
+    return {
+        "format": _EVIDENCE_SNAPSHOT_FORMAT,
+        "fingerprints": fingerprints,
+        "values": values,
+        "digest": _evidence_digest(run_id, approval_hash, fingerprints, values),
+    }
+
+
+def _evidence_unverifiable(run_id: UUID) -> ApiError:
+    return ApiError(
+        404,
+        "NOT_FOUND",
+        f"Run {run_id} has no verifiable record of its engine results, so its summary and export are unavailable.",
+        details={"reason": "EVIDENCE_UNVERIFIABLE"},
+    )
+
+
+def _read_evidence_snapshot(
+    snapshot: Any, *, run_id: UUID, approval_hash: str, fingerprints: list[str], versions: list[str]
+) -> dict[str, list[Any]]:
+    """Return the recorded values per version, or refuse unless the snapshot is intact and matches these households."""
+    if isinstance(snapshot, dict) and snapshot.get("format") == _EVIDENCE_SNAPSHOT_FORMAT:
+        values = snapshot.get("values")
+        if (
+            snapshot.get("fingerprints") == fingerprints
+            and isinstance(values, dict)
+            and values.keys() == set(versions)
+            and all(
+                isinstance(column, list)
+                and len(column) == len(fingerprints)
+                and all(value is None or isinstance(value, (bool, int, float, str)) for value in column)
+                for column in values.values()
+            )
+            and snapshot.get("digest") == _evidence_digest(run_id, approval_hash, fingerprints, values)
+        ):
+            return values
+    raise _evidence_unverifiable(run_id)
+
+
+def _findings_match_evidence(findings: list[FindingRow], households: list[dict[str, Any]]) -> bool:
+    """Check every finding side against the engine answers recorded for the same household."""
+    answers_by_inputs = {
+        canonical_json(household["inputs"]): {
+            result["engine_version"]: result["engine_answer"] for result in household["results"]
+        }
+        for household in households
+    }
+    for finding in findings:
+        for side, inputs in (("left", finding.left_inputs), ("right", finding.right_inputs)):
+            answers = answers_by_inputs.get(canonical_json(inputs))
+            if answers is None or not finding.engine_outputs.keys() <= answers.keys():
+                return False
+            for version, answer in answers.items():
+                reported = finding.engine_outputs.get(version, {}).get(side)
+                if canonical_json(reported) != canonical_json(canonical_output_value(answer)):
+                    return False
+    return True
 
 
 def build_approval_target_from_rows(
@@ -1513,51 +1588,48 @@ class WorkflowService:
         )
         households = invoke_generate_households(self.core, target, is_preset=is_preset)
         evaluate_rule, _meta = invoke_compile_expression(self.core, target.rule, target)
-        fp_by_id = {
-            household.id: compute_household_fingerprint(household.inputs, target.input_fields)
-            for household in households
-        }
 
-        query_versions = [LIVE_ENGINE_VERSION]
+        recorded_versions = [LIVE_ENGINE_VERSION]
         if include_historical:
-            query_versions.append("2.239.12")
+            recorded_versions.append(HISTORICAL_ENGINE_VERSION)
 
-        results_by_version: dict[str, dict[str, Any]] = {version: {} for version in query_versions}
-        all_fps = sorted(set(fp_by_id.values()))
-        if all_fps:
-            async with self.db.connection() as conn:
-                cur = await conn.execute(
-                    """
-                    SELECT engine_version, household_fingerprint, output_json
-                    FROM engine_results
-                    WHERE engine_version = ANY(%s)
-                      AND period = %s
-                      AND output_var_name = %s
-                      AND household_fingerprint = ANY(%s)
-                    """,
-                    (query_versions, target.period, target.output_variable.name, all_fps),
-                )
-                for row in await cur.fetchall():
-                    if row["engine_version"] in results_by_version:
-                        results_by_version[row["engine_version"]][row["household_fingerprint"]] = _loads_if_str(
-                            row["output_json"]
-                        )
+        async with self.db.connection() as conn:
+            step_cur = await conn.execute(
+                """
+                SELECT payload_json
+                FROM run_steps
+                WHERE run_id = %s AND step_type = 'COMPLETE'
+                ORDER BY step_index DESC
+                LIMIT 1
+                """,
+                (run_id,),
+            )
+            complete_step = await step_cur.fetchone()
+        complete_payload = _loads_if_str(complete_step["payload_json"]) if complete_step is not None else None
+        observed = _read_evidence_snapshot(
+            complete_payload.get(EVIDENCE_SNAPSHOT_KEY) if isinstance(complete_payload, dict) else None,
+            run_id=run_id,
+            approval_hash=run_row["approved_hash"],
+            fingerprints=[
+                compute_household_fingerprint(household.inputs, target.input_fields) for household in households
+            ],
+            versions=recorded_versions,
+        )
 
         versions: list[tuple[str, str]] = [(LIVE_ENGINE_VERSION, "current")]
-        if include_historical and results_by_version.get("2.239.12"):
-            versions.append(("2.239.12", "saved_older"))
+        if include_historical and any(value is not None for value in observed[HISTORICAL_ENGINE_VERSION]):
+            versions.append((HISTORICAL_ENGINE_VERSION, "saved_older"))
 
         archive_households: list[dict[str, Any]] = []
         counters: dict[str, dict[str, int]] = {
             version: {"compared": 0, "differing": 0} for version, _role in versions
         }
-        for household in households:
+        for index, household in enumerate(households):
             expected_raw = evaluate_rule(dict(household.inputs))
             expected = normalize_json(canonical_output_value(expected_raw))
-            fingerprint = fp_by_id[household.id]
             result_entries: list[dict[str, Any]] = []
             for version, role in versions:
-                actual = results_by_version[version].get(fingerprint)
+                actual = observed[version][index]
                 compared = expected is not None and actual is not None
                 differs = bool(compared and not values_match(expected, actual, target.output_variable.type))
                 if compared:
@@ -1635,6 +1707,8 @@ class WorkflowService:
 
         run_row, target, summary, archive_payload = await self._build_household_evidence(run_id)
         bundle = await self._build_completed_bundle_from_context(run_id, run_row, target)
+        if not _findings_match_evidence(bundle.findings, archive_payload["households"]):
+            raise _evidence_unverifiable(run_id)
         zip_bytes = build_export_zip(bundle, archive_payload)
 
         entry = (bundle, summary, archive_payload, zip_bytes)

@@ -245,7 +245,9 @@ async def test_finding_that_contradicts_snapshot_is_refused(db, outputs):
         [finding] = (await client.get(f"/runs/{run_id}/findings")).json()
         assert finding["engine_outputs"] == {LIVE_ENGINE_VERSION: {"left": True, "right": False}}
     async with db.transaction() as conn:
+        await conn.execute("ALTER TABLE findings DISABLE TRIGGER USER")
         await conn.execute("UPDATE findings SET engine_outputs_json = %s WHERE run_id = %s", (Jsonb(outputs), run_id))
+        await conn.execute("ALTER TABLE findings ENABLE TRIGGER USER")
     await _assert_unverifiable(db, core, run_id)
 
 

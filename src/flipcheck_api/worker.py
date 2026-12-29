@@ -47,7 +47,12 @@ from flipcheck_api.ports import (
     invoke_generate_households,
 )
 from flipcheck_api.reaper import LeaseReaper
-from flipcheck_api.workflow import build_approval_target_from_rows
+from flipcheck_api.workflow import (
+    EVIDENCE_SNAPSHOT_KEY,
+    HISTORICAL_ENGINE_VERSION,
+    build_approval_target_from_rows,
+    build_evidence_snapshot,
+)
 from flipcheck_engine.runner import EngineMemoryError
 
 logger = logging.getLogger("flipcheck.worker")
@@ -601,8 +606,18 @@ class EngineWorker:
                 preset_disclosure=run_row["preset_disclosure"],
                 data_origin=DataOrigin(run_row["data_origin"]),
             )
-            if include_historical and findings and not any("2.239.12" in f.engine_outputs for f in findings):
-                await self._attach_historical_outputs(target, households, fp_by_id, findings)
+            if historical_values and findings and not any(HISTORICAL_ENGINE_VERSION in f.engine_outputs for f in findings):
+                self._attach_historical_outputs(target, historical_values, fp_by_id, findings)
+
+            observed_by_version = {LIVE_ENGINE_VERSION: engine_values}
+            if historical_values is not None:
+                observed_by_version[HISTORICAL_ENGINE_VERSION] = historical_values
+            snapshot = build_evidence_snapshot(
+                run_id,
+                approval_hash,
+                [fp_by_id[hh.id] for hh in households],
+                {version: [values.get(hh.id) for hh in households] for version, values in observed_by_version.items()},
+            )
 
             async with self.db.transaction() as conn:
                 await _lock_run_for_update(conn, run_id)
@@ -675,7 +690,11 @@ class EngineWorker:
                     run_id=run_id,
                     step_type=StepType.COMPLETE.value,
                     status=StepStatus.COMPLETE.value,
-                    payload={"findings_count": len(findings), "progress_total": total},
+                    payload={
+                        "findings_count": len(findings),
+                        "progress_total": total,
+                        EVIDENCE_SNAPSHOT_KEY: snapshot,
+                    },
                 )
             return "worked"
 
@@ -777,32 +796,14 @@ class EngineWorker:
             }
         return {hh.id: hist_by_fp[fp_by_id[hh.id]] for hh in households if fp_by_id[hh.id] in hist_by_fp}
 
-    async def _attach_historical_outputs(
+    def _attach_historical_outputs(
         self,
         target: ApprovalTarget,
-        households: list[HouseholdInputRow],
+        historical_values: dict[str, Scalar],
         fp_by_id: dict[str, str],
         findings: list[FindingRow],
     ) -> None:
-        all_fps = list(set(fp_by_id.values()))
-        async with self.db.connection() as conn:
-            cur = await conn.execute(
-                """
-                SELECT household_fingerprint, output_json
-                FROM engine_results
-                WHERE engine_version = '2.239.12'
-                  AND period = %s
-                  AND output_var_name = %s
-                  AND household_fingerprint = ANY(%s)
-                """,
-                (target.period, target.output_variable.name, all_fps),
-            )
-            hist_by_fp = {
-                r["household_fingerprint"]: _loads_if_str(r["output_json"])
-                for r in await cur.fetchall()
-            }
-        if not hist_by_fp:
-            return
+        hist_by_fp = {fp_by_id[household_id]: value for household_id, value in historical_values.items()}
         for idx, f in enumerate(findings):
             l_fp = compute_household_fingerprint(f.left_inputs, target.input_fields)
             r_fp = compute_household_fingerprint(f.right_inputs, target.input_fields)
