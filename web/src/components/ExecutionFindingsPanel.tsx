@@ -11,7 +11,7 @@ import {
   ServerCrash,
   ShieldCheck,
 } from "lucide-react";
-import { LinkifiedText } from "@/components/LinkifiedText";
+import { ExampleDisclosure } from "@/components/ExampleCard";
 import { LIVE_ENGINE_VERSION } from "@/lib/config";
 import { friendlyDataOrigin, friendlyFieldLabel, friendlyJobStatus, humanizeIdentifier } from "@/lib/copy";
 import { formatFieldValue, formatScalar } from "@/lib/safety";
@@ -241,7 +241,7 @@ type CoverageKind =
 
 function MobileCellLabel({ children }: { children: React.ReactNode }) {
   return (
-    <span className="mb-0.5 block font-sans text-[10px] font-semibold uppercase tracking-wide text-slate-500 md:hidden">
+    <span className="cell-label">
       {children}
     </span>
   );
@@ -263,20 +263,20 @@ function renderEngineOutputPair(
 function ReviewBadge({ label }: { label: ReviewLabel }) {
   if (label === "NEEDS_REVIEW") {
     return (
-      <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-amber-950">
+      <span className="review-label bg-amber-100 text-amber-950">
         NEEDS REVIEW
       </span>
     );
   }
   if (label === "KNOWN_HISTORICAL_FIX") {
     return (
-      <span className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-100 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-sky-950">
+      <span className="review-label bg-slate-100 text-slate-800">
         KNOWN HISTORICAL FIX (matches {LIVE_ENGINE_VERSION})
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-950">
+    <span className="review-label bg-teal-50 text-teal-950">
       MATCH
     </span>
   );
@@ -572,27 +572,27 @@ export function ExecutionFindingsPanel({
     <div className="space-y-6">
       {/* Screen 4: Durable Engine Execution */}
       <section
-        aria-label="Testing households around rule cutoffs"
-        className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+        id="testing" aria-label="Testing households around rule cutoffs"
+        className="work-panel"
       >
-        <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="section-title">
               4. Test households around the cutoffs
             </h2>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
               Flipcheck builds test households, giving priority to pairs that differ by a single fact near a cutoff in
               the approved rule, and computes the answer for each in PolicyEngine, an independent open-source benefit
               rules engine. If the run is interrupted, saved answers are reused instead of starting over.
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-sm text-slate-500">
               Engine version <code className="font-mono">policyengine-us {LIVE_ENGINE_VERSION}</code>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 lg:max-w-[36%]">
             {olderComparison ? (
-              <label className="inline-flex items-start gap-1.5 text-xs text-slate-700">
+              <label className="inline-flex items-start gap-1.5 text-sm text-slate-700">
                 <input
                   type="checkbox"
                   checked={includeHistorical}
@@ -612,7 +612,7 @@ export function ExecutionFindingsPanel({
               type="button"
               disabled={!canExecute || busy}
               onClick={() => void onExecute(Boolean(olderComparison && includeHistorical))}
-              className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {run.status === "COMPLETE"
@@ -621,11 +621,16 @@ export function ExecutionFindingsPanel({
                   ? "Tests running…"
                   : "Run the tests"}
             </button>
+            {run.status === "COMPLETE" && (
+              <a className="text-sm font-semibold text-teal-800 underline underline-offset-2" href="#findings">
+                Jump to findings
+              </a>
+            )}
           </div>
         </div>
 
         {canExecute && olderComparison?.details ? (
-          <p role="status" className="mt-3 text-xs text-slate-600">
+          <p role="status" className="mt-3 text-sm text-slate-600">
             {olderComparison.details === "loading"
               ? "Details for this example are still loading."
               : "Details for this example could not be loaded."}{" "}
@@ -636,25 +641,25 @@ export function ExecutionFindingsPanel({
         ) : null}
 
         {!run.approved_hash && run.status === "AWAITING_APPROVAL" ? (
-          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
             Testing is locked until a person approves the rule in step 3.
           </p>
         ) : null}
 
         {run.approved_hash && !approvalMatchesScreen && run.status === "AWAITING_APPROVAL" ? (
-          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
             Testing is locked because the rule or state shown on screen does not match the server&rsquo;s current approval. Preview and approve what is on screen first.
           </p>
         ) : null}
 
         {errorMsg ? (
-          <div role="alert" className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+          <div role="alert" className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
             {errorMsg}
           </div>
         ) : null}
 
         {job ? (
-          <div className="mt-4 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-4 text-xs">
+          <div className="mt-4 space-y-3 border-t border-slate-200 pt-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-slate-900">Test run:</span>
@@ -666,7 +671,7 @@ export function ExecutionFindingsPanel({
                 </span>
                 <span className="text-slate-600">Engine {job.engine_version}</span>
                 {job.queue_position !== null && job.status === "QUEUED" ? (
-                  <span className="rounded bg-indigo-100 px-2 py-0.5 font-medium text-indigo-900">
+                  <span className="rounded bg-teal-100 px-2 py-0.5 font-medium text-teal-900">
                     #{job.queue_position} in line
                   </span>
                 ) : null}
@@ -689,7 +694,7 @@ export function ExecutionFindingsPanel({
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between text-[11px] text-slate-700">
+              <div className="mb-1 flex items-center justify-between gap-3 text-sm text-slate-700">
                 <span>
                   Processed <strong>{job.progress_done}</strong> of <strong>{job.progress_total}</strong> cutoff
                   households
@@ -697,7 +702,7 @@ export function ExecutionFindingsPanel({
                     ? ` — ${cachedHits} of these answers were reused from saved engine results instead of being recomputed`
                     : ""}
                 </span>
-                <span className="font-mono">{progressPct}%</span>
+                <span className="shrink-0 whitespace-nowrap font-mono">{progressPct}%</span>
               </div>
               <div
                 className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
@@ -712,15 +717,15 @@ export function ExecutionFindingsPanel({
                     job.status === "FAILED"
                       ? "bg-red-600"
                       : job.status === "COMPLETE"
-                        ? "bg-emerald-600"
-                        : "bg-blue-700"
+                        ? "bg-teal-600"
+                        : "bg-teal-700"
                   }`}
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600">
               <span>
                 Testing: <strong className="text-slate-800">{friendlyFieldLabel(outputVariable.name, outputVariable.definition)}</strong>
               </span>
@@ -741,35 +746,35 @@ export function ExecutionFindingsPanel({
             ) : null}
           </div>
         ) : (
-          <p className="mt-3 text-xs text-slate-500">Tests have not started yet. When the rule is approved, press “Run the tests” above.</p>
+          <p className="mt-3 text-sm text-slate-500">Tests have not started yet. When the rule is approved, press “Run the tests” above.</p>
         )}
       </section>
 
       {/* Screen 5: Findings Table & Safe Export */}
       <section
         aria-label="Review findings and regression export"
-        className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+        id="findings"
+        className="work-panel findings"
       >
-        <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="section-title">
               5. What did the tests find?
             </h2>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
-              When the engine&rsquo;s answer differs from the approved rule, the row is marked{" "}
-              <strong>NEEDS REVIEW</strong>. That means a person should investigate — it is{" "}
-              <strong>not</strong> proof of a bug in the engine, the rule reading, or the household setup. Other
-              rows match, sometimes because a defect in an older engine version was already fixed.
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
+              <strong>NEEDS REVIEW</strong> means the engine and approved rule disagree. Check the rule,
+              household and engine before drawing conclusions. A difference is <strong>not proof of a bug</strong>.
+              Matches can include previously fixed defects.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+          <div className="flex flex-col items-start gap-2 lg:shrink-0 lg:items-end">
             {zipOffered ? (
               <button
                 type="button"
                 disabled={!canDownload}
                 onClick={() => void handleZipClick()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md border border-teal-700 bg-teal-700 px-4 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 Download evidence package (.zip)
@@ -781,8 +786,8 @@ export function ExecutionFindingsPanel({
               onClick={() => void handleExportClick()}
               className={
                 zipOffered
-                  ? "text-xs font-medium text-slate-700 underline underline-offset-2 hover:text-slate-900 disabled:opacity-50"
-                  : "inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  ? "text-sm font-medium text-slate-700 underline underline-offset-2 hover:text-slate-900 disabled:opacity-50"
+                  : "inline-flex items-center gap-1.5 rounded-md border border-teal-700 bg-teal-700 px-4 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
               }
             >
               {zipOffered ? "or download only the findings as JSON" : "Download the findings as JSON"}
@@ -793,24 +798,22 @@ export function ExecutionFindingsPanel({
         {(hasKnownHistoricalFix || run.preset_disclosure) && findings.length > 0 ? (
           <div
             role="note"
-            className="mt-4 flex items-start gap-2.5 rounded-lg border-2 border-amber-400 bg-amber-50 p-3.5 text-xs text-amber-950"
+            className="context-note mt-4"
           >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-            <div className="min-w-0 space-y-1">
+            <Info size={18} aria-hidden="true" />
+            <div>
               <p className="font-semibold">Read this before the results</p>
-              <p className="leading-relaxed [overflow-wrap:anywhere]">
-                <LinkifiedText text={knownFixDisclosure} />
-              </p>
+              <ExampleDisclosure caseId={run.case_id} text={knownFixDisclosure} />
             </div>
           </div>
         ) : null}
 
         {zipOutcome === "downloaded" ? (
-          <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+          <div className="mt-4 flex items-start gap-2 rounded-md border border-teal-200 bg-teal-50 p-3 text-sm text-teal-950">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
             <div className="min-w-0">
               <p className="font-semibold">The evidence package was downloaded</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed">
+              <p className="mt-0.5 text-sm leading-relaxed">
                 The zip holds four files: <code className="font-mono">README.txt</code> (how to run the check and
                 what it does and does not prove), <code className="font-mono">bundle.json</code> (the approved rule,
                 its fingerprint and the findings), <code className="font-mono">households.json</code> (every
@@ -823,25 +826,25 @@ export function ExecutionFindingsPanel({
         ) : null}
 
         {zipOutcome === "unavailable" ? (
-          <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+          <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
             This server does not offer the evidence package for this check. You can still download the findings as
             JSON.
           </p>
         ) : null}
 
         {lastExportMeta ? (
-          <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+          <div className="mt-4 flex items-start gap-2 rounded-md border border-teal-200 bg-teal-50 p-3 text-sm text-teal-950">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
             <div className="min-w-0">
               <p className="font-semibold">
                 Downloaded the findings as JSON, covering {lastExportMeta.findings.length}{" "}
                 {lastExportMeta.findings.length === 1 ? "finding" : "findings"}
               </p>
-              <p className="text-[11px]">
+              <p className="text-sm">
                 This file contains the approved rule, the approval fingerprint, and the findings listed below with
                 their engine answers. It does not list every tested household{zipOffered ? "; the evidence package does" : ""}.
               </p>
-              <details className="mt-1 text-[11px] [overflow-wrap:anywhere]">
+              <details className="mt-1 text-sm [overflow-wrap:anywhere]">
                 <summary className="cursor-pointer font-medium">Technical details</summary>
                 <p className="mt-0.5 font-mono">
                   approval_hash={lastExportMeta.approval_hash.slice(0, 16)}… · engines=
@@ -863,7 +866,7 @@ export function ExecutionFindingsPanel({
         (coverage.kind === "integrity_failure" || coverage.kind === "missing_current_version") ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2 rounded-md border-2 border-red-400 bg-red-50 p-3.5 text-xs text-red-950"
+            className="mt-4 flex items-start gap-2 rounded-md border-2 border-red-400 bg-red-50 p-3.5 text-sm text-red-950"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
             <div className="min-w-0 space-y-1">
@@ -908,7 +911,7 @@ export function ExecutionFindingsPanel({
         {run.status === "COMPLETE" && coverage.kind === "fetch_error" ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 p-3.5 text-xs text-red-950"
+            className="mt-4 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 p-3.5 text-sm text-red-950"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
             <div className="min-w-0 space-y-1">
@@ -937,10 +940,10 @@ export function ExecutionFindingsPanel({
                 </p>
               ) : null}
               {effectiveFindingsStatus === "error" && findingsError ? (
-                <p className="font-mono text-[11px] [overflow-wrap:anywhere]">{findingsError}</p>
+                <p className="font-mono text-sm [overflow-wrap:anywhere]">{findingsError}</p>
               ) : null}
               {effectiveSummaryStatus === "error" && householdSummaryError ? (
-                <p className="font-mono text-[11px] [overflow-wrap:anywhere]">{householdSummaryError}</p>
+                <p className="font-mono text-sm [overflow-wrap:anywhere]">{householdSummaryError}</p>
               ) : null}
               {effectiveFindingsStatus === "error" && coverage.hasAnyDiffering ? (
                 <p>
@@ -977,9 +980,9 @@ export function ExecutionFindingsPanel({
             aria-live="polite"
             aria-atomic="true"
             aria-label="Coverage status"
-            className={`mt-4 flex items-center gap-2 rounded-md border p-3.5 text-xs font-semibold ${
+            className={`mt-5 flex items-center gap-2 rounded-md px-3 py-2 text-base font-semibold ${
               coverage.kind === "full_match"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                ? "border-teal-200 bg-teal-50 text-teal-950"
                 : coverage.kind === "loading" ||
                     coverage.kind === "unconfirmed" ||
                     coverage.kind === "older_comparison_waiting"
@@ -995,12 +998,12 @@ export function ExecutionFindingsPanel({
             }`}
           >
             {coverage.kind === "full_match" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
             ) : coverage.kind === "loading" ||
               coverage.kind === "unconfirmed" ||
               coverage.kind === "older_comparison_waiting" ? null : coverage.kind === "differences_found" &&
               !coverage.currentHasDifferences ? (
-              <Info className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+              <Info className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
             ) : (
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             )}
@@ -1054,7 +1057,7 @@ export function ExecutionFindingsPanel({
           <div
             role="note"
             aria-label="Comparison coverage"
-            className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+            className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950"
           >
             <p className="font-semibold">Household comparison summary is unavailable</p>
             <p className="mt-1">
@@ -1071,16 +1074,17 @@ export function ExecutionFindingsPanel({
           <div
             role="note"
             aria-label="Household counts"
-            className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800"
+            className="household-summary"
           >
             <p className="text-sm font-semibold text-slate-900">
               {householdsLabel(usableSummary.households_tested)}{" "}
               {usableSummary.households_tested === 1 ? "was" : "were"} generated
             </p>
             {coverage.versionMetrics.length > 0 ? (
-              <ul className="mt-1.5 space-y-1.5">
+              <ul className="mt-2 space-y-2">
                 {coverage.versionMetrics.map(({ version, generated, compared, differing, notComparable, invariantValid }) => (
-                  <li key={`${version.role}-${version.engine_version}`}>
+                  <li key={`${version.role}-${version.engine_version}`}
+                    className={invariantValid ? "version-report" : "version-report invalid"}>
                     <div>
                       <strong>
                         {differing.toLocaleString("en-US")} of {householdsLabel(compared)}
@@ -1097,22 +1101,35 @@ export function ExecutionFindingsPanel({
                         ? " Counts for this version fail 0 ≤ differing ≤ compared ≤ generated."
                         : null}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-slate-600">
-                      Generated: {generated === null ? "unavailable" : generated.toLocaleString("en-US")} · Compared:{" "}
-                      {compared.toLocaleString("en-US")} · Differing: {differing.toLocaleString("en-US")} · Not
-                      comparable: {invariantValid && notComparable !== null ? notComparable.toLocaleString("en-US") : "invalid"}
-                    </div>
+                    <dl className="household-metrics">
+                      <div>
+                        <dt>Generated:</dt>
+                        <dd>{generated === null ? "unavailable" : generated.toLocaleString("en-US")}</dd>
+                      </div>
+                      <div className="key-count">
+                        <dt>Compared:</dt>
+                        <dd>{compared.toLocaleString("en-US")}</dd>
+                      </div>
+                      <div className={differing > 0 ? "key-count caution" : "key-count"}>
+                        <dt>Differing:</dt>
+                        <dd>{differing.toLocaleString("en-US")}</dd>
+                      </div>
+                      <div>
+                        <dt>Not comparable:</dt>
+                        <dd>{invariantValid && notComparable !== null ? notComparable.toLocaleString("en-US") : "invalid"}</dd>
+                      </div>
+                    </dl>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="mt-1.5 font-mono text-[11px] text-slate-600">
+              <p className="mt-1.5 font-mono text-sm text-slate-600">
                 Generated: {usableSummary.households_tested.toLocaleString("en-US")} · Compared: 0 · Differing: 0 · Not
                 comparable: {usableSummary.households_tested.toLocaleString("en-US")}
               </p>
             )}
             {coverage.olderVersionsMissingFindings.length > 0 && coverage.kind !== "evidence_gap" ? (
-              <p className="mt-1.5 text-[11px] text-amber-900">
+              <p className="mt-1.5 text-sm text-amber-900">
                 No inspectable findings show the differing households in the saved older version (
                 {coverage.olderVersionsMissingFindings.map((v) => v.version.engine_version).join(", ")}) — the scorer
                 builds findings from current results.
@@ -1121,13 +1138,13 @@ export function ExecutionFindingsPanel({
             {unambiguousRejectedCount !== null &&
             unambiguousRejectedCount > 0 &&
             coverage.versionMetrics.some((v) => v.invariantValid && v.notComparable !== null && v.notComparable > 0) ? (
-              <p className="mt-1.5 text-[11px] text-slate-700">
+              <p className="mt-1.5 text-sm text-slate-700">
                 Engine steps recorded {unambiguousRejectedCount.toLocaleString("en-US")} rejected{" "}
                 {unambiguousRejectedCount === 1 ? "row" : "rows"}; individual skip reasons for uncompared households are
                 not provided by the summary.
               </p>
             ) : null}
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
               Each row is a <strong>pair</strong> of households that differ by one fact, or a{" "}
               <strong>single-household check</strong>. {findingsCountSummary(counts.pairs, counts.singletons)} Counted
               separately from household counts above.
@@ -1136,7 +1153,7 @@ export function ExecutionFindingsPanel({
         ) : null}
 
         {findings.length === 0 ? (
-          <p className="py-8 text-center text-xs text-slate-600">
+          <p className="py-8 text-center text-sm text-slate-600">
             {run.status !== "COMPLETE"
               ? "Results will appear here when the tests finish."
               : coverage.kind === "loading"
@@ -1165,74 +1182,37 @@ export function ExecutionFindingsPanel({
         ) : (
           <div className="mt-4 space-y-4">
 
-            {/* Summary & Filters */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setFilterLabel("ALL")}
-                  className={`rounded-md border px-2.5 py-1 font-medium ${
-                    filterLabel === "ALL"
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  All findings ({counts.total})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterLabel("NEEDS_REVIEW")}
-                  className={`rounded-md border px-2.5 py-1 font-medium ${
-                    filterLabel === "NEEDS_REVIEW"
-                      ? "border-amber-700 bg-amber-700 text-white"
-                      : "border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
-                  }`}
-                >
-                  NEEDS REVIEW ({counts.needsReview})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterLabel("KNOWN_HISTORICAL_FIX")}
-                  className={`rounded-md border px-2.5 py-1 font-medium ${
-                    filterLabel === "KNOWN_HISTORICAL_FIX"
-                      ? "border-sky-700 bg-sky-700 text-white"
-                      : "border-sky-300 bg-sky-50 text-sky-950 hover:bg-sky-100"
-                  }`}
-                >
-                  KNOWN HISTORICAL FIX ({counts.knownFix})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterLabel("MATCH")}
-                  className={`rounded-md border px-2.5 py-1 font-medium ${
-                    filterLabel === "MATCH"
-                      ? "border-emerald-700 bg-emerald-700 text-white"
-                      : "border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
-                  }`}
-                >
-                  MATCH ({counts.match})
-                </button>
-              </div>
+            <div className="filters" role="group" aria-label="Filter findings">
+              {([
+                ["ALL", `All findings (${counts.total})`],
+                ["NEEDS_REVIEW", `NEEDS REVIEW (${counts.needsReview})`],
+                ["KNOWN_HISTORICAL_FIX", `KNOWN HISTORICAL FIX (${counts.knownFix})`],
+                ["MATCH", `MATCH (${counts.match})`],
+              ] as const).map(([key, label]) => (
+                <button key={key} type="button" aria-pressed={filterLabel === key}
+                  onClick={() => setFilterLabel(key)}>{label}</button>
+              ))}
             </div>
+            {filteredFindings.length === 0 && (
+              <p className="py-4 text-sm" role="status">No findings in this category.</p>
+            )}
 
-            {/* Counterexample Pairs Table */}
-            {/* On narrow screens each pair is a stacked card; from the md breakpoint it is a table. */}
-            <div className="rounded-md border border-slate-200 md:overflow-x-auto">
-              <table className="block w-full text-left text-xs md:table md:min-w-full md:divide-y md:divide-slate-200">
-                <thead className="hidden bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600 md:table-header-group">
+            <div className="findings-table">
+              <table aria-label="Household pairs and calculator answers">
+                <thead>
                   <tr>
-                    <th className="px-3 py-2.5">Result</th>
-                    <th className="px-3 py-2.5">What changed</th>
-                    <th className="px-3 py-2.5">The two households</th>
-                    <th className="px-3 py-2.5">What the approved rule says</th>
-                    <th className="px-3 py-2.5">What the engine computed</th>
+                    <th scope="col">Result</th>
+                    <th scope="col">What changed</th>
+                    <th scope="col">The two households</th>
+                    <th scope="col"><strong>Expected</strong>What the approved rule says</th>
+                    <th scope="col"><strong>Actual</strong>What the engine computed</th>
                     {hasHistoricalColumn ? (
-                      <th className="px-3 py-2.5">Older version {olderVersionInFindings} (saved)</th>
+                      <th scope="col">Older version {olderVersionInFindings} (saved)</th>
                     ) : null}
-                    <th className="px-3 py-2.5">Official quote</th>
+                    <th scope="col">Official quote</th>
                   </tr>
                 </thead>
-                <tbody className="block divide-y divide-slate-200 bg-white md:table-row-group">
+                <tbody>
                   {filteredFindings.map((row) => {
                     const changedUnit = unitByField.get(row.changed_field);
                     const leftChanged = formatFieldValue(row.left_inputs[row.changed_field], changedUnit);
@@ -1243,44 +1223,44 @@ export function ExecutionFindingsPanel({
                       .join(", ");
 
                     return (
-                      <tr key={row.id} className="block py-1.5 align-top hover:bg-slate-50/70 md:table-row md:py-0">
-                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
+                      <tr key={row.id} data-review={row.review_label}>
+                        <td>
                           <div className="space-y-1">
                             <ReviewBadge label={row.review_label} />
-                            <div className="text-[10px] text-slate-500">{friendlyDataOrigin(row.data_origin)}</div>
+                            <div className="text-sm text-slate-600">{friendlyDataOrigin(row.data_origin)}</div>
                           </div>
                         </td>
-                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
+                        <td>
                           <MobileCellLabel>What changed</MobileCellLabel>
                           <div className="font-mono font-semibold text-slate-900">{row.pair_id}</div>
-                          <div className="text-[11px] text-slate-700" title={`Technical field: ${row.changed_field}`}>
+                          <div className="text-sm text-slate-700" title={`Technical field: ${row.changed_field}`}>
                             {humanizeIdentifier(row.changed_field)}
                           </div>
                         </td>
-                        <td className="block px-3 py-1.5 md:table-cell md:py-3">
+                        <td>
                           <MobileCellLabel>The two households</MobileCellLabel>
                           <div className="font-mono font-semibold text-slate-900">
                             {leftChanged} <span className="text-slate-600">vs</span> {rightChanged}
                           </div>
                           {otherInputs ? (
-                            <div className="mt-1 font-mono text-[11px] text-slate-600 [overflow-wrap:anywhere]">{otherInputs}</div>
+                            <div className="mt-1 font-mono text-sm text-slate-600 [overflow-wrap:anywhere]">{otherInputs}</div>
                           ) : null}
                         </td>
-                        <td className="block px-3 py-1.5 font-mono text-slate-900 md:table-cell md:py-3">
-                          <MobileCellLabel>What the approved rule says</MobileCellLabel>
+                        <td className="answer">
+                          <MobileCellLabel>Expected · Rule</MobileCellLabel>
                           {formatScalar(row.expected_left)} → {formatScalar(row.expected_right)}
                         </td>
-                        <td className="block px-3 py-1.5 font-mono text-slate-900 md:table-cell md:py-3">
-                          <MobileCellLabel>What the engine computed</MobileCellLabel>
+                        <td className="answer">
+                          <MobileCellLabel>Actual · Engine</MobileCellLabel>
                           {renderEngineOutputPair(row.engine_outputs[LIVE_ENGINE_VERSION])}
                         </td>
                         {hasHistoricalColumn && olderVersionInFindings ? (
-                          <td className="block px-3 py-1.5 font-mono text-slate-800 md:table-cell md:py-3">
+                          <td className="answer">
                             <MobileCellLabel>Older version {olderVersionInFindings} (saved)</MobileCellLabel>
                             {renderEngineOutputPair(row.engine_outputs[olderVersionInFindings])}
                           </td>
                         ) : null}
-                        <td className="block px-3 py-1.5 text-slate-700 [overflow-wrap:anywhere] md:table-cell md:max-w-xs md:py-3">
+                        <td className="quote">
                           <MobileCellLabel>Official quote</MobileCellLabel>
                           {(() => {
                             const parts = splitClauseQuote(row.clause_quote, clauses);
