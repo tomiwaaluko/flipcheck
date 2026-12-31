@@ -26,7 +26,7 @@ The approved rule says the answer should flip. The calculator's answer does not.
 ## Links
 
 - Try it: https://flipcheck-web.up.railway.app
-- Video: to be added before the 2026-12-31 deadline
+- Video: https://youtu.be/ro50pgx9C2w
 - Source: https://github.com/tomiwaaluko/flipcheck
 - API reference: https://flipcheck-api.up.railway.app/docs
 - Evaluation: [summary in this repository](docs/EVALUATION-SUMMARY.md)
@@ -181,10 +181,10 @@ Flipcheck runs PolicyEngine's calculator, which has its own licence:
 | `policyengine-core` 3.49.42 | AGPL-3.0-only |
 | `policyengine-us` 2.239.12 (source of the saved older results) | AGPL-3.0, without saying "only" or "or later" |
 
-[`LICENSE`](LICENSE) holds the AGPL version 3 text. [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md) credits third-party packages, and the [notices map](docs/release/NOTICES-MAP.md) gives the evidence for each PolicyEngine licence. Every API response points to `/api/source`, which lists the exact upstream versions.
+[`LICENSE`](LICENSE) holds the AGPL version 3 text. [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md) credits third-party packages and the [tools, models, voice, footage, music and fonts used in the demo video and thumbnails](ACKNOWLEDGMENTS.md#demo-video-and-thumbnails), and the [notices map](docs/release/NOTICES-MAP.md) gives the evidence for each PolicyEngine licence. Every API response points to `/api/source`, which lists the exact upstream versions.
 
 The calculator is the work of [PolicyEngine](https://github.com/PolicyEngine/policyengine-us). Flipcheck is a separate project.
 
 AI coding agents wrote the example rules and most of the code, tests and documentation under the entrant's direction. They are separate from the drafting model inside the app.
 
-This repository's history starts at its public release. Some source notes in `data/presets/` name experiment files that are not included here.
+[See how Flipcheck was built](https://github.com/tomiwaaluko/flipcheck/commits/development-history/) in a separate, filtered history of the application and its tests, with the original commit dates. Some source notes in `data/presets/` name experiment files that are not included on the `main` branch.

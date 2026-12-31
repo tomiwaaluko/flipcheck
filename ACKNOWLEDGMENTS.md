@@ -97,6 +97,25 @@ Next.js ships its runtime dependencies as compiled copies in `next/dist/compiled
 - **API image base:** `python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` (pinned in `Dockerfile`). Debian bookworm-slim layer; per-package license positions read from the image's own copyright metadata include GPL-2.0/GPL-3.0-family positions for core utilities (glibc, coreutils, apt, bash-family tools), LGPL positions, and many BSD/MIT/public-domain positions; openssl libraries are Apache-2.0 and tzdata is public domain. The `.dockerignore` excludes `docs/`, `experiments/`, `third_party/`, and `web/` from the API image.
 - **Local dev/QA database image:** `postgres:17-alpine` (17.12-alpine3.25 verified; **not** bundled in the app image). PostgreSQL itself is under the **PostgreSQL License** (verified at upstream tag `REL_17_12`). The Alpine layer contains GPL-2.0-only components (busybox, apk-tools), GPL-3.0-or-later components (bash, readline, gdbm), musl (MIT), openssl libs (Apache-2.0), ca-certificates-bundle (MPL-2.0 AND MIT), libldap (OLDAP-2.8), libsasl (BSD-3-Clause-Attribution AND BSD-4-Clause), and permissive-licensed support libraries. Running these images is unrestricted; redistributing the images themselves would carry GPL/LGPL license-text and source-offer duties for their components.
 
+## Demo video and thumbnails
+
+The [demo video](https://youtu.be/ro50pgx9C2w) and the project thumbnails were made with the third-party work below. The video and thumbnails are not part of this repository. Sam, the person in the opening, is fictional, and that clip is an AI illustration.
+
+| Used for | Credit | Licence or terms |
+| --- | --- | --- |
+| Narration voice | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, `af_heart` voice, run locally with [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) 0.7.0 | Model: Apache-2.0. kokoro-onnx: MIT |
+| Opening four-second illustration of Sam | Gemini Omni Flash 1.1, generated through [Higgsfield](https://higgsfield.ai/); its audio was not used | [Higgsfield usage terms](https://higgsfield.ai/creator-hub/help-center/account/who-owns-my-generations-and-can-i-use-them-commercially) |
+| Instrumental music and interface sounds | Generated with OpenAI Sound; no third-party recordings | [OpenAI terms of use](https://openai.com/policies/terms-of-use/) |
+| Live rule draft shown in the app | Claude Sonnet 5.6 by Anthropic, called by the hosted app | Anthropic's terms |
+| Screen capture of the app, and thumbnail rendering | [Playwright](https://github.com/microsoft/playwright) (`playwright-core` 1.66.1) with Google Chrome | Playwright: Apache-2.0 |
+| Animation, captions and video rendering | [Remotion](https://www.remotion.dev/) 4.0.553, with React 19.3.1 | Remotion: [Remotion License](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md). React: MIT |
+| Audio mixing and media processing | [FFmpeg](https://ffmpeg.org/) | [GPL build](https://ffmpeg.org/legal.html) |
+| Transcribing the narration for checks | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.2.1 with the `base.en` model | MIT |
+| Text in the video and thumbnails | [Inter](https://github.com/rsms/inter), copyright 2020 The Inter Project Authors | SIL Open Font License 1.1 |
+| Monospaced labels in the video | [IBM Plex Mono](https://github.com/IBM/plex), copyright 2017 IBM Corp. | SIL Open Font License 1.1 |
+
+The PolicyEngine results shown in the video are credited under [PolicyEngine](#policyengine) above.
+
 ## Government and public-source material
 
 The presets quote short passages of official text so that a reviewer can check each clause against its source. Quoting them does not place them under this project's licence.
